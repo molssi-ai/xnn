@@ -107,6 +107,6 @@ prints the xnn version and the list of available models.
    #  'reaxff', 's2cnn', 'schnet', 'se3cnn', 'sgdml', 'spookynet', 'tensornet']
 
 NequIP, MACE, Allegro, CACE, AIMNet2, Equiformer and EquiformerV2 only appear
-when the ``gnn`` extra is installed. The SE(3) steerable CNN needs it to build
-a model. The test suite runs with ``pytest
-tests/`` (``dev`` extra).
+when the ``gnn`` extra is installed. The SE(3) steerable CNN needs ``gnn`` to
+build a model. The test suite runs with ``pytest tests/`` (which requires
+``dev`` extra dependency).
