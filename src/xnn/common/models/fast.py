@@ -275,6 +275,27 @@ def preparing_capture() -> bool:
     return _CAPTURE["depth"] > 0
 
 
+@contextlib.contextmanager
+def jit_fusers_off() -> Iterator[None]:
+    """A context in which TorchScript functions run unfused: the legacy CPU and GPU fusers, the
+    tensor-expression fuser and oneDNN Graph are switched off, and their states restored on exit.
+
+    TorchScript blocks (e3nn's spherical harmonics) compile fused kernels after their profiling
+    runs, and a CUDA-graph recording cannot load a kernel. ``torch.jit.fuser("none")`` does the
+    same but also sets the removed nvFuser's switch, which prints a deprecation warning per call.
+    """
+    c = torch._C
+    saved = (c._jit_can_fuse_on_cpu(), c._jit_can_fuse_on_gpu(), c._jit_texpr_fuser_enabled(),
+             c._jit_llga_enabled())
+    c._jit_override_can_fuse_on_cpu(False); c._jit_override_can_fuse_on_gpu(False)
+    c._jit_set_texpr_fuser_enabled(False); c._jit_set_llga_enabled(False)
+    try:
+        yield
+    finally:
+        c._jit_override_can_fuse_on_cpu(saved[0]); c._jit_override_can_fuse_on_gpu(saved[1])
+        c._jit_set_texpr_fuser_enabled(saved[2]); c._jit_set_llga_enabled(saved[3])
+
+
 def separate_shapes():
     """A context in which :func:`torch.compile` gives every dynamic size its own symbol.
 

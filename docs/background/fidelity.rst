@@ -89,6 +89,12 @@ Agreement with the upstream codes under identical weights:
   and stress agree with the authors' current code to float64 and float32
   round-off. The paper's model, with its latent forces, agrees with the
   authors' release v1.0.0 in the same way.
+- **Cormorant** (`Anderson et al., Adv. Neural Inf. Process. Syst. 32 (2019)
+  <https://doi.org/10.48550/arXiv.1906.04015>`_; reference implementation in
+  `risilab/cormorant <https://github.com/risilab/cormorant>`_): energies agree
+  with the authors' code to float64 and float32 round-off, for its MD17 and QM9
+  models and several cutoff settings. The authors' code gives no forces, so the
+  forces are checked against finite differences of its energies.
 - **ET and TensorNet** (`torchmd/torchmd-net
   <https://github.com/torchmd/torchmd-net>`_): built from the papers. Energies
   and forces agree to about 1e-14 in float64 and to float32 round-off, for

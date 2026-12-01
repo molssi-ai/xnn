@@ -1,0 +1,41 @@
+# Cormorant (Anderson, Hy and Kondor, NeurIPS 2019): every option at its default (the authors' MD17
+# setup); the paper's choices and its QM9 model are the commented blocks at the end.
+name: cormorant
+cutoff: 10.0                      # neighbor-list radius; must exceed the range of the soft cutoff
+n_features: 10                    # complex channels of every part
+n_interactions: 4                 # CG layers
+extra:
+  l_max: 3                        # largest degree of the atom vectors
+  sh_l_max: 3                     # largest degree of the spherical harmonics and edge vectors
+  max_frequency: 3                # radial functions start at frequencies 0 .. max_frequency (two sets)
+  max_power: 3                    # and are multiplied by r^0 .. r^-max_power
+  radial_pairing: powers          # powers: consecutive powers are re / im; frequencies: the two sets are
+  cutoff_types: [learn]           # learn / learn_rad / learn_width / soft / hard
+  soft_cutoff: 1.73               # initial soft cutoff radius (Angstrom)
+  soft_width: 0.2                 # initial soft cutoff width
+  hard_cutoff: 1.73               # radius of the "hard" cutoff type and of the mpnn input
+  charge_power: 2                 # input features: one-hot times (Z / charge_scale)^k, k = 0 .. charge_power
+  charge_scale: null              # null = the largest atomic number in species
+  gain: 10.0                      # initial scale of the vertex weights
+  fan: in                         # in: gain / tau_in; in_out: gain / (tau_in + tau_out)
+  input_featurization: linear     # linear / mpnn (one message passing step, fixed soft and hard cutoff)
+  readout: linear                 # linear: E = A sum_i x_i + b; pmlp: E = MLP2(sum_i MLP1(x_i))
+  hidden: 256                     # hidden width of the mpnn and pmlp networks
+  pmlp_features: 64               # width of the summed pmlp features
+  activation: leaky_relu          # nonlinearity of those networks
+  energy_shift: 0.0               # per-atom energy standardization
+  energy_scale: 1.0
+  species: [1, 6, 7, 8, 9]        # elements of the one-hot input
+  atomic_energies: null           # per-element reference energies, or average / estimated
+
+# The paper's choices:
+#   n_features: 16
+#   extra:
+#     gain: 5.0
+#     fan: in_out
+#     radial_pairing: frequencies
+#
+# The paper's QM9 model adds:
+#   extra:
+#     input_featurization: mpnn
+#     readout: pmlp

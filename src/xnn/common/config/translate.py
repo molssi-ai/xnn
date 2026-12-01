@@ -160,6 +160,20 @@ _KEY_TRANSLATIONS: dict[str, dict[str, str]] = {
         "resolution": "n_rbf",
         "cutoff_network": "cutoff_function",
     },
+    # the Cormorant reference code's argument spellings; key names only
+    "cormorant": {
+        "num_cg_levels": "n_interactions",
+        "num_channels": "n_features",
+        "maxl": "l_max",
+        "max_sh": "sh_l_max",
+        "level_gain": "gain",
+        "soft_cut_rad": "soft_cutoff",
+        "soft_cut_width": "soft_width",
+        "hard_cut_rad": "hard_cutoff",
+        "cutoff_type": "cutoff_types",
+        "input": "input_featurization",
+        "top": "readout",
+    },
     # the reference 3D steerable CNN (mariogeiger/se3cnn) block arguments;
     # the xnn models are built from the paper, these are key names only
     "se3cnn": {

@@ -32,7 +32,7 @@ import torch
 from torch import Tensor, nn
 
 from ..data import AtomicGraph, collate
-from ..models.fast import capture_preparation, graph_capture
+from ..models.fast import capture_preparation, graph_capture, jit_fusers_off
 from ..train.graphed import Capacity, _inputs, index_planner, padding_structure
 
 #: Timed ordinary evaluations of the first input, at most: the capture goes ahead at the first one no
@@ -317,14 +317,14 @@ class GraphedEvaluation:
         elif self.steps < self.warmup:
             side = torch.cuda.Stream(device)
             side.wait_stream(torch.cuda.current_stream(device))
-            with torch.cuda.stream(side), torch.jit.fuser("none"), capture_preparation():
+            with torch.cuda.stream(side), jit_fusers_off(), capture_preparation():
                 self.out = self.model(self.static)
             torch.cuda.current_stream(device).wait_stream(side)
         else:
             self.graph = torch.cuda.CUDAGraph()
             # TorchScript blocks (e3nn's spherical harmonics) compile fused kernels after their
             # profiling runs, and a capture cannot load a kernel: they run unfused here
-            with graph_capture(self.graph), torch.jit.fuser("none"), capture_preparation():
+            with graph_capture(self.graph), jit_fusers_off(), capture_preparation():
                 self.out = self.model(self.static)
             # recording does not run the evaluation: replay it for this input
             self.graph.replay()

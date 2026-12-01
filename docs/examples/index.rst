@@ -173,6 +173,21 @@ data and the hydrogen combustion learning curve.
    NewtonNet on MD17: energies and forces from 950 structures, and the latent-force loss <nb/examples/gnn/newtonnet/newtonnet_md17>
    NewtonNet at the coupled-cluster level and on hydrogen combustion <nb/examples/gnn/newtonnet/newtonnet_ccsd_combustion>
 
+Cormorant (gnn)
+===============
+
+The covariant molecular network
+(`Anderson et al., Adv. Neural Inf. Process. Syst. 32 (2019)
+<https://doi.org/10.48550/arXiv.1906.04015>`_): rotation covariance, Clebsch-Gordan
+products and mirror images checked with untrained models, and a model trained on
+MD17 energies and forces.
+
+.. example-toctree::
+   :caption: Cormorant (gnn)
+
+   Cormorant from the paper: covariant neurons, Clebsch-Gordan products and mirror images <nb/examples/gnn/cormorant/cormorant_paper_checks>
+   Cormorant on MD17: energies and forces from 950 structures <nb/examples/gnn/cormorant/cormorant_md17>
+
 TensorNet (gnn)
 ===============
 
@@ -542,13 +557,14 @@ GDML and sGDML (krnn)
 
 The kernel force fields of `Chmiela et al., Sci. Adv. 3, e1603015 (2017)
 <https://doi.org/10.1126/sciadv.1603015>`_ and `Chmiela et al., Nat. Commun. 9,
-3887 (2018) <https://doi.org/10.1038/s41467-018-06169-2>`_: a closed-form fit on
-rMD17 ethanol, the test errors, and NVE dynamics.
+3887 (2018) <https://doi.org/10.1038/s41467-018-06169-2>`_. The example fits
+sGDML on rMD17 ethanol in closed form, finds the molecule's symmetries, and
+shows the learning curve, the test errors and NVE dynamics.
 
 .. example-toctree::
    :caption: GDML and sGDML (krnn)
 
-   Fitting sGDML on rMD17 ethanol: a closed-form force field and its dynamics <nb/examples/krnn/sgdml/sgdml_rmd17_fit>
+   Fitting sGDML on rMD17 (ethanol) <nb/examples/krnn/sgdml/sgdml_rmd17_fit>
 
 Deployment: MDI (common)
 ========================
@@ -578,6 +594,7 @@ reference (:ref:`fidelity`), ending with a weight transplant.
    GemNet against the reference implementation, including the published weights <nb/fidelity_checks/gnn/gemnet/gemnet_verification>
    PaiNN, block by block: the paper's equations, the reference implementation, speed and memory <nb/fidelity_checks/gnn/painn/painn_verification>
    NewtonNet, block by block: the authors' code, the paper's equations, speed and memory <nb/fidelity_checks/gnn/newtonnet/newtonnet_verification>
+   Cormorant against the authors' code: building blocks, MD17 and QM9 models, speed and memory <nb/fidelity_checks/gnn/cormorant/cormorant_verification>
    QET against MatGL: the published MatPES potential, charged cells and an applied potential <nb/fidelity_checks/gnn/qet/qet_verification>
    CGCNN against the authors' code: the crystal graph, one convolution, training mode and the eight published models <nb/fidelity_checks/gnn/cgcnn/cgcnn_verification>
    SpookyNet, block by block: the paper's equations and the reference implementation <nb/fidelity_checks/hybnn/spookynet/spookynet_verification>
@@ -632,6 +649,7 @@ gradients and timings.
    SchNet fast path: parity with the reference <nb/parity_checks/gnn/schnet/schnet_parity>
    PaiNN fast path: parity with the reference <nb/parity_checks/gnn/painn/painn_parity>
    NewtonNet fast path: parity with the reference <nb/parity_checks/gnn/newtonnet/newtonnet_parity>
+   Cormorant fast path: parity with the reference <nb/parity_checks/gnn/cormorant/cormorant_parity>
    DimeNet and DimeNet++ fast path: parity with the reference <nb/parity_checks/gnn/dimenet/dimenet_parity>
    GemNet fast path: parity with the reference <nb/parity_checks/gnn/gemnet/gemnet_parity>
    TensorNet fast path: parity with the reference <nb/parity_checks/gnn/tensornet/tensornet_parity>

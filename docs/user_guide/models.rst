@@ -291,6 +291,39 @@ displacement features.
 - ``configs/model/newtonnet.yaml`` lists every option with its default, and the
   paper's settings.
 
+Cormorant
+=========
+:class:`~xnn.gnn.models.cormorant.Cormorant` (`risilab/cormorant
+<https://github.com/risilab/cormorant>`_) is the covariant molecular network of
+`Anderson et al., Adv. Neural Inf. Process. Syst. 32 (2019)
+<https://doi.org/10.48550/arXiv.1906.04015>`_. Each atom carries complex
+spherical tensors, and Clebsch-Gordan products are the only nonlinearity. Its
+defaults are those of the authors' MD17 model. The paper's QM9 model adds a
+message passing input and a two-network readout.
+
+.. code-block:: yaml
+
+   model:
+     name: cormorant
+     cutoff: 10.0
+     n_features: 10
+     n_interactions: 4
+     extra:
+       species: [1, 6, 7, 8, 9]       # Elements of the one-hot input
+       input_featurization: mpnn      # The QM9 model's input
+       readout: pmlp                  # The QM9 model's readout
+
+- Every element in your data must be listed in ``species``.
+- The authors' code couples all atom pairs of a molecule. Keep ``cutoff`` well
+  beyond the learned soft cutoff, which starts at 1.73 Angstrom.
+- ``readout: pmlp`` predicts one energy per structure. It gives no per-atom
+  energies and does not export to LAMMPS.
+- For small molecules on a GPU, ``XNNCalculator(..., cuda_graph=True)`` replays
+  each evaluation as one CUDA graph. Dynamics of ethanol run about four times
+  faster, with the same results.
+- ``configs/model/cormorant.yaml`` lists every option with its default, and the
+  paper's settings.
+
 TensorNet
 =========
 :class:`~xnn.gnn.models.tensornet.TensorNet` (`torchmd/torchmd-net
@@ -1354,6 +1387,13 @@ the license that applies to them.
   positions need ``position_response=True``.
 - Hessians and their parameter gradients are exact, see
   :ref:`howto-hessians`.
+- Each structure of a batch gets the result it would get alone. Only the
+  structures that need them get the extra SCF starts of ``scf_starts``, and
+  each structure stops iterating once it has converged.
+- In a fit that evaluates the same batches at every step, set
+  ``density_cache`` to the number of batches. Each batch then starts its SCF
+  from its own last solution, which needs far fewer iterations than a cold
+  start.
 
 Tight-binding methods: GFN0-xTB, GFN1-xTB, GFN2-xTB
 ===================================================
