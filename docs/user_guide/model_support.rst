@@ -65,6 +65,13 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+   * - Cormorant
+     - |Y|
+     - |O|
+     - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
    * - TensorNet
      - |Y|
      - |Y|
@@ -383,6 +390,8 @@ Why a cell is orange or red:
   hydrogen- and halogen-bond rows of the export, valid while every atom stays
   within half the model's ``skin`` of where they were chosen.
 - **D4, Reference-Path (orange).** See the add-on terms below.
+- **Cormorant, LAMMPS (orange).** The linear readout exports. The ``pmlp``
+  readout predicts one energy per structure and does not.
 - **MEGNet and CGCNN, ASE, LAMMPS and MDI (red).** These models predict one
   property per structure, such as a band gap, rather than a potential energy.
   They have no forces for molecular dynamics.
@@ -402,6 +411,9 @@ Notes on individual models:
   when every element has networks of the same shape (the default), evaluates
   them together. ``"auto"`` takes it below a size measured for each GPU and
   precision (about 300k edges on an A100), where it is faster.
+- **Cormorant.** The upstream is risilab/cormorant at commit ``6a4b637``. It gives
+  energies only, so the forces are checked against finite differences of its
+  energies.
 - **DimeNet.** The upstream times its steps on TensorFlow's graph executor.
   Compare it with a captured xnn step (``trainer.cuda_graph: true``, see
   :ref:`howto-fast-paths`), which runs the same reference implementation and

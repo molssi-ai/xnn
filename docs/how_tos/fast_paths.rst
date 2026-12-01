@@ -15,7 +15,8 @@ contraction of MACE and NequIP (where we use `cuEquivariance
 <https://github.com/NVIDIA/cuEquivariance>`_), the equivariant linear layers,
 element self-connections and radial networks of MACE, the continuous-filter
 convolution of SchNet, the message block of PaiNN, the edge sums of the force and
-displacement features of NewtonNet, the embedding and interaction layers of
+displacement features of NewtonNet, the Clebsch-Gordan coupling of Cormorant's
+vertex networks, the embedding and interaction layers of
 TensorNet (and of QET's TensorNet trunk), the blocks and readouts of MEGNet, the network of CGCNN up to the pooling, the shell convolutions of AIMNet2, the neighbor sums of GemNet's
 bilinear layers, the triplet sums of DimeNet and DimeNet++, the tensor products
 of Allegro, the edge-basis sums and ``Ar`` messages of CACE, the pair sums of
@@ -84,6 +85,8 @@ training, and store them as minimum edge counts (atom counts for LES):
   :data:`xnn.gnn.fast.painn.AUTO_POLICY_TRAINING`
 - NewtonNet: :data:`xnn.gnn.fast.newtonnet.AUTO_POLICY`,
   :data:`xnn.gnn.fast.newtonnet.AUTO_POLICY_TRAINING`
+- Cormorant: :data:`xnn.gnn.fast.cormorant.AUTO_POLICY`,
+  :data:`xnn.gnn.fast.cormorant.AUTO_POLICY_TRAINING`
 - TensorNet and QET: :data:`xnn.gnn.fast.tensornet.AUTO_POLICY`,
   :data:`xnn.gnn.fast.tensornet.AUTO_POLICY_TRAINING`
 - MEGNet: :data:`xnn.gnn.fast.megnet.AUTO_POLICY`,
@@ -305,7 +308,7 @@ ordinary steps.
 Captured evaluations
 ====================
 An evaluation of a small structure is bound by kernel launches in the same
-way. For DimeNet, DimeNet++, GemNet, PhysNet, SpookyNet, MACE, AIMNet2, TensorNet, QET and QRNN, the ASE
+way. For DimeNet, DimeNet++, GemNet, PhysNet, SpookyNet, MACE, AIMNet2, TensorNet, QET, QRNN and Cormorant, the ASE
 calculator can record the evaluation once as a CUDA graph and replay it at every step:
 
 .. code-block:: python
