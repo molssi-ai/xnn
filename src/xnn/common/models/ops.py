@@ -342,7 +342,7 @@ def make_activation(activation) -> nn.Module:
     ----------
     activation : str or torch.nn.Module
         One of ``"silu"`` (also ``"swish"``), ``"celu"`` (ANI, alpha=0.1), ``"gaussian"``
-        (original ANI-1), ``"tanh"``, ``"relu"``, ``"sigmoid"``, ``"ssp"``
+        (original ANI-1), ``"tanh"``, ``"relu"``, ``"leaky_relu"`` (slope 0.01), ``"sigmoid"``, ``"ssp"``
         (the exact shifted softplus of SchNet / PhysNet), ``"softplus"``
         (:class:`Softplus`), ``"scaled_tanh"`` (:class:`ScaledTanh`),
         ``"square"``, ``"gelu"`` (:class:`GELU`, the exact form) or
@@ -369,6 +369,7 @@ def make_activation(activation) -> nn.Module:
         "gaussian": GaussianActivation,
         "tanh": nn.Tanh,
         "relu": nn.ReLU,
+        "leaky_relu": lambda: nn.LeakyReLU(0.01),
         "sigmoid": nn.Sigmoid,
         "ssp": ShiftedSoftplus,
         "softplus": Softplus,
