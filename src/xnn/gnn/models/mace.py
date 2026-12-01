@@ -693,6 +693,9 @@ PAIR_GRADIENT = 0.5
 #: Bytes per edge kept free on the device outside PyTorch's memory pool, where the fast kernel
 #: allocates the index buffers of weights read by bond.
 PAIR_INDEX_BYTES = 64
+#: Bytes per edge that the fast kernel's one-pass message pass allocates outside PyTorch's memory pool
+#: (its workspace); a one-pass decision keeps them free on top of the PyTorch memory it needs.
+KERNEL_WORKSPACE_BYTES = 448
 #: The smallest block, in edges.
 MIN_MESSAGE_BLOCK = 1 << 16
 
@@ -893,11 +896,14 @@ class _InteractionBase(nn.Module):
             return 0
         size = edge_feats.element_size()
         weights = n_edges * self.conv_tp.weight_numel * size
+        workspace = n_edges * KERNEL_WORKSPACE_BYTES
         device = edge_feats.device
-        free = (torch.cuda.mem_get_info(device)[0] + torch.cuda.memory_reserved(device)
-                - torch.cuda.memory_allocated(device))
-        if (n_edges * (self.message_need + extra) * size * MESSAGE_BLOCK_MARGIN <= free
-                or weights * MESSAGE_BLOCK_HEADROOM <= free):
+        # the workspace comes from the device's memory outside the pool, which the pool's cache cannot serve
+        unpooled = torch.cuda.mem_get_info(device)[0]
+        free = unpooled + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)
+        if workspace <= unpooled and (
+                n_edges * (self.message_need + extra) * size * MESSAGE_BLOCK_MARGIN + workspace <= free
+                or weights * MESSAGE_BLOCK_HEADROOM + workspace <= free):
             return 0
         return max(MIN_MESSAGE_BLOCK, int(free / (MESSAGE_BLOCK_SHARE * self.conv_tp.weight_numel * size)))
 
