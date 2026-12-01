@@ -46,6 +46,50 @@ def test_capture_preparation_nests_and_ends():
     assert not preparing_capture()
 
 
+def _sin_block(x: torch.Tensor) -> torch.Tensor:
+    return torch.sin(x) * 2 + 1
+
+
+def _fuser_states():
+    c = torch._C
+    return (c._jit_can_fuse_on_cpu(), c._jit_can_fuse_on_gpu(), c._jit_texpr_fuser_enabled(), c._jit_llga_enabled())
+
+
+def test_jit_fusers_off_switches_and_restores():
+    """The TorchScript fusers are off inside the context and back to their states after it, an error included."""
+    from xnn.common.models.fast import jit_fusers_off
+    c = torch._C
+    before = _fuser_states()
+    try:
+        c._jit_set_texpr_fuser_enabled(True)
+        c._jit_override_can_fuse_on_cpu(True)
+        start = _fuser_states()
+        with jit_fusers_off():
+            assert _fuser_states() == (False, False, False, False)
+            f = torch.jit.script(_sin_block)
+            x = torch.randn(5)
+            for _ in range(3):
+                assert torch.allclose(f(x), torch.sin(x) * 2 + 1)
+        assert _fuser_states() == start
+        with pytest.raises(RuntimeError):
+            with jit_fusers_off():
+                raise RuntimeError("inside")
+        assert _fuser_states() == start
+    finally:
+        c._jit_override_can_fuse_on_cpu(before[0]); c._jit_override_can_fuse_on_gpu(before[1])
+        c._jit_set_texpr_fuser_enabled(before[2]); c._jit_set_llga_enabled(before[3])
+
+
+def test_jit_fusers_off_prints_no_warning():
+    """Entering and leaving the context writes nothing to stderr (no nvFuser deprecation message)."""
+    import subprocess
+    import sys
+    code = "from xnn.common.models.fast import jit_fusers_off\nwith jit_fusers_off():\n    pass\n"
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0, run.stderr
+    assert "nvfuser" not in run.stderr.lower()
+
+
 class _Planned(torch.nn.Module):
     """A stand-in model that only provides an index planner."""
 
