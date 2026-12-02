@@ -4,16 +4,22 @@
 Load a Pre-trained Model
 *****************************
 
-The ``from_pretrained()`` function loads the model artifacts: the original
-foundation models pre-trained by their main developer teams (e.g., MACE and
-AIMNet2), models trained with xnn, Zenodo uploads and local checkpoints, all can
-be loaded through the same function call and the same cache. MatGL's TensorNet,
-QET and MEGNet models load with ``TensorNet.from_foundation()``,
-``QET.from_foundation()`` and ``MEGNet.from_foundation()``, and a local MatGL
-directory of any of them loads with ``from_pretrained()``. The pretrained
-CGCNN models load with ``CGCNN.from_foundation()``. The
-``notebooks/examples/common/models/pretrained_models_tutorial.ipynb`` notebook provides a
-runnable version of this page.
+The ``from_pretrained()`` function loads the model artifacts, including the
+original foundation models pre-trained by their main developer teams (e.g., MACE
+and AIMNet2), models trained with xnn, model artifacts from Zenodo and local
+checkpoints. 
+
+.. Note::
+
+   - Package-specific model artifacts such as MatGL's TensorNet, QET and MEGNet
+     models can be loaded with ``TensorNet.from_foundation()``,
+     ``QET.from_foundation()`` and ``MEGNet.from_foundation()``. A local MatGL
+     directory of any of these models can also be loaded with
+     ``from_pretrained()``.
+   - The pretrained CGCNN models load with ``CGCNN.from_foundation()``.
+
+The :doc:`Pre-trained models tutorial </examples/nb/examples/common/models/pretrained_models_tutorial>`
+provides a runnable tutorial for loading and using pre-trained models.
 
 .. note::
 
@@ -24,6 +30,9 @@ runnable version of this page.
 
 Inspect the model registry
 ==========================
+All registered models can be listed and inspected with the
+:func:`~xnn.common.models.list_models`. Each model has a model card with its
+source, license, citation, cutoff, elements, heads and other information. 
 
 .. code-block:: python
 
@@ -50,6 +59,9 @@ The ``xnn models`` command does the same from a shell:
 
 Load a model
 ============
+The ``from_pretrained`` function returns a model object wrapped in the
+:class:`~xnn.common.models.outputs.ForceStressOutput` class. This object is
+already in the ``eval()`` mode and in the model checkpoint's ``dtype``.
 
 .. code-block:: python
 
@@ -63,13 +75,11 @@ Load a model
    model = from_pretrained("runs/exp/best.pt")                   # Trainer checkpoint
    model = from_pretrained("path/to/model_dir")                  # Portable model directory
 
-The ``from_pretrained`` function returns a model object wrapped in the
-:class:`~xnn.common.models.outputs.ForceStressOutput` class. This object is
-already in the ``eval()`` mode and in the model checkpoint's ``dtype``. 
 
-A checkpoint rebuilds the model it was trained as, even when a later xnn
-version changes that model's defaults: its config records every option of the
-model, the defaults it used included.
+A checkpoint rebuilds the model it was trained, even when a later xnn version
+changes that model's default configurations. The embedded config object records
+every option of the model, including the defaults that were in effect when the
+model was trained.
 
 Here are some additional options for customizing the load behavior:
 
@@ -97,22 +107,26 @@ config, model card and other information. For ASE, you can wrap the model in an
 The cache
 =========
 Each model is cached once into a portable directory with ``card.json``,
-``config.yaml`` and ``model.pt`` (no pickled objects, no absolute paths). An
-external format such as a ``mace-torch`` file is automatically converted to an
-xnn-native format on the first load and subsequent loads will be carried out
-offline.
+``config.yaml`` and ``model.pt`` (but with no pickled objects and no absolute
+paths). An external format such as a ``mace-torch`` file is automatically
+converted to an xnn-native format on the first load and subsequent loads can be
+carried out offline.
 
 .. code-block:: python
 
    from_pretrained("mace-off23-small", cache_dir="/scratch/me/xnn-models")
 
-Without ``cache_dir`` the ``XNN_MODELS`` environment variable sets the
-directory, then ``$XNN_CACHE/models``, and then ``models/`` in a source checkout
+Without ``cache_dir`` function argument, the ``XNN_MODELS`` environment variable
+sets the caching directory. The next priority can be set by
+``$XNN_CACHE/models``, and then ``models/`` in a source checkout
 (``~/.cache/xnn/models`` for an installed package).
 
-The ``XNN_OFFLINE=1`` or ``local_files_only=True`` variables forbid xnn to
-access the network. Setting ``force_download=True`` forces xnn to fetch the
-model over the network again.
+.. Note::
+
+   - Setting the ``XNN_OFFLINE=1`` or ``local_files_only=True`` variables forbid
+     xnn to access the network. 
+   - Setting ``force_download=True`` forces xnn to fetch the model over the
+     network again.
 
 Cached directories are designed to be portable and self-sufficient. You can copy
 them to another machine and they can be loaded there by using the folder name,

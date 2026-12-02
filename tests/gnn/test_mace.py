@@ -257,9 +257,9 @@ def test_message_blocks_setting():
 
 def test_message_blocks_auto_size_from_free_memory(monkeypatch):
     """"auto" on a GPU: one pass while the message passes of all edges from this interaction on (with the
-    margin) fit into the free memory (unused plus reserved but unallocated), or its own weights four
-    times; else blocks whose weights take a sixteenth of it, at least MIN_MESSAGE_BLOCK edges; training
-    mode stays a single pass."""
+    margin) and the kernel's workspace fit into the free memory (unused plus reserved but unallocated), or
+    its own weights four times and the workspace; else blocks whose weights take a sixteenth of it, at
+    least MIN_MESSAGE_BLOCK edges; training mode stays a single pass."""
     import xnn.gnn.models.mace as mm
     model = _build(T=1).eval()
     block = model.interactions[0]
@@ -281,7 +281,7 @@ def test_message_blocks_auto_size_from_free_memory(monkeypatch):
     monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 3000)
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 1000)
     assert block.message_need == 2 * numel + sum(block.radial_MLP)
-    per_edge = mm.MESSAGE_BLOCK_MARGIN * 4 * block.message_need
+    per_edge = mm.MESSAGE_BLOCK_MARGIN * 4 * block.message_need + mm.KERNEL_WORKSPACE_BYTES
     n = 10 ** 8
     unused["bytes"] = math.ceil(n * per_edge) - 2000
     assert block._message_block_size(Edges(n)) == 0
@@ -297,6 +297,7 @@ def test_message_memory_counts_the_later_interactions(monkeypatch):
     """Each interaction's message memory holds what every later one keeps (weights and radial layers) and
     the largest weight gradient; a first interaction whose own weights fit four times runs unblocked
     even when the later ones would not."""
+    import xnn.gnn.models.mace as mm
     model = _build(T=2).eval()
     first, last = model.interactions
     w0, w1 = first.conv_tp.weight_numel, last.conv_tp.weight_numel
@@ -312,7 +313,7 @@ def test_message_memory_counts_the_later_interactions(monkeypatch):
         def element_size(self):
             return 4
 
-    free = {"bytes": 4 * 10 ** 8 * w0 * 4}
+    free = {"bytes": 4 * 10 ** 8 * w0 * 4 + 10 ** 8 * mm.KERNEL_WORKSPACE_BYTES}
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (free["bytes"], 1 << 40))
     monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: 0)
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
@@ -320,6 +321,38 @@ def test_message_memory_counts_the_later_interactions(monkeypatch):
     assert first._message_block_size(Edges()) == 0
     free["bytes"] -= 1
     assert first._message_block_size(Edges()) > 0
+
+
+def test_message_blocks_keep_the_kernel_workspace_free(monkeypatch):
+    """The one-pass decision keeps KERNEL_WORKSPACE_BYTES per edge free outside the message passes' own
+    memory, and outside PyTorch's pool: free memory that holds the passes but not the workspace, or holds
+    both only through the pool's cache, makes the pass run in blocks."""
+    import xnn.gnn.models.mace as mm
+    model = _build(T=1).eval()
+    block = model.interactions[0]
+    n = 10 ** 8
+
+    class Edges:
+        is_cuda = True
+        device = torch.device("cuda")
+        shape = (n, 8)
+
+        def element_size(self):
+            return 4
+
+    # the smaller of the two one-pass needs (all message passes, or four times this pass's weights)
+    passes = math.ceil(n * (block.message_need + 0.0) * 4 * mm.MESSAGE_BLOCK_MARGIN)
+    need = min(passes, n * block.conv_tp.weight_numel * 4 * mm.MESSAGE_BLOCK_HEADROOM)
+    workspace = n * mm.KERNEL_WORKSPACE_BYTES
+    free = {"bytes": need + workspace, "cached": 0}
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (free["bytes"], 1 << 40))
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device: free["cached"])
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device: 0)
+    assert block._message_block_size(Edges()) == 0
+    free["bytes"] = need + workspace - 1
+    assert block._message_block_size(Edges()) > 0
+    free["bytes"], free["cached"] = workspace - 1, need + 1
+    assert block._message_block_size(Edges()) > 0
 
 
 def test_select_fast_defaults_to_the_parameters():
