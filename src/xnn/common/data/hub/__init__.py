@@ -24,6 +24,7 @@ from . import (
     ani1x,  # noqa: F401
     ani2x,  # noqa: F401
     argon_md,  # noqa: F401
+    atct,  # noqa: F401
     ethanol_response,  # noqa: F401
     gmtkn55,  # noqa: F401
     h2_combustion,  # noqa: F401

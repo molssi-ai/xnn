@@ -1,9 +1,11 @@
-"""Optional C++ / OpenMP CPU kernels of some fast paths (D3, D4, the HDNNP symmetry functions).
+"""Optional C++ / OpenMP CPU kernels of some fast paths (D3, D4, the HDNNP symmetry functions, the
+semiempirical SCF iterations and the OMx matrices of small molecules).
 
 xnn's CPU paths are PyTorch code. For D3, D4 and the HDNNP symmetry functions an optional
 backend of hand-written C++ / OpenMP kernels is available as well, with the loops of the Fortran
-reference codes. It is off by default; turn it on with :func:`enable` or the environment variable
-``XNN_CPP_KERNELS=1``. The kernels ship as C++ source and are compiled with
+reference codes, and for the SCF iterations and the OMx matrix build of small molecules without
+gradients, with the formulas of their NumPy host forms. It is off by default; turn it on with
+:func:`enable` or the environment variable ``XNN_CPP_KERNELS=1``. The kernels ship as C++ source and are compiled with
 :func:`torch.utils.cpp_extension.load_inline` the first time they run (a C++ compiler with OpenMP
 and ``ninja`` are needed, ``pip install "xnns[cpu-kernels]"``); PyTorch keeps the build in its
 extension cache, so later processes load it. Where the build fails, or while the backend is off,

@@ -224,6 +224,21 @@ Agreement with the upstream codes under identical weights:
   open shells and transition metals included. The PM6 and PM7 S22 interaction
   energies of the PM7 paper are reproduced. MOPAC's PM6-ORG gradient
   is not the derivative of its energy, while xnn's is.
+- **OM2, OM3, ODM2, ODM3** (`Dral et al., J. Chem. Theory Comput. 12, 1082
+  (2016) <https://doi.org/10.1021/acs.jctc.5b01046>`_; `Dral, Wu and Thiel,
+  J. Chem. Theory Comput. 15, 1743 (2019)
+  <https://doi.org/10.1021/acs.jctc.8b01265>`_): the development snapshot of
+  SCINE Sparrow with these methods to round-off, about 1e-13 hartree in SCF
+  energies, core Hamiltonians and Fock matrices, closed and open shells.
+  Sparrow has no dispersion term, so ODM2 and ODM3 are compared without it.
+- **PM6-ML** (`Honza-R/mopac-ml <https://github.com/Honza-R/mopac-ml>`_): the
+  converted correction reproduces TorchMD-Net on the published checkpoint to
+  about 1e-16 in energies and 1e-15 in forces in float64, and to float32
+  round-off in single precision. The heats of formation of the whole method
+  match the MOPAC-ML interface to about 1e-5 kcal/mol, and the gradients to
+  1e-4 kcal/mol/Angstrom, at a tight SCF convergence. MOPAC's gradient of
+  N-methylacetamide is not the derivative of its energy (0.06
+  kcal/mol/Angstrom), while xnn's is.
 
 In xnn, fidelity means that published results can be reproduced, that weights
 move in either direction (:ref:`howto-transplant`), and that the

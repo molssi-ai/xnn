@@ -6,8 +6,8 @@
 [![Issues](https://img.shields.io/github/issues/molssi-ai/xnn)](https://github.com/molssi-ai/xnn/issues)
 [![Pull requests](https://img.shields.io/github/issues-pr/molssi-ai/xnn)](https://github.com/molssi-ai/xnn/pulls)
 
-Machine-learning interatomic potentials for molecules and materials behind one
-PyTorch interface. 
+Accelerated neural network interatomic potentials for molecules and materials
+behind one PyTorch interface. 
 
 **x** in **xnn** refers to the neural network model architectures: **g** stands
 for graph, **d** for dense, **c** for convolutional, **ff** for classical
@@ -167,9 +167,9 @@ Other deployment routes:
 | Convolutional neural networks (`cnn`) | 3D steerable-/ conventional- / spherical-CNN |
 | Force field neural networks (`ffnn`) | ReaxFF / ReaxFF-nn, OPLS-AA / L-OPLS, DREIDING / X6, AMBER (ff94), CHARMM22, AMOEBA, HIPPO, GFN-FF |
 | Transformer neural networks (`trfnn`) | ET (the TorchMD-Net equivariant transformer), Equiformer, EquiformerV2 |
-| Hybrid neural networks (`hybnn`) | BAMBOO, SpookyNet, ByteFF, ByteFF-Pol |
+| Hybrid neural networks (`hybnn`) | BAMBOO, SpookyNet, ByteFF, ByteFF-Pol, PM6-ML |
 | Kernel-based neural networks (`krnn`) | GDML, sGDML |
-| Semiempirical quantum mechanics neural networks (`sqmnn`) | PM3, PM6, PM6-ORG, PM7 (classics or trainable), GFN0-xTB, GFN1-xTB, GFN2-xTB, DFTB1, DFTB2 (SCC-DFTB), DFTB3 |
+| Semiempirical quantum mechanics neural networks (`sqmnn`) | PM3, PM6, PM6-ORG, PM7 (classics or trainable), OM2, OM3, ODM2, ODM3, GFN0-xTB, GFN1-xTB, GFN2-xTB, DFTB1, DFTB2 (SCC-DFTB), DFTB3 |
 
 Each model is checked against its reference code or paper
 (`notebooks/fidelity_checks/`). See the User Guide on [Model
@@ -201,7 +201,7 @@ If you use xnn in your work, please cite it as:
   author  = {Mostafanejad, Mohammad},
   title   = {xnn: Machine-learning interatomic potentials for molecules and materials},
   year    = {2026},
-  version = {0.35.1},
+  version = {0.36.0},
   url     = {https://github.com/molssi-ai/xnn}
 }
 ```

@@ -61,6 +61,7 @@ shells (``spin_multiplicity`` > 1, or an odd electron count).
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
@@ -69,6 +70,7 @@ from torch import Tensor, nn
 
 from xnn.common.data import AtomicGraph
 from xnn.common.models import InteratomicPotential
+from xnn.common.models.fast import AutoPolicy
 
 from ..common import elements as el
 from ..common.parameters import ELEMENT_PARAMETERS, GAUSSIAN_PARAMETERS, PAIR_PARAMETERS, ParameterSet, read_parameters
@@ -96,6 +98,7 @@ from .scf import (
     Layout,
     SCFDensity,
     SCFGraphCache,
+    SCFResult,
     _per_device,
     empty_result,
     homo_orbitals,
@@ -130,6 +133,17 @@ BUCKET_SPACING = 2
 #: Whether a cold batch of closed and open shells solves its closed shells restricted, apart from the open shells,
 #: per device type (fewer operations; on a GPU a second, smaller run costs more than it saves).
 SPLIT_SPINS = {"cpu": True, "cuda": False}
+#: On a GPU without the graphs of the fast path, the largest batch of further cold starts (the smeared runs of
+#: :attr:`NDDO.scf_starts` of the open shells and of the structures that need them), in runs times basis functions
+#: squared, that runs on the host: hundreds of launched iterations of a few small matrices cost more than the host's
+#: arithmetic and the transfers.
+HOST_RESTART_ELEMENTS = 2 * 64 * 64
+#: Where ``use_fast="auto"`` replays graphs on a GPU: below a size, the ordered atom pairs of the largest structure
+#: of the batch (the replays cost memory and work that the launches of large structures no longer repay), for an
+#: evaluation and in training mode.
+AUTO_POLICY = AutoPolicy(default_max_edges_float64=185_000)
+AUTO_POLICY_TRAINING = AutoPolicy(max_edges_float64={"L40S": 5_000, "A30": 1_500},
+                                  default_max_edges_float64=58_000)
 _CORRECTION_CONSTANTS = {"YNE": YNE, "DISP": DISPERSION, "HBOND": HBOND, "HH_SHORT": HH_SHORT}
 # the trainable values of the bond-order and resonance-overlap terms
 _TERM_GROUPS = ("BOND_ORDER", "BOND_ORDER_WINDOW", "BOND_ORDER_CUTOFF", "RESONANCE_OVERLAP")
@@ -279,7 +293,89 @@ def _q_signature(q: dict) -> tuple:
     return walk(q)
 
 
-class NDDO(InteratomicPotential):
+def _on_device(device: torch.device, layout: Layout, tensors: List[Tensor],
+               bond_order: Optional[BondOrder]) -> Tuple[Layout, List[Tensor], Optional[BondOrder]]:
+    """A layout, tensors and bond-order pairs on ``device``."""
+    moved = Layout(layout.n_struct, layout.n_basis, layout.k, layout.atom_struct.to(device), layout.ao.to(device),
+                   layout.pair_a.to(device), layout.pair_b.to(device), layout.valid.to(device),
+                   layout.group_min_pairs)
+    moved.padded_pairs, moved.fixed = layout.padded_pairs, layout.fixed
+    bo = None
+    if bond_order is not None:
+        bo = BondOrder(*[t.to(device) for t in bond_order.tensors()], bond_order.n_struct, bond_order.n_basis,
+                       bond_order.k, bond_order.masked)
+    return moved, [t.to(device) for t in tensors], bo
+
+
+def _host_restarts(H: Tensor, runs: int) -> bool:
+    """Whether ``runs`` further cold starts of the basis size of ``H`` run on the host (a GPU batch of at most
+    :data:`HOST_RESTART_ELEMENTS`)."""
+    return H.is_cuda and runs * H.shape[-1] ** 2 <= HOST_RESTART_ELEMENTS
+
+
+def _result_on(device: torch.device, result: SCFResult) -> SCFResult:
+    return SCFResult(*[x.to(device) if isinstance(x, Tensor) else x for x in result])
+
+
+class ColdStartSCF:
+    """The SCF of a cold start of a model with the attributes ``max_iter``, ``tol_density``, ``tol_energy``,
+    ``scf_starts``, ``restart_gap`` and ``search_starts`` (see :class:`NDDO`)."""
+
+    def _cold_scf(self, layout: Layout, H: Tensor, W1: Tensor, W2: Tensor, n_alpha: Tensor, n_beta: Tensor,
+                  uhf: bool, open_shell: Tensor, guess: Tensor, bond_order: Optional[BondOrder] = None,
+                  graph_cache=None, graph_key: tuple = ()):
+        """The SCF of a cold start: the first of :attr:`scf_starts`, the others for the structures that need them
+        (:func:`~.scf.restart_mask`; ``open_shell`` marks the open shells), then any :attr:`search_starts`; per
+        structure the lowest solution."""
+        def start(lay, h, w1, w2, na, nb, g, bo, kt, steps, cache, key, spin=None, schedule=None):
+            return run_scf(lay, h, w1, w2, na, nb, uhf, g, self.max_iter, self.tol_density, self.tol_energy,
+                           smearing=kt, smear_steps=steps, spin_guess=spin, graph_cache=cache, graph_key=key,
+                           bond_order=bo, schedule=schedule)
+        full = (layout, H, W1, W2, n_alpha, n_beta, guess, bond_order)
+        result = start(*full, *self.scf_starts[0], graph_cache, graph_key)
+        # the other runs where the first may have settled in an excited aufbau state: all of them in one batch,
+        # the structures that need them once per schedule
+        if len(self.scf_starts) > 1:
+            need = restart_mask(result, open_shell, self.restart_gap)
+            if bool(need.any()):
+                idx = need.nonzero().squeeze(-1)
+                starts = self.scf_starts[1:]
+                m = int(idx.numel())
+                rep = idx.repeat(len(starts))
+                sub, H_s, W1_s, W2_s, bo_s = restrict(layout, rep, H, W1, W2, bond_order)
+                kt0 = torch.cat([H.new_full([m], kt) for kt, _ in starts])
+                steps = torch.cat([torch.full([m], n, dtype=torch.long, device=H.device) for _, n in starts])
+                inputs = [H_s, W1_s, W2_s, n_alpha[rep], n_beta[rep], guess[rep], kt0, steps]
+                # on a GPU these runs (each hundreds of launch-bound iterations) replay the graphs of their batch
+                # on the fast path, else small batches of them run on the host
+                cache, key = None, ()
+                host = False
+                if graph_cache is not None:
+                    cache, key = graph_cache, graph_key + ("restarts",) + tuple(idx.tolist())
+                else:
+                    host = _host_restarts(H, int(rep.numel()))
+                if host:
+                    sub, inputs, bo_s = _on_device(torch.device("cpu"), sub, inputs, bo_s)
+                H_s, W1_s, W2_s, na, nb, g, kt0, steps = inputs
+                both = start(sub, H_s, W1_s, W2_s, na, nb, g, bo_s, max(kt for kt, _ in starts),
+                             max(n for _, n in starts), cache, key, schedule=(kt0, steps))
+                if host:
+                    both = _result_on(H.device, both)
+                runs = [take_structures(both, torch.arange(j * m, (j + 1) * m, device=H.device))
+                        for j in range(len(starts))]
+                result = put_structures(result, lowest([take_structures(result, idx)] + runs), idx)
+        if self.search_starts:
+            results = [result]
+            for i in range(self.search_starts):
+                kicked, spin = search_guess(guess, layout, n_alpha, n_beta, uhf, i)
+                kt, steps = search_schedule(i)
+                results.append(start(layout, H, W1, W2, n_alpha, n_beta, kicked, bond_order, kt, steps,
+                                     graph_cache, graph_key, spin))
+            result = lowest(results)
+        return result
+
+
+class NDDO(ColdStartSCF, InteratomicPotential):
     """Base class of the NDDO methods; see the module docstring.
 
     Parameters
@@ -405,7 +501,7 @@ class NDDO(InteratomicPotential):
         6 suffice; a cold start then takes 4-6 times as long.
     use_fast : bool or str, optional
         The fast path (see :meth:`set_use_fast`): on a GPU, a batch composition evaluated before replays CUDA
-        graphs. ``"auto"`` (default) and ``True`` take it, ``False`` never.
+        graphs. ``True`` takes it, ``False`` never, ``"auto"`` (default) up to a measured structure size.
     """
 
     #: Name of the published parameter set of the method.
@@ -780,23 +876,37 @@ class NDDO(InteratomicPotential):
         evaluated more than :data:`~.scf.CAPTURE_AFTER` times replays CUDA graphs of its SCF iterations, of its
         density response and of its integral build and core-core terms with their derivatives to second order (from
         the parameters when they are trained), for every batch of it. The graphs compute what the launched kernels
-        compute (see :mod:`~xnn.sqmnn.models.graphed`). ``"auto"`` takes the fast path wherever it runs.
+        compute (see :mod:`~xnn.sqmnn.models.graphed`). ``"auto"`` takes the fast path where the largest structure
+        of a batch is below the size of :data:`AUTO_POLICY` (:data:`AUTO_POLICY_TRAINING` in training mode).
         """
         from xnn.common.models.fast import resolve_use_fast
         self.use_fast = resolve_use_fast(use_fast)
+        self._fast = self.use_fast in (True, "auto")
         return self
 
+    def _fast_now(self, device: torch.device, largest: int) -> bool:
+        """Whether an evaluation whose largest structure has ``largest`` atoms takes the fast path."""
+        if self.use_fast != "auto":
+            return bool(self.use_fast)
+        if device.type != "cuda":
+            return True
+        policy = AUTO_POLICY_TRAINING if self.training else AUTO_POLICY
+        return policy.decide(device, torch.float64, largest * (largest - 1))
+
     def _graph_cache(self):
-        return self._scf_graphs if self.use_fast in (True, "auto") else None
+        return self._scf_graphs if self._fast else None
 
     def _plan(self, z: Tensor, batch: Tensor, n_struct: int, uz: Sequence[int], q,
               composition: Optional[tuple] = None):
-        """Element indices, pairs and the basis layout of a batch; on the fast path kept per composition (the
-        graphs replay on its tensors)."""
+        """Element indices, pairs and the basis layout of a batch, kept per composition on the fast path (the
+        graphs replay on its tensors) and on the CPU (its index maps serve the next calls)."""
         device = z.device
         key = None
-        if self._graph_cache() is not None and z.is_cuda:
+        if not z.is_cuda:
+            key = ("cpu",) + (composition or _composition(z, batch)) + (n_struct,)
+        elif self._graph_cache() is not None:
             key = (composition or _composition(z, batch)) + (n_struct,)
+        if key is not None:
             plan = self._plans.get(key)
             if plan is not None and plan.signature == _q_signature(q):
                 self._plans[key] = self._plans.pop(key)           # most recent last
@@ -805,7 +915,7 @@ class NDDO(InteratomicPotential):
         lookup[torch.as_tensor(uz, device=device)] = torch.arange(len(uz), device=device)
         ea, n_orb, k, pa, pb, layout, has, valid = make_plan(
             z, batch, n_struct, lookup, torch.as_tensor(q["n_orb"], device=device),
-            _per_device(scf_module.GROUP_MIN_PAIRS, device))
+            scf_module.group_min_pairs(device))
         plan = _Plan(q=q, ea=ea, n_orb=n_orb, k=k, pa=pa, pb=pb, layout=layout, has=has, valid=valid,
                      signature=_q_signature(q))
         if key is not None:
@@ -954,46 +1064,6 @@ class NDDO(InteratomicPotential):
         else:
             graph.wants_second = False              # asked again by its next launched derivative
 
-    def _cold_scf(self, layout: Layout, H: Tensor, W1: Tensor, W2: Tensor, n_alpha: Tensor, n_beta: Tensor,
-                  uhf: bool, open_shell: Tensor, guess: Tensor, bond_order: Optional[BondOrder], graph_cache,
-                  graph_key: tuple):
-        """The SCF of a cold start: the first of :attr:`scf_starts`, the others for the structures that need them
-        (:func:`~.scf.restart_mask`; ``open_shell`` marks the open shells), then any :attr:`search_starts`; per
-        structure the lowest solution."""
-        def start(lay, h, w1, w2, na, nb, g, bo, kt, steps, cache, key, spin=None, schedule=None):
-            return run_scf(lay, h, w1, w2, na, nb, uhf, g, self.max_iter, self.tol_density, self.tol_energy,
-                           smearing=kt, smear_steps=steps, spin_guess=spin, graph_cache=cache, graph_key=key,
-                           bond_order=bo, schedule=schedule)
-        full = (layout, H, W1, W2, n_alpha, n_beta, guess, bond_order)
-        result = start(*full, *self.scf_starts[0], graph_cache, graph_key)
-        # the other runs where the first may have settled in an excited aufbau state: all of them in one batch,
-        # the structures that need them once per schedule
-        if len(self.scf_starts) > 1:
-            need = restart_mask(result, open_shell, self.restart_gap)
-            if bool(need.any()):
-                idx = need.nonzero().squeeze(-1)
-                starts = self.scf_starts[1:]
-                m = int(idx.numel())
-                rep = idx.repeat(len(starts))
-                sub, H_s, W1_s, W2_s, bo_s = restrict(layout, rep, H, W1, W2, bond_order)
-                kt0 = torch.cat([H.new_full([m], kt) for kt, _ in starts])
-                steps = torch.cat([torch.full([m], n, dtype=torch.long, device=H.device) for _, n in starts])
-                both = start(sub, H_s, W1_s, W2_s, n_alpha[rep], n_beta[rep], guess[rep], bo_s,
-                             max(kt for kt, _ in starts), max(n for _, n in starts), None, (),
-                             schedule=(kt0, steps))
-                runs = [take_structures(both, torch.arange(j * m, (j + 1) * m, device=H.device))
-                        for j in range(len(starts))]
-                result = put_structures(result, lowest([take_structures(result, idx)] + runs), idx)
-        if self.search_starts:
-            results = [result]
-            for i in range(self.search_starts):
-                kicked, spin = search_guess(guess, layout, n_alpha, n_beta, uhf, i)
-                kt, steps = search_schedule(i)
-                results.append(start(layout, H, W1, W2, n_alpha, n_beta, kicked, bond_order, kt, steps,
-                                     graph_cache, graph_key, spin))
-            result = lowest(results)
-        return result
-
     def _use_response(self) -> bool:
         if self.response == "never":
             return False
@@ -1036,6 +1106,7 @@ class NDDO(InteratomicPotential):
         device = pos.device
         # the atomic numbers and structure indices on the host, in one read
         composition = _composition(z, batch)
+        self._fast = self._fast_now(device, max(Counter(composition[1]).values(), default=0))
         missing = sorted(set(composition[0]) - set(self.supported))
         if missing:
             raise ValueError(f"{type(self).__name__} has no parameters for Z = {missing}")

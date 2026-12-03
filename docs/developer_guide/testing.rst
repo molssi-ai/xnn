@@ -34,9 +34,9 @@ What the tests check
   GemNet, SpookyNet, SchNet, PaiNN, NewtonNet, Cormorant, TensorNet, QET, MEGNet, CGCNN, ET, Equiformer, EquiformerV2, PhysNet,
   ANI, the spherical CNN, HDNNP against the RuNNer executable when
   ``XNN_RUNNER`` points to it,
-  BAMBOO, ByteFF, ByteFF-Pol, GDML, sGDML, LES, D3, D4), the reference program (OpenMM for OPLS, LAMMPS for ReaxFF,
-  AMBER, CHARMM and DREIDING, Tinker for AMOEBA and HIPPO, MOPAC for the NDDO
-  methods), and otherwise an independent implementation of the paper's
+  BAMBOO, ByteFF, ByteFF-Pol, the PM6-ML correction, GDML, sGDML, LES, D3, D4), the reference program (OpenMM for
+  OPLS, LAMMPS for ReaxFF, AMBER, CHARMM and DREIDING, Tinker for AMOEBA and HIPPO, MOPAC for the NDDO
+  methods, MOPAC-ML for PM6-ML), and otherwise an independent implementation of the paper's
   equations with its published tables (the SE(3) steerable CNN).
   ``test_mace`` also covers the foundation-checkpoint conversion in
   process, without downloads; ``test_amber``, ``test_charmm`` and

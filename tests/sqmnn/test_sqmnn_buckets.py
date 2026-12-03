@@ -12,7 +12,7 @@ import torch
 
 from xnn.common.data import collate, structure_to_graph
 from xnn.common.models import ForceStressOutput, hessian
-from xnn.sqmnn.models import PM3, PM6, PM6ORG, PM7, nddo, scf
+from xnn.sqmnn.models import OM2, PM3, PM6, PM6ORG, PM7, nddo, scf
 
 WATER = (np.array([[0.0, 0.0, 0.12], [0.0, 0.76, -0.47], [0.05, -0.75, -0.49]]), [8, 1, 1])
 FORMAMIDE = (np.array([[0, 0.42, 0], [1.2, 0.5, 0.02], [-0.72, -0.73, 0], [-0.55, 1.36, 0.01],
@@ -167,6 +167,23 @@ def test_fixed_layout_rebuilds_from_its_tensors(buckets):
         assert torch.equal(lay.scatter(blocks, pairs), second.scatter(blocks, pairs))
 
 
+def test_auto_replays_graphs_below_the_policy_sizes(monkeypatch):
+    """``use_fast="auto"`` takes the graphs on a GPU only below the size of its evaluation or training policy."""
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda *args: "NVIDIA A100-SXM4-80GB")
+    gpu, cpu = torch.device("cuda"), torch.device("cpu")
+    model = PM6()
+    for policy, train in ((nddo.AUTO_POLICY, False), (nddo.AUTO_POLICY_TRAINING, True)):
+        model.train(train)
+        bound = policy.upper_bound(gpu, torch.float64)
+        below = int((bound ** 0.5))
+        assert below * (below - 1) < bound <= (below + 2) * (below + 1)
+        assert model._fast_now(gpu, below) and not model._fast_now(gpu, below + 2)
+        assert model._fast_now(cpu, 10 * below)
+    assert PM6(use_fast=True)._fast_now(gpu, 10_000) and not PM6(use_fast=False)._fast_now(gpu, 10)
+    out = model.eval()(structure_to_graph({"pos": torch.tensor(WATER[0]), "atomic_numbers": WATER[1]}, 0.1))
+    assert torch.isfinite(out["energy"]).all() and model._graph_cache() is not None
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 @pytest.mark.parametrize("cls", [PM7, PM6ORG])
 def test_bucket_graphs_replay_shuffled_batches_on_gpu(cls):
@@ -189,6 +206,23 @@ def test_bucket_graphs_replay_shuffled_batches_on_gpu(cls):
         _close(_outputs(fast, data(), True), _outputs(ref, data(), True), 1e-8)
     assert any(g for b in fast._plans.values() for g in b.graphs.values())
 
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+@pytest.mark.parametrize("cls, options", [(PM7, {"reuse_density": False, "trainable": ["USS"]}),
+                                          (OM2, {"trainable": ["beta_s"]})])
+def test_open_shell_cold_starts_replay_smeared_graphs(cls, options):
+    """Cold starts of open shells on a GPU (smeared iterations, restarts at other temperatures) replay their
+    graphs with the reference's energies, forces and force-loss parameter gradients."""
+    settings = dict(tol_density=1e-12, tol_energy=1e-13, **options)
+    fast = cls(use_fast=True, **settings).cuda()
+    ref = cls(use_fast=False, **settings).cuda()
+
+    def data():
+        return collate([_graph(METHYL, mult=2.0, device="cuda"), _graph(CARBON, mult=3.0, device="cuda")])
+    for train in (False, True) * 3:
+        _close(_outputs(fast, data(), train), _outputs(ref, data(), train), 1e-8)
+    assert fast._scf_graphs.entries
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 def test_bucket_graphs_take_each_batchs_electrons():

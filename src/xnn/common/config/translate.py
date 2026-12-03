@@ -243,6 +243,15 @@ _KEY_TRANSLATIONS: dict[str, dict[str, str]] = {
         "rbf_type": "radial_basis",
         "max_z": "n_elements",
     },
+    # PM6-ML's correction (an ET); its checkpoints count atom types, not elements, in max_z
+    "pm6_ml": {
+        "embedding_dimension": "n_features",
+        "hidden_channels": "n_features",
+        "num_layers": "n_interactions",
+        "num_rbf": "n_rbf",
+        "cutoff_upper": "cutoff",
+        "rbf_type": "radial_basis",
+    },
     "tensornet": {
         "embedding_dimension": "n_features",
         "hidden_channels": "n_features",

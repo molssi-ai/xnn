@@ -42,7 +42,7 @@ xnn gives you the ability to install only what you need:
    pip install "xnns[gnn]"          # e3nn: NequIP, MACE, Allegro, CACE, AIMNet2, Equiformer, EquiformerV2
    pip install "xnns[ase]"          # ASE calculator, reading structure files
    pip install "xnns[vesin]"        # cell-list neighbor lists for large systems
-   pip install "xnns[cpu-kernels]"  # ninja, for the optional C++ CPU kernels (D3, D4, HDNNP)
+   pip install "xnns[cpu-kernels]"  # ninja, for the optional C++ CPU kernels (D3, D4, HDNNP, semiempirical)
    pip install "xnns[hub]"          # h5py, for the ANI datasets of the data hub
    pip install "xnns[ffnn]"         # RDKit, for typing molecules with OPLS / DREIDING / AMBER
    pip install "xnns[mdi]"          # pymdi, for the MDI engine (xnn mdi)
@@ -103,7 +103,8 @@ prints the xnn version and the list of available models.
    #  'cnn3d', 'd3', 'd4', 'dftb1', 'dftb2', 'dftb3', 'dimenet', 'dimenet++', 'dreiding', 'equiformer', 'equiformer_v2',
    #  'et', 'gdml', 'gemnet',
    #  'gfn0_xtb', 'gfn1_xtb', 'gfn2_xtb', 'gfnff','hdnnp',
-   #  'hippo', 'mace', 'megnet', 'nequip', 'nnp1g', 'opls', 'painn', 'physnet', 'pm3', 'pm6', 'pm6_org', 'pm7', 'qet', 'qrnn',
+   #  'hippo', 'mace', 'megnet', 'nequip', 'nnp1g', 'odm2', 'odm3', 'om2', 'om3',
+   #  'opls', 'painn', 'physnet', 'pm3', 'pm6', 'pm6_org', 'pm7', 'qet', 'qrnn',
    #  'reaxff', 's2cnn', 'schnet', 'se3cnn', 'sgdml', 'spookynet', 'tensornet']
 
 NequIP, MACE, Allegro, CACE, AIMNet2, Equiformer and EquiformerV2 only appear
