@@ -20,7 +20,7 @@ import torch
 
 from xnn.common.config.schema import ModelConfig
 from xnn.common.data import collate, structure_to_graph
-from xnn.common.models import ForceStressOutput, build_model
+from xnn.common.models import ForceStressOutput, build_model, cpu_extension
 from xnn.sqmnn.common import elements as el
 from xnn.sqmnn.common import list_parameter_sets, read_parameters, write_parameters
 from xnn.sqmnn.common.constants import COULOMB, EV_TO_KCAL, HARTREE
@@ -484,6 +484,8 @@ def test_warm_start_from_previous_orbitals(monkeypatch):
     z = WATER[1] * 8
     n = 6 * len(z) // 3                                                # basis functions
     monkeypatch.setattr(scf, "PSEUDO_MIN_BASIS", 0)
+    # the diagonalizations of the loops whose eigenvalue problems run through scf.eigh
+    monkeypatch.setattr(cpu_extension, "_ENABLED", False)
     calls = []
     full = scf.eigh
     monkeypatch.setattr(scf, "eigh", lambda A: calls.append(A.shape[-1]) or full(A))

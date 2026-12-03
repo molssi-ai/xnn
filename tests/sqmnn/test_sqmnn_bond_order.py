@@ -15,7 +15,7 @@ import torch
 
 from xnn.common.data import collate, structure_to_graph
 from xnn.common.models import ForceStressOutput, harmonic_analysis, hessian, hessian_vector_product
-from xnn.sqmnn.models import PM3, PM6, PM7, bond_order, core, nddo, scf
+from xnn.sqmnn.models import PM3, PM6, PM7, bond_order, core, nddo, scf, scf_host
 
 KCAL = 23.06054783061903
 # H-C#C-C#N, slightly bent
@@ -515,9 +515,9 @@ def test_stand_in_graph_dispatch(monkeypatch, cyano_terms):
     loop = scf.SCFLoop(layout, H.detach(), W1p, W2p, n_occ, weight, uhf, 8, filled, blocks, True, bo)
     loop.start(P)
     stand_in = types.SimpleNamespace(loop=loop, check=H.new_zeros(3), host=None, host_check=H.new_zeros(3),
-                                     dE_kept=loop.dE.clone())
-    stand_in.run = lambda stage: (scf.SCFGraphs._occupy_commit(stand_in) if stage == "occupy_commit"
-                                  else getattr(loop, stage)())
+                                     dE_kept=loop.dE.clone(), kt=H.new_zeros([H.shape[0]]))
+    ends = {"occupy_commit": scf.SCFGraphs._occupy_commit, "occupy_at_commit": scf.SCFGraphs._occupy_at_commit}
+    stand_in.run = lambda stage: ends[stage](stand_in) if stage in ends else getattr(loop, stage)()
     stand_in.diagonalize = lambda prefetched=False: scf.SCFGraphs.diagonalize(stand_in, prefetched)
     got = scf.solve_scf(scf._GraphedLoop(stand_in), layout, H.detach(), W1p, W2p, n_occ, weight, uhf, 8, filled,
                         blocks, 300, 1e-11, 1e-12, 2.0, 0, 0.05)
@@ -547,15 +547,19 @@ def test_stalled_iterations_are_detected():
     assert scf._iterate(_stand_in_loop(wandering), 60, 0, 0.0, 0.0, 1e-9, 1e-10, False, 0) == (60, False, False)
 
 
-def test_stalled_run_goes_on_level_shifted_to_the_same_solution(monkeypatch, cyano_terms):
+@pytest.mark.parametrize("host", [False, True])
+def test_stalled_run_goes_on_level_shifted_to_the_same_solution(monkeypatch, cyano_terms, host):
     """A run stopped as stalled goes on from its density with level-shifted iterations (and the bond-order term)
     and reaches the solution of an ordinary run; energy changes within round-off count as none, so a tolerance
-    below it still converges."""
+    below it still converges (from the launched loop and from the iterations in NumPy)."""
     bo, args, result = _recorded(monkeypatch, _model(cyano_terms), CYANOACETYLENE)
     layout, H, W1, W2, n_alpha, n_beta, uhf, guess = args[:8]
     W1p, W2p = scf.pack_one_center(W1.detach()), scf.pack_pairs(layout, W2.detach())
     P, n_occ, weight, filled, blocks = scf.scf_start(guess, n_alpha, n_beta, uhf, None)
-    loop = scf.SCFLoop(layout, H.detach(), W1p, W2p, n_occ, weight, uhf, 8, filled, blocks, False, bo)
+    if host:
+        loop = scf_host.HostLoop(layout, H.detach(), W1p, W2p, n_occ, weight, uhf, 8, filled, blocks, bo)
+    else:
+        loop = scf.SCFLoop(layout, H.detach(), W1p, W2p, n_occ, weight, uhf, 8, filled, blocks, False, bo)
     loop.start(P)
     real, shifts = scf._iterate, []
 
@@ -572,3 +576,27 @@ def test_stalled_run_goes_on_level_shifted_to_the_same_solution(monkeypatch, cya
     assert bool(got.converged.all()) and got.iterations < 300
     assert torch.allclose(got.electronic, result.electronic, rtol=0.0, atol=1e-8)
     assert torch.allclose(got.densities, result.densities, rtol=0.0, atol=1e-6)
+
+
+@pytest.mark.parametrize("closed", [True, False])
+def test_host_scf_iterations_carry_the_term(monkeypatch, cyano_terms, closed):
+    """The SCF iterations in NumPy carry the term's energy and Fock matrices: they reach the launched loop's
+    solution (closed shell; the vinyl radical, unrestricted)."""
+    if closed:
+        model, system, mult = _model(cyano_terms), CYANOACETYLENE, None
+    else:
+        model = PM7(yne_switch="off", bond_order_terms=_window_terms(VINYL, {(0, 1): 9.0}, 2.0, (1.1, 1.5)), **TIGHT)
+        system, mult = VINYL, 2.0
+    bo, args, _ = _recorded(monkeypatch, model, system, mult)
+    layout, H, W1, W2, n_alpha, n_beta, uhf, guess = args[:8]
+    W1p, W2p = scf.pack_one_center(W1.detach()), scf.pack_pairs(layout, W2.detach())
+    results = []
+    for elements in (0, scf_host.HOST_SCF_ELEMENTS):
+        with monkeypatch.context() as m:
+            m.setattr(scf_host, "HOST_SCF_ELEMENTS", elements)
+            results.append(scf.scf_solve(layout, H.detach(), W1p, W2p, n_alpha, n_beta, uhf, guess, 300, 1e-11,
+                                         1e-12, 8, 0.0, 0, None, 0.05, 10 ** 6, bond_order=bo))
+    ref, got = results
+    assert bool(got.converged.all()) and bool(ref.converged.all())
+    assert torch.allclose(got.electronic, ref.electronic, rtol=0.0, atol=1e-8)
+    assert torch.allclose(got.densities, ref.densities, rtol=0.0, atol=1e-6)
