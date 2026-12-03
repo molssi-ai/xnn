@@ -44,6 +44,6 @@ from . import (  # noqa: F401
            trfnn,
 )
 
-__version__ = "0.35.1"
+__version__ = "0.36.0"
 __all__ = ["common", "gnn", "cnn", "dnn", "ffnn", "hybnn", "krnn", "sqmnn", "trfnn",
            "__version__"]
