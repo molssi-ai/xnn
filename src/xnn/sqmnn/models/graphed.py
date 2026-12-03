@@ -135,6 +135,16 @@ class GraphedFunction:
         self.second = True
         return True
 
+    def gradients(self, inputs: Sequence[Tensor], cots: Sequence[Tensor]) -> List[Tensor]:
+        """The gradients of the inputs that require them, for cotangents ``cots`` of the differentiable outputs at
+        ``inputs``, from the forward and vector-Jacobian graphs (outside autograd)."""
+        self.run(inputs)
+        with torch.no_grad():
+            for buf, c in zip(self.cot, cots):
+                buf.data.copy_(c)
+        self.vjp_graph.replay()
+        return [x.clone() for x in self.grad_in]
+
     def run(self, inputs: Sequence[Tensor]) -> int:
         # through .data: the buffers are saved by the captured autograd graph, whose version checks a copy would
         # trip when a derivative graph is captured from it

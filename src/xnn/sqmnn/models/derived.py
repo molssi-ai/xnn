@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
-from typing import Callable, Dict, Sequence
+from typing import Callable, Dict, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -172,6 +172,19 @@ def _aij(z1: Tensor, z2: Tensor, n1: int, n2: int, l: int) -> Tensor:
     f = math.factorial
     return (f(n1 + n2 + l) / math.sqrt(f(2 * n1) * f(2 * n2))
             * (2 * z1 / zz) ** (n1 + 0.5) * (2 * z2 / zz) ** (n2 + 0.5) * 2 ** l / zz ** l)
+
+
+def isolated_atom_coefficients(ios: Tensor, iop: Tensor) -> Tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
+    """How often ``gss``, ``gsp``, ``gp2``, ``gpp`` and ``hsp`` enter the energy of an isolated atom with ``ios``
+    ``s`` and ``iop`` ``p`` electrons, its ``p`` shell in the state of highest spin."""
+    gssc = torch.clamp(ios - 1.0, min=0.0)
+    kk = iop
+    gspc = ios * kk
+    ll = torch.minimum(kk, 6.0 - kk)
+    gp2c = kk * (kk - 1.0) / 2.0 + 0.5 * ll * (ll - 1.0) / 2.0
+    gppc = -0.5 * ll * (ll - 1.0) / 2.0
+    hspc = -kk * ios * 0.5
+    return gssc, gspc, gp2c, gppc, hspc
 
 
 def element_quantities(z: Sequence[int], p: Dict[str, Tensor]) -> Dict[str, Tensor]:
@@ -364,13 +377,7 @@ def element_quantities(z: Sequence[int], p: Dict[str, Tensor]) -> Dict[str, Tens
     ios = col([el.OCC_S[v] for v in z])
     iop = col([el.OCC_P[v] for v in z])
     iod = col([el.OCC_D[v] for v in z])
-    gssc = torch.clamp(ios - 1.0, min=0.0)
-    kk = iop
-    gspc = ios * kk
-    ll = torch.minimum(kk, 6.0 - kk)
-    gp2c = kk * (kk - 1.0) / 2.0 + 0.5 * ll * (ll - 1.0) / 2.0
-    gppc = -0.5 * ll * (ll - 1.0) / 2.0
-    hspc = -kk * ios * 0.5
+    gssc, gspc, gp2c, gppc, hspc = isolated_atom_coefficients(ios, iop)
     eisol = (g["USS"] * ios + g["UPP"] * iop + g["UDD"] * iod + gss * gssc + gpp * gppc
              + gsp * gspc + gp2 * gp2c + hsp * hspc)
     conf = torch.as_tensor([_D_CONFIG.get(v, (0, 0, 0, 0, 0)) for v in z], dtype=dtype,

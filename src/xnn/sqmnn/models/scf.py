@@ -31,6 +31,7 @@ from torch import Tensor
 
 from xnn.common.models.fast import graph_capture
 
+from . import scf_cpp, scf_host
 from .bond_order import (
     BondOrder,
     cloned,
@@ -46,11 +47,14 @@ from .bond_order import (
 from .bond_order import fock as bond_order_fock
 from .bond_order import index as bond_order_index
 from .bond_order import load as load_bond_order
+from .graphed import GraphedFunction, synchronizes
 
 PAD_ENERGY = 1.0e4   # diagonal of the padding orbitals (eV)
 # below this many pairs, all pairs form one group padded to the largest orbital count (fewer, larger operations),
-# per device type (measured crossovers; a GPU is bound by kernel launches longer)
+# per device type (measured crossovers; a GPU is bound by kernel launches longer), and on a CPU with one or two
+# threads, where the padding's arithmetic weighs sooner (see group_min_pairs)
 GROUP_MIN_PAIRS = {"cpu": 1500, "cuda": 15000}
+GROUP_MIN_PAIRS_THREADS = {1: 300, 2: 900}
 # below this basis size the iterations diagonalize in full (cheaper than the orbital rotations), per device type
 PSEUDO_MIN_BASIS = {"cpu": 110, "cuda": 48}
 # below this largest density change the iterations rotate the previous orbitals (on a GPU a full diagonalization
@@ -94,6 +98,26 @@ def _per_device(limit, device: torch.device) -> int:
     return limit.get(device.type, limit["cuda"]) if isinstance(limit, dict) else limit
 
 
+def _pseudo_min_basis(H: Tensor) -> int:
+    """The basis size from which the iterations on ``H`` rotate the orbitals: :data:`PSEUDO_MIN_BASIS` of the
+    device, or the host's own where they run on the host (see :mod:`.scf_host`) and it is smaller."""
+    limit = _per_device(PSEUDO_MIN_BASIS, H.device)
+    if not torch.jit.is_scripting():
+        if scf_host.fits(H):
+            return min(limit, scf_host.HOST_PSEUDO_MIN_BASIS)
+    return limit
+
+
+def group_min_pairs(device: torch.device) -> int:
+    """The pair count below which the pairs on ``device`` form one padded group (:data:`GROUP_MIN_PAIRS`, or
+    :data:`GROUP_MIN_PAIRS_THREADS` on a CPU with that many threads)."""
+    if isinstance(GROUP_MIN_PAIRS, dict) and device.type == "cpu":
+        threads = torch.get_num_threads()
+        if threads in GROUP_MIN_PAIRS_THREADS:
+            return GROUP_MIN_PAIRS_THREADS[threads]
+    return _per_device(GROUP_MIN_PAIRS, device)
+
+
 class Layout:
     """Index maps between atom blocks and the padded dense matrices.
 
@@ -114,7 +138,7 @@ class Layout:
         Real (non-padding) basis functions ``(B, n_basis)``.
     group_min_pairs : int
         Below this many pairs, one padded group of all pairs (:meth:`pair_groups`); by default
-        :data:`GROUP_MIN_PAIRS` of the device.
+        :data:`GROUP_MIN_PAIRS` of the device (see :func:`group_min_pairs`).
     """
 
     def __init__(self, n_struct: int, n_basis: int, k: int, atom_struct: Tensor, ao: Tensor, pair_a: Tensor,
@@ -454,20 +478,28 @@ def _fermi_occupations(eps: Tensor, n_occ: Tensor, weight: float, kt: float) -> 
     return _fermi_occupations_at(eps, n_occ, weight, eps.new_full([eps.shape[1]], kt))
 
 
-def _fermi_occupations_at(eps: Tensor, n_occ: Tensor, weight: float, kt: Tensor) -> Tensor:
-    """:func:`_fermi_occupations` at a temperature ``kt`` ``(B,)`` (eV, positive) per structure."""
-    target = n_occ.to(eps.dtype) * weight
+def _fermi_occupations_at(eps: Tensor, n_occ: Tensor, weight: float, kt: Tensor, sections: int = 32,
+                          steps: int = 13) -> Tensor:
+    """:func:`_fermi_occupations` at a temperature ``kt`` ``(B,)`` (eV, positive) per structure.
+
+    The Fermi level comes from a section search: each of ``steps`` steps tries ``sections - 1`` levels evenly
+    spaced in the bracket and keeps the part between the two around the electron count, so the defaults narrow it
+    by 2**65 (past the last bit of a float64), with a fixed number of operations and no host synchronization.
+    """
+    target = (n_occ.to(eps.dtype) * weight).unsqueeze(-1)
     lo = eps.amin(-1) - 50.0 * kt - 1.0
     hi = eps.amax(-1) + 50.0 * kt + 1.0
-    t = kt[None, :, None]
-    for _ in range(100):
-        mu = 0.5 * (lo + hi)
-        f = weight * torch.sigmoid((mu.unsqueeze(-1) - eps) / t)
-        more = f.sum(-1) > target
-        hi = torch.where(more, mu, hi)
-        lo = torch.where(more, lo, mu)
+    t = kt[None, :, None, None]
+    frac = torch.arange(1, sections, dtype=eps.dtype, device=eps.device) / sections
+    for _ in range(steps):
+        lo, hi = lo.unsqueeze(-1), hi.unsqueeze(-1)
+        mu = lo + (hi - lo) * frac
+        f = weight * torch.sigmoid((mu.unsqueeze(-1) - eps.unsqueeze(-2)) / t)
+        below = (f.sum(-1) <= target).sum(-1, keepdim=True)
+        levels = torch.cat([lo, mu, hi], -1)
+        lo, hi = levels.gather(-1, below).squeeze(-1), levels.gather(-1, below + 1).squeeze(-1)
     mu = 0.5 * (lo + hi)
-    return weight * torch.sigmoid((mu.unsqueeze(-1) - eps) / t)
+    return weight * torch.sigmoid((mu.unsqueeze(-1) - eps) / kt[None, :, None])
 
 
 def _bmm(a: Tensor, b: Tensor) -> Tensor:
@@ -722,7 +754,7 @@ class SCFLoop:
 
     def occupy(self, kt: float = 0.0) -> None:
         if kt > 0.0:
-            self._changes(self.C_new, _fermi_occupations(self.eps, self.n_occ, self.weight, kt), None)
+            self._changes(self.C_new, _fermi_occupations(self.eps, self.n_occ, self.weight, kt), self._smeared())
             return
         # the eigenvalues come in ascending order, so the aufbau occupations are the same at every iteration
         occ = self.aufbau
@@ -737,7 +769,11 @@ class SCFLoop:
         fermi = _fermi_occupations_at(self.eps, self.n_occ, self.weight,
                                       torch.where(smeared, kt, torch.ones_like(kt)))
         occ = torch.where(smeared[None, :, None], fermi, _occupations(self.eps, self.n_occ, self.weight))
-        self._changes(self.C_new, occ, None)
+        self._changes(self.C_new, occ, self._smeared())
+
+    def _smeared(self) -> Optional[int]:
+        # on fixed buffers every orbital (no search of the occupied ones, a shape the graphs cannot hold)
+        return self.eps.shape[-1] if self.static else None
 
     def commit(self) -> None:
         a = self.active
@@ -763,7 +799,8 @@ class SCFGraphs:
     into them and :meth:`run` replays a stage instead of launching its kernels, so an iteration costs a few
     replays and one host synchronization. The eigenvalue problem (not capturable) runs between the replays.
     Replays compute exactly what the stages compute when launched. ``occupy_commit`` (aufbau occupations, the
-    new state and the largest changes in :attr:`check`) is the end of a diagonalizing iteration in one replay; the
+    new state and the largest changes in :attr:`check`) is the end of a diagonalizing iteration in one replay, and
+    ``occupy_at_commit`` that of a smeared one at the temperatures in :attr:`kt` (recorded at its first use); the
     eigenvalue problems the host solves (:func:`eigh`) go through pinned host buffers.
     """
 
@@ -789,10 +826,12 @@ class SCFGraphs:
         if _host_eigh(H.shape[-1], self.loop.Fx.shape[0] * self.loop.Fx.shape[1]):
             self.host = tuple(torch.empty(x.shape, dtype=x.dtype, pin_memory=True)
                               for x in (self.loop.Fx, self.loop.eps, self.loop.C_new))
+        # the temperatures of the smeared iterations per structure, read by the occupy_at_commit stage
+        self.kt = H.new_zeros([H.shape[0]])
         stages = {stage: getattr(self.loop, stage) for stage in self.STAGES[:-1]}
         stages["occupy_commit"] = self._occupy_commit
         self.graphs: Dict[str, torch.cuda.CUDAGraph] = {}
-        pool = torch.cuda.graph_pool_handle()
+        self.pool = torch.cuda.graph_pool_handle()
         side = torch.cuda.Stream()
         side.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(side):
@@ -803,12 +842,18 @@ class SCFGraphs:
         torch.cuda.current_stream().wait_stream(side)
         for stage, run in stages.items():
             g = torch.cuda.CUDAGraph()
-            with graph_capture(g, pool=pool):
+            with graph_capture(g, pool=self.pool):
                 run()
             self.graphs[stage] = g
 
     def _occupy_commit(self) -> None:
         self.loop.occupy()
+        self.loop.commit()
+        self.check.copy_(torch.stack([self.loop.dP.max(), self.loop.dE.max(), self.loop.dG.max()]))
+        self.dE_kept.copy_(self.loop.dE)
+
+    def _occupy_at_commit(self) -> None:
+        self.loop.occupy_at(self.kt)
         self.loop.commit()
         self.check.copy_(torch.stack([self.loop.dP.max(), self.loop.dE.max(), self.loop.dG.max()]))
         self.dE_kept.copy_(self.loop.dE)
@@ -859,7 +904,22 @@ class SCFGraphs:
         return self.loop
 
     def run(self, stage: str) -> None:
-        self.graphs[stage].replay()
+        g = self.graphs.get(stage)
+        if g is not None:
+            g.replay()
+            return
+        # the end of a smeared iteration (only runs with smearing need it): its first run on a side stream is
+        # this iteration's (and the warm-up), then the recording, which does not execute
+        run = self._occupy_at_commit
+        side = torch.cuda.Stream()
+        side.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(side):
+            run()
+        torch.cuda.current_stream().wait_stream(side)
+        g = torch.cuda.CUDAGraph()
+        with graph_capture(g, pool=self.pool):
+            run()
+        self.graphs[stage] = g
 
 
 class SCFGraphCache:
@@ -964,13 +1024,23 @@ class _GraphedLoop:
 
     def occupy(self, kt: float = 0.0) -> None:
         if kt > 0.0:
-            self.loop.occupy(kt)
+            # one temperature for all: the Fermi occupations of occupy_at
+            self.graphs.kt.fill_(kt)
+            self._end("occupy_at_commit")
             return
         # aufbau occupations, then the commit that follows them in every iteration, in one replay
+        self._end("occupy_commit")
+
+    def occupy_at(self, kt: Tensor) -> None:
+        self.graphs.kt.copy_(kt)
+        self._end("occupy_at_commit")
+
+    def _end(self, stage: str) -> None:
         g = self.graphs
-        g.run("occupy_commit")
+        g.run(stage)
         self.committed = True
-        if g.host is not None:
+        # not after a smeared iteration: the next one may restart the extrapolation's history first
+        if g.host is not None and stage == "occupy_commit":
             g.run("fock_step")
             g.host[0].copy_(self.loop.Fx, non_blocking=True)
             self.ahead = self.prefetched = True
@@ -1031,13 +1101,13 @@ def run_scf(layout: Layout, H: Tensor, W1: Tensor, W2: Union[Tensor, PackedPairs
         iterations rotate the previous orbitals by first-order occupied-virtual
         mixing in place of a full diagonalization (by default
         :data:`PSEUDO_THRESHOLD` of the device; 0 disables; small bases, below
-        :data:`PSEUDO_MIN_BASIS`, always diagonalize). The converged
+        :data:`PSEUDO_MIN_BASIS`, or the host's own for iterations on the host, always diagonalize). The converged
         density is checked against the aufbau occupation of a full
         diagonalization, and the iterations go on with full ones if they differ.
     graph_cache, graph_key : optional
         CUDA graphs of the iteration stages (see :class:`SCFGraphs`), looked up by ``graph_key`` (the batch
-        composition) in ``graph_cache`` for a run on a GPU without smeared iterations; the stages are replayed
-        instead of launched, with the same results.
+        composition) in ``graph_cache`` for a run on a GPU; the stages are replayed instead of launched, with the
+        same results.
     orbitals, occupations : Tensor, optional
         The converged orbitals ``(S, B, n, n)`` and occupations ``(S, B, n)`` of the previous geometry of a warm
         start (``guess`` its density): where :data:`WARM_ORBITALS` of the device allows, without smeared
@@ -1064,7 +1134,7 @@ def run_scf(layout: Layout, H: Tensor, W1: Tensor, W2: Union[Tensor, PackedPairs
         if not (_per_device(WARM_ORBITALS, H.device) and smear_steps == 0 and rotate > 0.0):
             orbitals = occupations = None
         graphs = None
-        if graph_cache is not None and H.is_cuda and smear_steps == 0 and schedule is None:
+        if graph_cache is not None and H.is_cuda:
             key = (graph_key, tuple(H.shape), H.dtype, unrestricted, diis_size, filled, tuple(blocks),
                    tuple(tuple(Wc.shape) for _, _, _, Wc, _ in W2p),
                    None if bond_order is None else (tuple(bond_order.gather.shape), bond_order.masked))
@@ -1073,9 +1143,13 @@ def run_scf(layout: Layout, H: Tensor, W1: Tensor, W2: Union[Tensor, PackedPairs
         if graphs is None:
             return scf_solve(layout, H, W1p, W2p, n_alpha, n_beta, unrestricted, guess, max_iter, tol_density,
                              tol_energy, diis_size, smearing, smear_steps, spin_guess, pseudo_diagonalization,
-                             _per_device(PSEUDO_MIN_BASIS, H.device), orbitals, occupations, bond_order,
+                             _pseudo_min_basis(H), orbitals, occupations, bond_order,
                              STALL_PATIENCE, LEVEL_SHIFT, schedule)
-        graphs.load(H, W1p, W2p, P, orbitals, occupations, layout, n_occ, bond_order)
+        loop = graphs.load(H, W1p, W2p, P, orbitals, occupations, layout, n_occ, bond_order)
+        loop.schedule = None
+        if schedule is not None:
+            # the graphs' DIIS is the device form, whose history restarts per structure
+            smear_steps = _smear_per_structure(loop, schedule)
         return solve_scf(_GraphedLoop(graphs), layout, H, W1p, W2p, n_occ, weight, unrestricted, diis_size, filled,
                          blocks, max_iter, tol_density, tol_energy, smearing, smear_steps, rotate,
                          orbitals is not None, STALL_PATIENCE, LEVEL_SHIFT)
@@ -1097,15 +1171,21 @@ def scf_solve(layout: Layout, H: Tensor, W1: Dict[str, Tensor], W2: PackedPairs,
     rotate = pseudo_diagonalization if H.shape[-1] >= min_basis else 0.0
     if smear_steps != 0 or rotate == 0.0:
         orbitals = occupations = None
+    if not torch.jit.is_scripting():
+        if schedule is None and orbitals is None and scf_host.fits(H):
+            # small arrays on the CPU: the same stages in NumPy (in C++ where those kernels are on), without the
+            # cost of a PyTorch operation per step
+            make = scf_cpp.CppLoop if scf_cpp.supports(layout, H) else scf_host.HostLoop
+            host = make(layout, H, W1, W2, n_occ, weight, unrestricted, diis_size, filled, blocks, bond_order)
+            host.start(P)
+            return solve_scf(host, layout, H, W1, W2, n_occ, weight, unrestricted, diis_size, filled, blocks,
+                             max_iter, tol_density, tol_energy, smearing, smear_steps, rotate, False, patience, shift)
     loop = SCFLoop(layout, H, W1, W2, n_occ, weight, unrestricted, diis_size, filled, blocks, False, bond_order)
     if schedule is not None:
-        # smearing per structure: the device form of DIIS, whose history restarts per structure
-        steps = schedule[1].to(torch.long)
-        ends = torch.jit.annotate(List[int], torch.unique(steps).tolist())
-        loop.schedule = (schedule[0], steps, ends)
+        # the device form of DIIS, whose history restarts per structure
+        smear_steps = _smear_per_structure(loop, schedule)
         S, n = P.shape[0], H.shape[-1]
         loop.diis = DIIS(H.shape[0], [S, n, n], S * n * n, diis_size, H.dtype, H.device, True)
-        smear_steps = max(ends)
     loop.start(P, orbitals, occupations)
     return solve_scf(loop, layout, H, W1, W2, n_occ, weight, unrestricted, diis_size, filled, blocks, max_iter,
                      tol_density, tol_energy, smearing, smear_steps, rotate,
@@ -1169,6 +1249,15 @@ def scf_start(guess: Tensor, n_alpha: Tensor, n_beta: Tensor, unrestricted: bool
         else:
             blocks.append(None)
     return P, n_occ, weight, filled, blocks
+
+
+def _smear_per_structure(loop: SCFLoop, schedule: Tuple[Tensor, Tensor]) -> int:
+    """Smearing per structure on ``loop``: the initial temperatures and the numbers of smeared iterations of
+    ``schedule``; the largest number."""
+    steps = schedule[1].to(torch.long)
+    ends = torch.jit.annotate(List[int], torch.unique(steps).tolist())
+    loop.schedule = (schedule[0], steps, ends)
+    return max(ends)
 
 
 def _iterate(loop: SCFLoop, max_iter: int, smear_steps: int, smearing: float, rotate: float, tol_density: float,
@@ -1289,7 +1378,14 @@ def _converged(loop: SCFLoop, layout: Layout, H: Tensor, W1: Dict[str, Tensor], 
         # not "& (it >= smear_steps)": TorchScript makes the flags integers with a Python bool
         converged = torch.zeros_like(converged)
     P = loop.P.clone()
-    F, e_el = _fock_energy(layout, H, W1, W2, P, unrestricted, loop.bond_order)
+    kernel = torch.jit.annotate(Optional[Tuple[Tensor, Tensor]], None)
+    if not torch.jit.is_scripting():
+        if isinstance(loop, scf_cpp.CppLoop) and loop.bond_order is None:
+            kernel = loop.fock_energy()             # the same matrices in the loop's kernel
+    if kernel is not None:
+        F, e_el = kernel
+    else:
+        F, e_el = _fock_energy(layout, H, W1, W2, P, unrestricted, loop.bond_order)
     # and a stationary point: the orbital gradient of the final density
     FP = _bmm(F, P)
     converged = converged & ((FP - FP.transpose(-1, -2)).abs().amax(dim=(0, 2, 3)) < 1.0e4 * tol_density)
@@ -1610,7 +1706,13 @@ def two_electron_fock(layout: Layout, W1: Dict[str, Tensor], W2: PackedPairs, P:
 def fock_matrices(layout: Layout, H: Tensor, W1: Tensor, W2: Tensor, P: Tensor,
                   unrestricted: bool) -> Tensor:
     """Fock matrices ``(S, B, n, n)`` of densities ``P`` ``(S, B, n, n)`` (differentiable)."""
-    return _fock(layout, H, pack_one_center(W1), pack_pairs(layout, W2), P, unrestricted)
+    W1p, W2p = pack_one_center(W1), pack_pairs(layout, W2)
+    if not torch.jit.is_scripting():
+        if (not (W1.requires_grad or W2.requires_grad or P.requires_grad) and scf_host.fits(H)
+                and scf_cpp.supports(layout, H)):
+            # small arrays on the CPU without gradients: the kernel of the SCF iterations
+            return scf_cpp.fock_matrices(layout, H, W1p, W2p, P, unrestricted)
+    return _fock(layout, H, W1p, W2p, P, unrestricted)
 
 
 def electronic_energy(H: Tensor, F: Tensor, P: Tensor, unrestricted: bool) -> Tensor:
@@ -1744,6 +1846,10 @@ class CPHFGraphs:
         self.loop = CPHFLoop(self.layout if self.layout is not None else layout, self.W1, self.W2, C.clone(),
                              eps.clone(), occ.clone(), gP.clone(),
                              unrestricted, static=True, bond_order=self.bond_order)
+        # graphs of the gradients of ResponseSolve.backward per pattern of the inputs that need them (False where
+        # they would synchronize), and the pattern a backward pass asked for (captured by the next forward pass)
+        self.gradients: Dict[tuple, object] = {}
+        self.wanted: Optional[tuple] = None
         # the state a step starts from (see step_pair)
         self.kept_u, self.kept_unstable = self.loop.u.clone(), self.loop.unstable.clone()
         self.kept_res = self.loop.res.clone()
@@ -1761,6 +1867,23 @@ class CPHFGraphs:
             with graph_capture(g, pool=pool):
                 run()
             self.graphs[stage] = g
+
+    def capture_gradient(self, layout: Layout, P: Tensor, W1: Tensor, W2: Tensor, unrestricted: bool) -> None:
+        """The graphs of ``<lambda, M X>`` of :class:`ResponseSolve` and of its gradients in the inputs ``F``,
+        ``P``, ``W1``, ``W2`` that :attr:`wanted` names (on the calling thread, from a forward pass)."""
+        need, self.wanted = self.wanted, None
+        lay = self.layout if self.layout is not None else layout
+
+        def fn(F, P, W1, W2, X, lam):
+            return ((lam * response_operator(lay, F, P, W1, W2, X, unrestricted)).sum(),)
+        inputs = [x.detach().clone().requires_grad_(n) for x, n in zip((P, P, W1, W2), need)]
+        inputs += [torch.zeros_like(P), torch.zeros_like(P)]
+
+        def work():
+            with torch.enable_grad():
+                xs = [x.detach().clone().requires_grad_(x.requires_grad) for x in inputs]
+                torch.autograd.grad(fn(*xs)[0], [x for x in xs if x.requires_grad], allow_unused=True)
+        self.gradients[need] = False if synchronizes(work) else GraphedFunction(fn, inputs)
 
     def _step(self) -> None:
         loop = self.loop
@@ -1894,27 +2017,29 @@ def _bond_order_grads(bond_order: Optional[BondOrder], values, need, P: Tensor, 
 class ResponseSolve(torch.autograd.Function):
     """``X = M^-1 b`` for the operator ``M`` of :func:`response_operator`, differentiable to any order.
 
-    The forward pass solves the occupied-virtual part by the conjugate gradients of :class:`CPHFLoop` (the
-    rest of ``M`` is the identity). ``M`` is symmetric, so the backward pass is another solve,
-    ``lambda = M^-1 gX``, and the gradients of ``F``, ``P``, the integrals and the values of the bond-order term
-    are those of ``-<lambda, M X>`` at fixed ``lambda`` and ``X``: made of differentiable operations, they give
-    the second and higher derivatives of the SCF density (implicit differentiation of the SCF equations).
+    The forward pass solves the occupied-virtual part by the conjugate gradients of :class:`CPHFLoop`, replayed
+    from ``graphs`` where given (the rest of ``M`` is the identity). ``M`` is symmetric, so the backward pass is
+    another solve, ``lambda = M^-1 gX``, and the gradients of ``F``, ``P``, the integrals and the values of the
+    bond-order term are those of ``-<lambda, M X>`` at fixed ``lambda`` and ``X``: made of differentiable
+    operations, they give the second and higher derivatives of the SCF density (implicit differentiation of the SCF
+    equations).
     """
 
     @staticmethod
     def forward(ctx, b, F, P, W1, W2, result: SCFResult, layout: Layout, unrestricted: bool, tol: float,
-                bond_order: Optional[BondOrder] = None, coef=None, lower=None, width=None):
+                bond_order: Optional[BondOrder] = None, coef=None, lower=None, width=None,
+                graphs: Optional[CPHFGraphs] = None):
         D, Q = _projectors(P, layout.valid, unrestricted)
         inside = torch.matmul(Q, torch.matmul(b, D))
         w = 1.0 if unrestricted else 2.0
         # the CPHF loop solves A u = -[C^T sym(g) C]_ov with M = w A; [C^T sym(Q b D) C]_ia = (C^T b C)_ai / 2
         loop = _cphf(layout, pack_one_center(W1), pack_pairs(layout, W2), result, (-2.0 / w) * inside,
-                     unrestricted, tol, None, bond_order)
+                     unrestricted, tol, graphs, bond_order)
         C = result.orbitals
         X = torch.matmul(C, torch.matmul(loop.u.transpose(-1, -2), C.transpose(-1, -2))) + (b - inside)
         ctx.save_for_backward(F, P, W1, W2, X, coef, lower, width)
         ctx.result, ctx.layout, ctx.unrestricted, ctx.tol = result, layout, unrestricted, tol
-        ctx.bond_order = bond_order
+        ctx.bond_order, ctx.graphs = bond_order, graphs
         return X
 
     @staticmethod
@@ -1922,11 +2047,23 @@ class ResponseSolve(torch.autograd.Function):
         F, P, W1, W2, X, coef, lower, width = ctx.saved_tensors
         bo = ctx.bond_order
         lam = ResponseSolve.apply(gX, F, P, W1, W2, ctx.result, ctx.layout, ctx.unrestricted, ctx.tol,
-                                  _with_values(bo, (coef, lower, width)), coef, lower, width)
+                                  _with_values(bo, (coef, lower, width)), coef, lower, width, ctx.graphs)
         need = list(ctx.needs_input_grad[1:5]) + (list(ctx.needs_input_grad[10:13]) if bo is not None
                                                   else [False, False, False])
         grads = [None] * 7
-        if any(need):
+        graphs, key = ctx.graphs, tuple(need[:4])
+        graphed = None
+        if graphs is not None and bo is None and any(need) and not torch.is_grad_enabled():
+            graphed = graphs.gradients.get(key)
+            if graphed is None:
+                graphs.wanted = key                 # captured by the composition's next forward pass
+        if graphed:
+            out = iter(graphed.gradients([F, P, W1, W2, X, lam.detach()], [torch.ones((), dtype=X.dtype,
+                                                                                       device=X.device)]))
+            for i, n in enumerate(need[:4]):
+                if n:
+                    grads[i] = -next(out)
+        elif any(need):
             create = torch.is_grad_enabled()
             inputs = (F, P, W1, W2, coef, lower, width)
             with torch.enable_grad():
@@ -1943,7 +2080,7 @@ class ResponseSolve(torch.autograd.Function):
                     g = next(it)
                     grads[i] = None if g is None else -g
         return (lam, grads[0], grads[1], grads[2], grads[3], None, None, None, None, None, grads[4], grads[5],
-                grads[6])
+                grads[6], None)
 
 
 class SCFDensity(torch.autograd.Function):
@@ -1982,6 +2119,10 @@ class SCFDensity(torch.autograd.Function):
             ctx.graphs = graph_cache.get(key, lambda: CPHFGraphs(layout, W1p, W2p, C, result.energies,
                                                                  result.occupations, torch.zeros_like(C),
                                                                  unrestricted, bond_order))
+            graphs = ctx.graphs
+            if graphs is not None and graphs.wanted is not None and graph_cache.room():
+                # the gradients a backward pass of the response solves asked for, from graphs from now on
+                graph_cache.charged(lambda: graphs.capture_gradient(layout, P, W1, W2, unrestricted), graphs)
         return P
 
     @staticmethod
@@ -2022,7 +2163,8 @@ class SCFDensity(torch.autograd.Function):
         D, Q = _projectors(P, layout.valid, uhf)
         w = 1.0 if uhf else 2.0
         rhs = (2.0 * w) * torch.matmul(Q, torch.matmul(0.5 * (gP + gP.transpose(-1, -2)), D))
-        Z = ResponseSolve.apply(rhs, F, P, W1, W2, ctx.result, layout, uhf, ctx.tol, bo, coef, lower, width)
+        Z = ResponseSolve.apply(rhs, F, P, W1, W2, ctx.result, layout, uhf, ctx.tol, bo, coef, lower, width,
+                                ctx.graphs)
         z = -0.5 * (Z + Z.transpose(-1, -2))
         need = ctx.needs_input_grad[:3]
         gH = z.sum(0) if need[0] else None
