@@ -463,7 +463,7 @@ def yne_correction(z: List[int], pos: Tensor, bonds: List[List[int]], yne: Optio
     c = _exact([12.0, 1.21, 1.33], pos.device) if yne is None else yne       # YNE (no globals in TorchScript)
     c = c.to(pos.dtype)
     height, rmin, rmax = c[0], c[1], c[2]
-    lo, hi = float(rmin), float(rmax)
+    lo, hi = float(rmin.detach()), float(rmax.detach())
     for i in range(len(z)):
         if z[i] != 6:
             continue
@@ -471,7 +471,7 @@ def yne_correction(z: List[int], pos: Tensor, bonds: List[List[int]], yne: Optio
             if j > i or z[j] != 6:
                 continue
             r = _distance(pos, i, j)
-            rv = float(r)
+            rv = float(r.detach())
             if rv <= lo:
                 out = _at(out, i, height.reshape(1))
             elif rv < hi:
