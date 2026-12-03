@@ -6,7 +6,7 @@ Export to LAMMPS and TorchScript
 
 SchNet, DimeNet, DimeNet++, GemNet, PaiNN, NewtonNet, Cormorant, TensorNet, NequIP, MACE, Allegro,
 CACE, AIMNet2, ANI, PhysNet, HDNNP, QRNN, ET, Equiformer, EquiformerV2, BAMBOO,
-SpookyNet, GFN-FF and PM3 / PM6 / PM6-ORG / PM7 export to a self-contained
+SpookyNet, GFN-FF, PM3 / PM6 / PM6-ORG / PM7 and PM6-ML export to a self-contained
 TorchScript file that needs nothing but ``libtorch`` or ``torch.jit.load``: no
 xnn, no Python model code, no config. The scripted models match their eager
 variants to about 1e-15.
@@ -78,6 +78,10 @@ used by the energy. Each call starts its SCF from the previous density when the
 atoms are the same and have moved by less than 0.3 Angstrom, as in a
 molecular dynamics run. The energy is the heat of formation in eV, and the
 charges are the Mulliken charges.
+
+PM6-ML exports the same way, with its D3 term and its correction. Pass its
+``cutoff`` (the reach of the D3 term) as the cutoff. PM6 computes in float64
+in a float32 file too, as in the eager model.
 
 The graph executor's optimizations take several seconds on the first calls
 and do not make later calls faster. In Python, call the model inside

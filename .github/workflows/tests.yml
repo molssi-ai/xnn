@@ -49,7 +49,7 @@ jobs:
           base: main
           # A shard runs when its own sources or tests change, when a family it
           # imports from changes (dnn and hybnn import gnn; hybnn also imports
-          # ffnn and trfnn), or when anything shared by all families changes.
+          # ffnn, sqmnn and trfnn), or when anything shared by all families changes.
           # The common shard holds the tests that cross families, so it runs on
           # every change to the package or the tests.
           filters: |
@@ -100,6 +100,7 @@ jobs:
               - 'src/xnn/hybnn/**'
               - 'src/xnn/gnn/**'
               - 'src/xnn/ffnn/**'
+              - 'src/xnn/sqmnn/**'
               - 'src/xnn/trfnn/**'
               - 'tests/hybnn/**'
 

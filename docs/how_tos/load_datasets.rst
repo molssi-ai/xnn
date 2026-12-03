@@ -86,6 +86,11 @@ the pre-processing (see the full list in :ref:`data`):
    data = load_dataset("gmtkn55", subsets=["S66", "BH76"], closed_shell=True)
    data["structures"][0]["total_charge"], data["reactions"][0]["reference"]   # species, kcal/mol
 
+   # ATcT: enthalpies of formation of one version; the first call reads the file saved from the API
+   load_dataset("atct", path="atct_1.228.json")                     # cached as version 1.228
+   gas = load_dataset("atct", version="1.228", phase="g", split="all")
+   gas[0]["formula"], gas[0]["hf_298k"], gas[0]["version"]           # kJ/mol by default
+
 Accessing the ANI sets requires installing the ``hub`` extra optional dependency
 (``h5py``). The ``split`` of the ANI sets (``train`` / ``val`` / ``test``) is
 based on their original paper's per-molecule 80/10/10 partition.

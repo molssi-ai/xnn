@@ -283,6 +283,23 @@ Currently, the following datasets are available:
     references, or ``v1``, the paper's), ``subsets``, ``elements``,
     ``max_abs_charge``, ``closed_shell``.
 
+- ``atct``: the Active Thermochemical Tables
+  (`Ruscic et al., J. Phys. Chem. A 108, 9979 (2004)
+  <https://doi.org/10.1021/jp047912y>`_), enthalpies of formation at 0 K and
+  298.15 K with uncertainties for about 3,400 species. Each entry is a record
+  with name, formula, phase, SMILES, charge and composition, not a structure.
+  The ATcT website blocks scripted downloads. Open
+  ``https://atct.anl.gov/api/v1/all/`` in a browser, save the page as JSON
+  and pass the file once as ``path``.
+  The API serves only the current ATcT version, so keep the files of older
+  versions if you need them later.
+
+  - Available arguments: ``version`` (``1.228`` by default), ``path``,
+    ``units`` (``kJ/mol``, ``kcal/mol`` or ``eV``), ``phase``,
+    ``max_abs_charge``, ``elements``.
+  - :func:`~xnn.common.data.hub.atct.available_versions` lists the cached
+    versions.
+
 Files are cached and MD5-verified under ``datasets/<name>/``. The directory can
 also be set by ``cache_dir`` argument or by setting the environment variables
 ``XNN_DATASETS`` or ``XNN_CACHE``. The ANI sets need the ``hub`` extra

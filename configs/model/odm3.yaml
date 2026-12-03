@@ -1,0 +1,13 @@
+name: odm3
+cutoff: 0.1               # neighbor-list radius of the data pipeline; the model forms all atom pairs itself
+trainable: []             # parameter groups to refit, e.g. [uss, beta_s, alpha_s, f1, g1, zeta]; "all" for every group; [] = the published method
+unrestricted: false       # spin-unrestricted SCF also for closed shells (open shells are always unrestricted)
+response: auto            # exact SCF response in the parameter gradients: auto (training), always, never
+max_iter: 300             # SCF iteration limit
+tol_density: 1.0e-9       # SCF convergence: largest density change
+tol_energy: 1.0e-10       # SCF convergence: energy change (eV)
+scf_starts: [[0.0, 0], [1.0, 80], [2.0, 25]]  # SCF runs of a cold start: [Fermi temperature in eV, annealing iterations]; the lowest solution is kept
+restart_gap: 6.5          # the extra SCF starts run when the first run did not converge or its HOMO-LUMO gap is below this (eV)
+search_starts: 0          # further SCF runs of a cold start from perturbed initial densities; the lowest solution is kept
+dispersion: true             # D3(BJ) + three-body dispersion (D3T): true = the method's own parameters, false = none, or {s6, s8, a1, a2, s9}
+use_fast: auto            # fast path on a GPU for recurring batch compositions: auto (where it is faster), true, false

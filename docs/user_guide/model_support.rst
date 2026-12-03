@@ -282,6 +282,13 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+   * - PM6-ML
+     - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
    * - PM3 / PM6 / PM6-ORG / PM7
      - |Y|
      - |Y|
@@ -324,6 +331,13 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+   * - OM2 / OM3 / ODM2 / ODM3
+     - |Y|
+     - |Y|
+     - |Y|
+     - |O|
+     - |Y|
+     - |Y|
    * - GDML / sGDML
      - |Y|
      - |N|
@@ -337,8 +351,8 @@ and is at least as fast, for evaluation and for a training step.
 - **Torchscript-LAMMPS** exports the reference implementation with
   ``xnn export``. A model with long-range terms (LES, D4, SpookyNet, or the
   charges of AIMNet2, BAMBOO, PhysNet, QET, QRNN and HDNNP 3G / 4G) needs the whole system on one
-  rank, and so do PM3, PM6, PM6-ORG, PM7 and the GFN methods, whose
-  energy takes every atom pair of a molecule.
+  rank, and so do PM3, PM6, PM6-ORG, PM7, PM6-ML, OM2, OM3, ODM2, ODM3 and the
+  GFN methods, whose energy takes every atom pair of a molecule.
 - **Reference-Path** rates the reference implementation against the upstream
   code:
 
@@ -517,17 +531,24 @@ Notes on individual models:
   of the system it is bound to. ReaxFF-nn has no LAMMPS route. ByteFF-Pol
   exports as TorchScript (see :ref:`howto-lammps`).
 - **PM3, PM6, PM6-ORG and PM7.** All four match MOPAC to its printed precision.
-  MOPAC runs only on CPUs. On the same cores and at the same SCF convergence
-  (MOPAC's ``PRECISE``), PM3 and PM6 are faster than MOPAC at every size.
-  PM6-ORG and PM7 are as fast as MOPAC below about 30 atoms and faster above.
-  Like MOPAC, the SCF of large systems rotates the previous orbitals near
-  convergence instead of diagonalizing the Fock matrix. The hydrogen-bond, H-H
-  and dispersion corrections run on the host with their own gradients. Second
-  derivatives come from their PyTorch form. The fast path replays CUDA graphs of
+  MOPAC runs only on CPUs. At the same SCF convergence (MOPAC's
+  ``PRECISE``), all four are faster than MOPAC at every size, with one core
+  each and with eight. With one core they take 0.5 to 0.99 of MOPAC's time,
+  and with eight cores 0.3 to 0.65 of it.
+  Like MOPAC, the SCF rotates the previous orbitals near convergence instead
+  of diagonalizing the Fock matrix. The hydrogen-bond, H-H and dispersion
+  corrections run on the host with their own gradients. Second derivatives
+  come from their PyTorch form. On a CPU, the SCF iterations of small systems
+  (up to about 220 basis functions on one core and 110 on several) also run on
+  the host, where NumPy handles small matrices with less overhead per operation
+  than PyTorch. The fast path replays CUDA graphs of
   the reference's launches (see :ref:`howto-fast-paths`). An evaluation is 2.2
-  to 3.7 times as fast below 100 atoms and 1.3 to 2.4 times faster above. A
-  force-loss training step also replays the integral build with its second
-  derivatives and the density response. It is 1.6 to 3 times faster. The
+  to 3.7 times as fast below 100 atoms and 1.2 to 2.5 times as fast up to 400
+  atoms. A force-loss training step also replays the integral build with its
+  second derivatives and the density response. It is 1.6 to 3 times faster up
+  to 200 atoms. ``use_fast="auto"`` takes the graphs up to about 430 atoms, or
+  240 atoms in training mode on an A100 (about 70 on an L40S and 40 on an A30),
+  and the reference above. The
   TorchScript export runs the same reference code and matches it to round-off
   (see :ref:`howto-lammps`).
 - **GFN0-xTB.** It matches the xtb program to round-off and takes 0.2 to 0.6
@@ -554,6 +575,27 @@ Notes on individual models:
   Hamiltonian matrices on fused kernels, with their first and second
   derivatives, and evaluates small batches on the host. Training steps with a
   force loss and Hessians run through the kernels; k-points use the reference.
+- **PM6-ML.** The correction matches TorchMD-Net to round-off, and the full
+  method matches the MOPAC-ML interface. On the same CPU cores, xnn computes
+  an energy and its gradient in 0.02 to 0.4 times MOPAC-ML's time, for 24 to
+  650 atoms. The TorchScript export evaluates one molecule and matches the
+  reference to round-off (see :ref:`howto-lammps`). On a GPU, the fast path
+  is 1.5 to 2.4 times as fast as the reference for an evaluation and 1.5 to
+  2.1 times as fast for a force-loss training step.
+- **OM2, OM3, ODM2 and ODM3, Reference-Path (orange).** The SCF energies
+  match SCINE Sparrow (development snapshot 7b41c57) to round-off in float32
+  and float64. Sparrow computes only energies, so only energies are compared.
+  On the same CPU cores, xnn is faster than Sparrow from about 25 atoms. For
+  12 to 14 atoms, the reference takes 1.6 to 2.9 times Sparrow's time, and the
+  optional C++ kernels take 0.4 to 0.7 times (see
+  :ref:`howto-fast-paths-cpu`). The cell is orange because only the optional
+  kernels are faster on these small molecules.
+- **OM2, OM3, ODM2 and ODM3, fast path.** On a GPU, the fast path replays CUDA
+  graphs for recurring batch compositions (see :ref:`howto-fast-paths`). Up to
+  400 atoms, an evaluation is 1.3 to 4 times as fast as the reference, and a
+  force-loss training step is 1.1 to 3.2 times as fast. The gain is largest
+  for small molecules. On an A100, ``use_fast="auto"`` uses the graphs up to
+  about 390 atoms.
 - **AMOEBA and HIPPO.** Both match Tinker 8 to round-off. On CPUs, their
   kernels run as C++ loops (see :ref:`howto-fast-paths-cpu`) and are faster
   than Tinker 8. On GPUs, both run on fused kernels. Both deploy as inputs for
