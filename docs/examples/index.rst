@@ -625,6 +625,8 @@ reference (:ref:`fidelity`), ending with a weight transplant.
    PM3, PM6, PM6-ORG and PM7 against the MOPAC program <nb/fidelity_checks/sqmnn/nddo/sqmnn_verification>
    GFN0-xTB, GFN1-xTB and GFN2-xTB against the xtb program <nb/fidelity_checks/sqmnn/xtb/xtb_verification>
    DFTB1, DFTB2 and DFTB3 against the DFTB+ program <nb/fidelity_checks/sqmnn/dftb/dftb_verification>
+   OM2, OM3, ODM2 and ODM3 against SCINE Sparrow <nb/fidelity_checks/sqmnn/omx/omx_verification>
+   PM6-ML against TorchMD-Net and the MOPAC-ML program <nb/fidelity_checks/hybnn/pm6ml/pm6ml_verification>
    GDML and sGDML against the sGDML package: equations, transplanted models, refits and speed <nb/fidelity_checks/krnn/sgdml/sgdml_verification>
 
 Parity checks
@@ -646,6 +648,7 @@ gradients and timings.
    LES fast path: parity with the reference <nb/parity_checks/common/les/les_parity>
    PM3, PM6, PM6-ORG and PM7 fast path: parity with the reference <nb/parity_checks/sqmnn/nddo/nddo_parity>
    GFN0-xTB, GFN1-xTB and GFN2-xTB fast path: parity with the reference <nb/parity_checks/sqmnn/xtb/gfn_xtb_parity>
+   OM2, OM3, ODM2 and ODM3 fast path: parity with the reference <nb/parity_checks/sqmnn/omx/omx_parity>
    SchNet fast path: parity with the reference <nb/parity_checks/gnn/schnet/schnet_parity>
    PaiNN fast path: parity with the reference <nb/parity_checks/gnn/painn/painn_parity>
    NewtonNet fast path: parity with the reference <nb/parity_checks/gnn/newtonnet/newtonnet_parity>

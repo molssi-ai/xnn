@@ -70,6 +70,7 @@ already in the ``eval()`` mode and in the model checkpoint's ``dtype``.
    model = from_pretrained("mace-off23-small")                   # Registered name
    model = from_pretrained("mace-mh-0", head="omat_pbe")         # One head of a multi-head model
    model = from_pretrained("aimnet2")                            # AIMNet2 with its D3 term
+   model = from_pretrained("pm6-ml")                             # PM6 + D3 + the published correction
    model = from_pretrained("doi:10.5281/zenodo.18957344",        # Zenodo DOI
                            filename="mace_csfapbbri_al_5_1_stagetwo.model")
    model = from_pretrained("runs/exp/best.pt")                   # Trainer checkpoint

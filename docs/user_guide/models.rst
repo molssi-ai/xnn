@@ -865,6 +865,56 @@ charge transfer terms.
      structure: CCO
      members: 1
 
+PM6-ML
+======
+:class:`~xnn.hybnn.models.pm6ml.PM6ML` is the delta-learning method of
+`Nováček and Řezáč, J. Chem. Theory Comput. 21, 678 (2025)
+<https://doi.org/10.1021/acs.jctc.4c01330>`_ (`Honza-R/mopac-ml
+<https://github.com/Honza-R/mopac-ml>`_). Its energy is the sum of three terms:
+
+- PM6, unchanged;
+- the D3 dispersion of the ωB97M-D3BJ functional (Becke-Johnson damping and the
+  three-body term);
+- an equivariant transformer (:class:`~xnn.trfnn.models.et.EquivariantTransformer`)
+  trained to the ωB97M-D3BJ/def2-TZVPPD energies and forces of the SPICE and
+  NCIAtlas sets.
+
+.. code-block:: python
+
+   from xnn.common.models import from_pretrained
+
+   model = from_pretrained("pm6-ml")           # The published correction
+
+- The published correction covers H, Li, C, N, O, F, Na, Mg, P, S, Cl, K, Ca,
+  Br and I, and the model refuses other elements.
+- Each structure provides its own ``total_charge`` and ``spin_multiplicity``,
+  which PM6 uses. Open shells are treated unrestricted.
+- ``energy`` is the heat of formation in eV, and ``heat_of_formation`` is the
+  same value in kcal/mol, as MOPAC reports it. The three parts are returned as
+  ``energy_pm6``, ``energy_disp`` and ``energy_ml``. The PM6 outputs, such as
+  ``charges`` and ``dipole``, are returned too.
+- PM6 always computes in float64. A float32 model runs the correction and D3
+  in float32, as the MOPAC interface does.
+- The published correction has a kink in its energy where an atom's
+  surroundings are exactly symmetric, as for the central atom of a tetrahedral
+  CH4 or NH4+. The force on that atom is undefined at that point, as in
+  TorchMD-Net. Any small displacement removes the kink.
+- The published correction is licensed under the Academic Software License
+  (ASL). It downloads on first use, and xnn states its terms when it loads.
+- Built from options instead of a checkpoint, the model has an untrained
+  correction with the published architecture, ready for training. The
+  ``pm6`` and ``d3`` options configure the two physical terms.
+
+.. code-block:: yaml
+
+   model:
+     name: pm6_ml
+     cutoff: 5.0                 # Cutoff of the correction; D3 takes its own
+     n_features: 128
+     n_interactions: 6
+     pm6: {}                     # Options of PM6
+     d3: {s9: 1.0}               # Options of D3
+
 GDML / sGDML
 ============
 :class:`~xnn.krnn.models.sgdml.SGDML` is the symmetrized gradient-domain machine-learning force field
@@ -1483,6 +1533,52 @@ cells.
 - The sets mio-1-1, 3ob-3-1, ob2-1-1, pbc-0-3 and matsci-0-3 download on first
   use. They are licensed CC BY-SA 4.0. Cite the papers named in each set's
   README.
+
+Orthogonalization-corrected methods: OM2, OM3, ODM2, ODM3
+=========================================================
+:class:`~xnn.sqmnn.models.OM2`, :class:`~xnn.sqmnn.models.OM3`,
+:class:`~xnn.sqmnn.models.ODM2` and :class:`~xnn.sqmnn.models.ODM3` are NDDO
+methods with orthogonalization corrections and effective core potentials. They
+cover molecules of H, C, N, O and F.
+
+- OM2: `Weber and Thiel, Theor. Chem. Acc. 103, 495 (2000)
+  <https://doi.org/10.1007/s002149900083>`_
+- OM2 and OM3 parameters: `Dral et al., J. Chem. Theory Comput. 12, 1082 (2016)
+  <https://doi.org/10.1021/acs.jctc.5b01046>`_
+- ODM2 and ODM3 add D3(BJ) dispersion with a three-body term: `Dral, Wu and
+  Thiel, J. Chem. Theory Comput. 15, 1743 (2019)
+  <https://doi.org/10.1021/acs.jctc.8b01265>`_
+
+.. code-block:: python
+
+   from xnn.sqmnn.models import ODM2, ODM3, OM2
+
+   model = ODM2()                              # OM2 electrons plus dispersion
+   model = ODM3(dispersion=False)              # The SCF energy only
+   model = OM2(trainable=["beta_s", "f1"])     # Train two parameter tables
+
+- The ``energy`` output is the total energy in eV. For ODM2 and ODM3 it
+  includes the dispersion energy. The outputs also include the atomic
+  ``charges``, the ``dipole`` and each energy term.
+- Each structure provides its own ``total_charge`` and
+  ``spin_multiplicity``. Open shells are treated unrestricted.
+- The parameters ship with xnn. ``trainable`` names the parameter tables to
+  train, or ``["all"]`` for every table. Energy and force losses have exact
+  gradients.
+- ``scf_converged`` reports whether the self-consistent cycle converged.
+- On a GPU, ``use_fast`` replays CUDA graphs for batch compositions that
+  recur. The results are the same (see :ref:`howto-fast-paths`).
+- ``export_torchscript_potential`` exports the methods for LAMMPS. The energy
+  sums over every atom pair, so each molecule must be on one rank in a
+  non-periodic box.
+- ``atomization_energy`` is the energy of the isolated atoms minus the total
+  energy, in eV.
+- OM2 and OM3 also return ``heat_of_formation`` in kcal/mol. Following their
+  parameterization, they treat the atomization energy as an enthalpy at
+  298 K and add the experimental heats of formation of the atoms.
+- ODM2 and ODM3 treat the atomization energy as a value at 0 K without
+  zero-point energy. Their heats of formation would need zero-point and
+  thermal corrections, which xnn does not add.
 
 Add-ons for any model
 =====================

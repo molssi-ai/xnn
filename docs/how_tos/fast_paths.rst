@@ -96,6 +96,13 @@ They need ``ninja`` (``pip install "xnns[cpu-kernels]"``) and build in about a
 minute on first use. ``"auto"`` then takes them at every size. They take a
 fraction of the time of simple-dftd3, dftd4 and RuNNer.
 
+The same switch speeds up the semiempirical methods on a CPU. For small
+molecules without gradients, PM3, PM6, PM7, OM2, OM3, ODM2 and ODM3 run their
+SCF iterations in C++. OM2, OM3, ODM2 and ODM3 also build their matrices in
+C++. The results match the PyTorch path to round-off. With these kernels, an
+OM2 or OM3 energy of a molecule with 12 to 14 atoms takes 0.4 to 0.7 times
+SCINE Sparrow's time on one core.
+
 AMOEBA and HIPPO also run their GPU kernels on a CPU, as C++ loops. The
 results match the reference.
 
@@ -257,9 +264,17 @@ a second:
 The graphs of one model take at most a fifth of the GPU memory by default.
 Buckets met after that run launched, with the same results.
 
+With ``use_fast="auto"``, a batch replays graphs where its largest structure
+has up to about 430 atoms, or up to about 240 atoms in training mode on an
+A100 (about 70 on an L40S and 40 on an A30). Larger structures run launched:
+their graphs take several times the memory of a launched evaluation and are no
+longer faster.
+
 The eigenvalue problem runs between the replays. A batch of structures solves
 it on the GPU, and one or two small structures solve it on the host. The results equal those of
-launched evaluations up to round-off. In a molecular dynamics run or a geometry
+launched evaluations up to round-off. Open shells replay graphs too, those of
+their smeared first iterations and of restarts at other temperatures included.
+In a molecular dynamics run or a geometry
 optimization on a GPU, each SCF starts from the previous step's orbitals and
 rotates them from its first iteration. That saves one diagonalization per step.
 Gradients taken with ``create_graph`` (Hessians, force training) and their
@@ -272,6 +287,17 @@ too.
 On an A100, shuffled PM7 energy and force training of small CHNO molecules in
 float64 runs about 1.5 times as fast as on 8 CPU cores at batch sizes 1, 64 and
 122, 1.6 times as fast at batch size 8 and 1.8 times as fast at batch size 32.
+
+OM2, OM3, ODM2 and ODM3 also replay CUDA graphs on a GPU. They keep one set
+of graphs per batch composition, without padding, and record it at the
+composition's third evaluation. The graphs cover the whole evaluation and its
+derivatives, so a force-loss training step runs on them too. Only the
+diagonalizations of the SCF iterations run on the host.
+
+With ``use_fast="auto"``, a batch uses the graphs when its largest structure
+has up to about 390 atoms on an A100, in evaluation and in training. In
+training mode, the limit is about 170 atoms on an L40S and 140 atoms on an
+A30.
 
 Molecular dynamics with classical force fields
 ==============================================
