@@ -685,6 +685,17 @@ def test_yne_and_hh_corrections():
     assert float(hh) == pytest.approx(25.46293603147693)
 
 
+def test_yne_correction_trainable_without_warnings():
+    """The acetylenic correction with trainable constants and positions issues no warnings."""
+    import warnings
+    yne = torch.tensor([12.0, 1.21, 1.33], dtype=torch.float64, requires_grad=True)
+    pos = torch.tensor([[0.0, 0, 0], [0, 0, 1.25]], dtype=torch.float64, requires_grad=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        e = yne_correction([6, 6], pos, [[1], [0]], yne).sum()
+        e.backward()
+    assert 0.0 < float(e) < 12.0 and yne.grad is not None and pos.grad is not None
+
 def test_h4_hydrogen_bond_sign_and_range():
     """H4 stabilizes a linear O-H...O bond and vanishes beyond its 5.5 Angstrom range."""
     def dimer(d):
