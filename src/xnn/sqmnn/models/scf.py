@@ -376,17 +376,31 @@ def _fixed_shapes(layout: Layout, H: Tensor, filled: int,
     return int(H.shape[-1]), shared
 
 
+def _group_sizes(layout: Layout) -> List[int]:
+    """The number of two-center integrals of each group of :meth:`Layout.pair_groups` at its own size."""
+    sizes: List[int] = []
+    for ka, kb, rows, _, _ in layout.pair_groups():
+        sizes.append(int(rows.shape[0]) * ka * ka * kb * kb)
+    return sizes
+
+
 def pack_pairs(layout: Layout, W2: Tensor) -> PackedPairs:
-    """The two-center integrals ``(P, k, k, k, k)`` of each pair group at its own size, as ``(ka, kb, maps,
-    coulomb, exchange)``: the Coulomb form ``(P_g, ka * ka, kb * kb)`` of ``(mu nu | la si)`` and the exchange
-    form ``(P_g, ka * kb, ka * kb)`` (rows ``mu la``, columns ``nu si``), with the index maps of
-    :meth:`Layout.pair_group_maps`."""
+    """The two-center integrals of each pair group at its own size, as ``(ka, kb, maps, coulomb, exchange)``:
+    the Coulomb form ``(P_g, ka * ka, kb * kb)`` of ``(mu nu | la si)`` and the exchange form
+    ``(P_g, ka * kb, ka * kb)`` (rows ``mu la``, columns ``nu si``), with the index maps of
+    :meth:`Layout.pair_group_maps`. ``W2`` holds the integrals ``(P, k, k, k, k)`` of every pair, or (a 1-D
+    tensor) the groups' own blocks concatenated in group order."""
     out: PackedPairs = []
     groups, group_maps = layout.pair_groups(), layout.pair_group_maps()
+    pieces = torch.jit.annotate(List[Tensor], [])
+    if W2.dim() == 1:
+        pieces = W2.split(_group_sizes(layout))
     for g in range(len(groups)):
         ka, kb, rows, maps = groups[g][0], groups[g][1], groups[g][2], group_maps[g]
+        if len(pieces) > 0:
+            Wg = pieces[g].view(-1, ka, ka, kb, kb)
         # one group of all pairs in order (the padded form) is a view
-        if layout.padded_pairs:
+        elif layout.padded_pairs:
             Wg = W2[:, :ka, :ka, :kb, :kb]
         elif W2.is_cuda:
             # index_select: its backward adds atomically (that of indexing sorts the indices)
@@ -576,7 +590,10 @@ class DIIS:
         y, info = torch.linalg.solve_ex(Bm, Bm.new_ones((nb, m)))
         c = y / y.sum(-1, keepdim=True)
         out = torch.bmm(c.unsqueeze(1), self.focks[:, :m].reshape(nb, m, -1)).reshape(F.shape)
-        return torch.where((info == 0).reshape([-1] + [1] * (F.dim() - 1)), out, F)
+        solved = info == 0
+        if not solved.is_cuda and bool(solved.all()):
+            return out
+        return torch.where(solved.reshape([-1] + [1] * (F.dim() - 1)), out, F)
 
     def _static(self, F: Tensor, err: Tensor) -> Tensor:
         nb = F.shape[0]
@@ -719,7 +736,10 @@ class SCFLoop:
         grad = err.abs().amax(dim=(0, 2, 3))
         self.dG = self._put(self.dG, torch.where(self.active, grad, torch.zeros_like(grad)))
         Fx = self.diis.extrapolate(F.transpose(0, 1), err.transpose(0, 1)).transpose(0, 1)
-        self.Fx = self._put(self.Fx, torch.where(self.stuck[None, :, None, None], F, Fx))
+        if self._every(~self.stuck):
+            self.Fx = Fx
+        else:
+            self.Fx = self._put(self.Fx, torch.where(self.stuck[None, :, None, None], F, Fx))
         # changes within the round-off of the energy (16 units in its last place) count as none
         de = (energy - self.e_old).abs() - 3.552713678800501e-15 * energy.abs()
         self.dE = self._put(self.dE, torch.where(self.active, de.clamp(min=0.0), torch.zeros_like(de)))
@@ -775,11 +795,19 @@ class SCFLoop:
         # on fixed buffers every orbital (no search of the occupied ones, a shape the graphs cannot hold)
         return self.eps.shape[-1] if self.static else None
 
+    def _every(self, mask: Tensor) -> bool:
+        """Whether ``mask`` is set for every structure, asked only where that needs no device synchronization
+        (a whole-batch update then takes the new values as they are instead of selecting per structure)."""
+        return not self.static and not mask.is_cuda and bool(mask.all())
+
     def commit(self) -> None:
         a = self.active
-        self.P = self._put(self.P, torch.where(a[None, :, None, None], self.P_new, self.P))
-        self.C = self._put(self.C, torch.where(a[None, :, None, None], self.C_new, self.C))
-        self.occ = self._put(self.occ, torch.where(a[None, :, None], self.occ_new, self.occ))
+        if self._every(a):
+            self.P, self.C, self.occ = self.P_new, self.C_new, self.occ_new
+        else:
+            self.P = self._put(self.P, torch.where(a[None, :, None, None], self.P_new, self.P))
+            self.C = self._put(self.C, torch.where(a[None, :, None, None], self.C_new, self.C))
+            self.occ = self._put(self.occ, torch.where(a[None, :, None], self.occ_new, self.occ))
         # the structures converged in this iteration stop here; those whose density and energy no longer change
         # while the orbital gradient stays take a plain step next
         still = (self.dP < self.tol[0]) & (self.dE < self.tol[1]) & self.settling
@@ -1178,8 +1206,10 @@ def scf_solve(layout: Layout, H: Tensor, W1: Dict[str, Tensor], W2: PackedPairs,
             make = scf_cpp.CppLoop if scf_cpp.supports(layout, H) else scf_host.HostLoop
             host = make(layout, H, W1, W2, n_occ, weight, unrestricted, diis_size, filled, blocks, bond_order)
             host.start(P)
-            return solve_scf(host, layout, H, W1, W2, n_occ, weight, unrestricted, diis_size, filled, blocks,
-                             max_iter, tol_density, tol_energy, smearing, smear_steps, rotate, False, patience, shift)
+            with scf_host.one_blas_thread():
+                return solve_scf(host, layout, H, W1, W2, n_occ, weight, unrestricted, diis_size, filled,
+                                 blocks, max_iter, tol_density, tol_energy, smearing, smear_steps, rotate, False,
+                                 patience, shift)
     loop = SCFLoop(layout, H, W1, W2, n_occ, weight, unrestricted, diis_size, filled, blocks, False, bond_order)
     if schedule is not None:
         # the device form of DIIS, whose history restarts per structure
@@ -1606,7 +1636,22 @@ def restrict(layout: Layout, idx: Tensor, H: Tensor, W1: Tensor, W2: Tensor,
         if rows.numel() > 0:
             bo = bond_order_index(sub.atom_struct, sub.ao, torch.cat(bo_a), torch.cat(bo_b), n_sub, layout.n_basis,
                                   bond_order.coef[rows], bond_order.lower[rows], bond_order.width[rows])
-    return sub, H[idx], W1[atom_idx], W2[pair_idx], bo
+    return sub, H[idx], W1[atom_idx], padded_pair_integrals(layout, W2)[pair_idx], bo
+
+
+def padded_pair_integrals(layout: Layout, W2: Tensor) -> Tensor:
+    """The two-center integrals ``(P, k, k, k, k)`` of every pair from either form of :func:`pack_pairs`."""
+    if W2.dim() != 1:
+        return W2
+    k = layout.k
+    out = W2.new_zeros([int(layout.pair_a.shape[0]), k, k, k, k])
+    pieces = W2.split(_group_sizes(layout))
+    groups = layout.pair_groups()
+    for g in range(len(groups)):
+        ka, kb, rows = groups[g][0], groups[g][1], groups[g][2]
+        block = pieces[g].view(-1, ka, ka, kb, kb)
+        out = out.index_copy(0, rows, torch.nn.functional.pad(block, [0, k - kb, 0, k - kb, 0, k - ka, 0, k - ka]))
+    return out
 
 
 def take_structures(result: SCFResult, idx: Tensor) -> SCFResult:

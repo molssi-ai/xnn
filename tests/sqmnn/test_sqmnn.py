@@ -322,13 +322,40 @@ def test_pair_groups_match_one_padded_group(cls, monkeypatch):
                                                                  [22, 17, 1])])
     # one plain start: the Ti-Cl-H triangle has two solutions 0.06 eV apart, and which one an annealed start
     # reaches turns on round-off
-    model = ForceStressOutput(cls(reuse_density=False, scf_starts=((0.0, 0),)))
+    # a model keeps the plan (layout) of its first evaluation, so one model per layout
     monkeypatch.setattr(scf, "GROUP_MIN_PAIRS", 0)
-    grouped = model(graph)
+    grouped = ForceStressOutput(cls(reuse_density=False, scf_starts=((0.0, 0),)))(graph)
     monkeypatch.setattr(scf, "GROUP_MIN_PAIRS", 10 ** 9)
-    padded = model(graph)
+    padded = ForceStressOutput(cls(reuse_density=False, scf_starts=((0.0, 0),)))(graph)
     assert torch.allclose(grouped["energy"], padded["energy"], rtol=0.0, atol=1e-8)
     assert torch.allclose(grouped["forces"], padded["forces"], rtol=0.0, atol=1e-7)
+
+
+def test_grouped_integrals_are_the_padded_blocks(monkeypatch):
+    """In a grouped layout the two-center integrals are the groups' own blocks in one flat tensor: packed, padded
+    back and restricted to some structures they are those of one padded group."""
+    graph = collate([_graph(*FORMAMIDE), _graph(*WATER), _graph([[0, 0, 0], [2.1, 0, 0], [0, 1.6, 0.1]],
+                                                                 [22, 17, 1])])
+    calls = []
+
+    def record(*args, **kwargs):
+        calls.append(args)
+        return scf.run_scf(*args, **kwargs)
+    monkeypatch.setattr(nddo, "run_scf", record)
+    for limit in (0, 10 ** 9):
+        monkeypatch.setattr(scf, "GROUP_MIN_PAIRS", limit)
+        PM7(reuse_density=False, scf_starts=((0.0, 0),))(graph)
+    layout, H, W1, flat = calls[0][:4]
+    padded = calls[1][3]
+    assert flat.dim() == 1 and padded.dim() == 5 and not layout.padded_pairs
+    assert torch.allclose(scf.padded_pair_integrals(layout, flat), padded, rtol=0.0, atol=1e-14)
+    for got, want in zip(scf.pack_pairs(layout, flat), scf.pack_pairs(layout, padded)):
+        assert got[:2] == want[:2]
+        assert torch.allclose(got[3], want[3], rtol=0.0, atol=1e-14)
+        assert torch.allclose(got[4], want[4], rtol=0.0, atol=1e-14)
+    idx = torch.tensor([2, 0])
+    sub_flat, sub_padded = scf.restrict(layout, idx, H, W1, flat), scf.restrict(layout, idx, H, W1, padded)
+    assert torch.allclose(sub_flat[3], sub_padded[3], rtol=0.0, atol=1e-14)
 
 
 def test_host_terms_match_their_torch_form():
@@ -694,7 +721,21 @@ def test_yne_correction_trainable_without_warnings():
         warnings.simplefilter("error")
         e = yne_correction([6, 6], pos, [[1], [0]], yne).sum()
         e.backward()
-    assert 0.0 < float(e) < 12.0 and yne.grad is not None and pos.grad is not None
+    assert 0.0 < float(e.detach()) < 12.0 and yne.grad is not None and pos.grad is not None
+
+def test_trainable_pm7_converts_no_graph_tensors():
+    """A trainable PM7 evaluation and its gradient convert no tensor that requires gradients to a number."""
+    import warnings
+    model = PM7(trainable=["all"]).double()
+    s = {"atomic_numbers": [8, 1, 1], "pos": [[0.0, 0.0, 0.0], [0.96, 0.0, 0.0], [-0.24, 0.93, 0.0]]}
+    pos = torch.tensor(s["pos"], dtype=torch.float64)
+    graph = collate([structure_to_graph(s, 0.1)])
+    graph.pos = pos.clone().requires_grad_(True)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*requires_grad=True to a scalar.*")
+        energy = model(graph)["energy"].sum()
+        energy.backward()
+    assert graph.pos.grad is not None and any(p.grad is not None for p in model.parameters())
 
 def test_h4_hydrogen_bond_sign_and_range():
     """H4 stabilizes a linear O-H...O bond and vanishes beyond its 5.5 Angstrom range."""

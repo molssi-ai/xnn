@@ -70,6 +70,28 @@ def _scf_inputs(monkeypatch, graph, **options):
     return (layout, H, scf.pack_one_center(W1), scf.pack_pairs(layout, W2), *rest)
 
 
+def test_diis_keeps_the_fock_matrix_where_its_solve_fails(monkeypatch):
+    """A structure whose DIIS equations have no solution keeps its own Fock matrix; the others extrapolate."""
+    rng = np.random.default_rng(4)
+    diis = scf.DIIS(2, [1, 3, 3], 9, 4, torch.float64, torch.device("cpu"))
+    for _ in range(2):
+        F = torch.as_tensor(rng.normal(size=(2, 1, 3, 3)))
+        F = F + F.transpose(-1, -2)
+        err = torch.as_tensor(rng.normal(size=(2, 1, 3, 3)))
+        solved = diis.extrapolate(F, err - err.transpose(-1, -2))
+    solve = torch.linalg.solve_ex
+
+    def fail_second(A, b):
+        y, info = solve(A, b)
+        return y, info + torch.tensor([0, 1], dtype=info.dtype)
+    monkeypatch.setattr(torch.linalg, "solve_ex", fail_second)
+    F = torch.as_tensor(rng.normal(size=(2, 1, 3, 3)))
+    F = F + F.transpose(-1, -2)
+    out = diis.extrapolate(F, torch.zeros_like(F))
+    assert torch.equal(out[1], F[1]) and not torch.equal(out[0], F[0])
+    assert not torch.equal(solved[0], F[0])
+
+
 def test_diis_static_form_matches_host_count():
     """The static DIIS (device-side count, whole ring with empty slots decoupled) gives the extrapolations of the
     host-counted one, before and after the ring wraps and after a reset."""
@@ -938,3 +960,45 @@ def test_few_cpu_threads_group_pairs_sooner():
         torch.set_num_threads(threads)
     assert scf.GROUP_MIN_PAIRS_THREADS[1] < scf.GROUP_MIN_PAIRS_THREADS[2] < scf.GROUP_MIN_PAIRS["cpu"]
     assert scf.group_min_pairs(torch.device("cuda")) == scf.GROUP_MIN_PAIRS["cuda"]
+
+
+def test_host_iterations_run_numpy_blas_on_one_thread(monkeypatch):
+    """NumPy's BLAS runs on one thread during the host SCF iterations and gets its thread count back afterwards."""
+    blas = scf_host._numpy_openblas()
+    if blas is None:
+        pytest.skip("NumPy without its bundled OpenBLAS")
+    get, put = blas
+    before = get()
+    seen = []
+    inner = scf.solve_scf
+
+    def solve(loop, *args, **kwargs):
+        seen.append((type(loop).__name__, get()))
+        return inner(loop, *args, **kwargs)
+
+    monkeypatch.setattr(scf, "solve_scf", solve)
+    monkeypatch.setattr(scf_host, "HOST_SCF_ELEMENTS", HOST_ELEMENTS)
+    try:
+        put(2)
+        PM7(reuse_density=False)(_graph(*FORMAMIDE))
+        assert seen and all(n == 1 for _, n in seen) and get() == 2
+    finally:
+        put(before)
+
+
+def test_blas_thread_switch_without_numpy_openblas(monkeypatch, tmp_path):
+    """Without NumPy's OpenBLAS (no library, one that does not load, one without the thread functions) the
+    switch finds nothing and leaves the block alone."""
+    import _ctypes
+    root = tmp_path / "site" / "numpy"
+    (root / ".libs").mkdir(parents=True)
+    (root / ".libs" / "libopenblas_broken.so").write_text("not a library")
+    plain = getattr(_ctypes, "__file__", None)
+    if plain is not None:
+        # a library that loads but has no thread functions
+        (root / ".libs" / "libopenblas_plain.so").symlink_to(plain)
+    monkeypatch.setattr(np, "__file__", str(root / "__init__.py"))
+    assert scf_host._numpy_openblas.__wrapped__() is None
+    monkeypatch.setattr(scf_host, "_numpy_openblas", lambda: None)
+    with scf_host.one_blas_thread():
+        pass

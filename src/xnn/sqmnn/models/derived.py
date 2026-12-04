@@ -217,7 +217,7 @@ def element_quantities(z: Sequence[int], p: Dict[str, Tensor]) -> Dict[str, Tens
 
     zero = torch.zeros(n, dtype=dtype, device=device)
     g = {k: v for k, v in p.items()}
-    n_orb = [9 if float(g["ZD"][i]) > 1e-8 else (4 if float(g["ZP"][i]) > 1e-20 else 1)
+    n_orb = [9 if float(g["ZD"][i].detach()) > 1e-8 else (4 if float(g["ZP"][i].detach()) > 1e-20 else 1)
              for i in range(n)]
     has_p = col([no > 1 for no in n_orb])
     row = [el.period(v) for v in z]
