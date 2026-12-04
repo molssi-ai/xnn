@@ -3201,6 +3201,34 @@ def test_topology():
     assert ring.ring(0, 1) == 3 and ring.ring(0, 5) == 0
 
 
+def _full_paths(z, edges):
+    n = len(z)
+    rad = np.array([gfnfflib.TOPO_RAD[v] for v in z])
+    path = np.full((n, n), np.float32(1e10), dtype=np.float32)
+    np.fill_diagonal(path, 0.0)
+    for i, j in edges:
+        path[i, j] = path[j, i] = np.float32(rad[i] + rad[j])
+    for k in range(n):
+        np.minimum(path, path[:, k:k + 1] + path[k:k + 1, :], out=path)
+    path = path.astype(np.float64)
+    return np.where(path > 12.0, 13.0, path)
+
+
+def test_topology_paths_match_the_full_update():
+    """Capped topological distances equal the full single-precision Floyd-Warshall update, bit for bit."""
+    rng = np.random.default_rng(1)
+    chain = [(i, i + 1) for i in range(99)] + [(i, 100 + i // 2) for i in range(0, 100, 2)]
+    ladder = [(i, i + 1) for i in range(119) if (i + 1) % 6] + [(i, i + 6) for i in range(114)]
+    ladder += [(i, i + 7) for i in range(113) if (i + 1) % 6 and rng.random() < 0.3]
+    dense = sorted({tuple(sorted(p)) for p in rng.integers(0, 90, size=(200, 2)).tolist() if p[0] != p[1]})
+    for n, edges in ((150, chain), (120, ladder), (90, dense)):
+        z = tuple(int(v) for v in rng.choice([1, 6, 7, 8, 16], size=n))
+        key = tuple(sorted(edges))
+        got = gfnfflib._topology_paths(z, key)
+        assert np.array_equal(got, _full_paths(z, key))
+        assert not got.flags.writeable and gfnfflib._topology_paths(z, key) is got
+
+
 def test_fragment_charges_and_eta_ligands():
     """The total charge sits on the fragment of the first atom; eta-bonded ring carbons are hydrogen-bond atoms."""
     assert gfnfflib.fragment_charges([[1, 2], [0]], -2) == [0.0, -2.0]
