@@ -4,215 +4,164 @@
 Run Models on Fused GPU Kernels
 *******************************
 
-The expensive blocks of a model have two implementations: the **reference**
-implementation, which is the faithful to its upstream counterpart, and a
-**fast** implementation on fused GPU kernels. Both use the same set of
-parameters. Thus, a model or a checkpoint will have same object type either way
-and the path choice is made at runtime. 
+Each model has two implementations of its computationally expensive blocks. The
+**reference** path reproduces the upstream code. The **fast path** computes the
+same numbers on fused GPU kernels. Both compute paths use the same parameters so
+that any model or checkpoint, running on either one, yields the same result.
 
 Install
 =======
-Most fast paths run Triton kernels, which ship with CUDA builds of PyTorch, or
-``torch.compile`` (Python 3.11 or 3.12). They need no extra package
-dependencies. On a CPU, the kernels of the force fields, AMOEBA and HIPPO also
-need the ``triton`` package and a C++ compiler with OpenMP.
+Most fast paths need no extra dependency packages. They use Triton, which ships
+with the CUDA builds of PyTorch, or ``torch.compile`` (Python 3.11 or 3.12).
 
-Only the MACE and NequIP kernels need extra packages, from NVIDIA's
-`cuEquivariance <https://github.com/NVIDIA/cuEquivariance>`_. They require a
-CUDA 12.6 or newer PyTorch build. Install them with pip:
+MACE and NequIP need NVIDIA's `cuEquivariance
+<https://github.com/NVIDIA/cuEquivariance>`_ and a PyTorch build for CUDA 12.6
+or newer:
 
 .. code-block:: bash
 
    pip install cuequivariance==0.6.1 cuequivariance-torch==0.6.1 cuequivariance-ops-torch-cu12==0.6.1
 
-The three packages must come from the same cuEquivariance release. Without them,
-or on a CPU, MACE and NequIP fallback to their reference implementation.
+Install all three packages from the same release. Without them, MACE and NequIP
+fall back on their reference path implementation.
 
 Choose the implementation
 =========================
-Every model loader takes a ``use_fast`` argument. Set it to ``True`` to use
-the fast path wherever it is available:
-
 .. code-block:: python
 
    from xnn.common.models import from_pretrained
    from xnn.common.models.fast import set_use_fast
 
    model = from_pretrained("mace-mp-0-medium", device="cuda")                  # "auto"
-   model = from_pretrained("mace-mp-0-medium", device="cuda", use_fast=True)   # kernels wherever available
+   model = from_pretrained("mace-mp-0-medium", device="cuda", use_fast=True)   # fast path wherever available
    model = from_pretrained("mace-mp-0-medium", device="cuda", use_fast=False)  # always the reference
    set_use_fast(model, "auto")                                                 # change a built model
 
-``XNNCalculator.from_pretrained(..., use_fast=...)`` and ``xnn mdi --fast
-auto|on|off`` offer the same choices.
+- ``"auto"`` is the default. It takes the fast path only where we measured it
+  to be faster. :ref:`auto-policies` gives the thresholds of every model.
+- ``True`` takes the fast path wherever it can run.
+- ``False`` always runs the reference.
 
-With ``"auto"``, a model takes the fast path where we measured it to be faster
-for the GPU, the precision, the mode (evaluation or training) and the system
-size. The :ref:`auto-policies` guide explains how xnn decides to switch between
-the fast and reference paths in ``use_fast = auto`` mode and gives the thresholds of every
-model.
+The ASE calculator (``XNNCalculator.from_pretrained(..., use_fast=...)``) and
+the MDI driver (``xnn mdi --fast auto|on|off``) offer the same choices.
+
+What to expect
+==============
+- **Precision.** The kernels sum in a different order. The fast path agrees
+  with the reference to about 1e-14 (relative) in float64 and 1e-6 in float32.
+  A float32 model warns once with a
+  :class:`~xnn.common.models.fast.FastPathPrecisionWarning`. Use
+  ``use_fast=False`` when you need results identical to the reference.
+- **Training.** The fast paths marked for training in :ref:`model-support`
+  have second derivatives, so force training runs on them. The NewtonNet and
+  classical force-field kernels also give Hessians. A few cases train on the
+  reference instead: D3 and D4 with trainable damping parameters (``s9``,
+  ``a1``, ``a2``), and the classical force fields with a stress loss.
+- **LoRA.** The fast paths of MACE, NequIP, LES, SchNet, PaiNN, TensorNet,
+  AIMNet2, GemNet, DimeNet, Allegro and CACE train LoRA adapters too.
+- **First call.** TensorNet, MEGNet, SpookyNet, Equiformer and EquiformerV2
+  compile parts of the model on their first evaluation. CGCNN compiles once for
+  each of three graph sizes. This takes seconds to about a minute. Later
+  evaluations reuse the compiled code.
+- **Memory.** Most fast paths need less memory than the reference. For very
+  large graphs, these settings help:
+
+  - :func:`~xnn.gnn.models.set_recompute_radial` recomputes the radial filters
+    in the backward pass instead of storing them. In evaluation, MACE, NequIP,
+    Allegro, PaiNN and TensorNet turn it on above one million edges. Pass
+    ``True`` to turn it on at every size, which helps on a small GPU.
+  - :func:`~xnn.gnn.models.set_message_blocks` splits the edges of MACE into
+    blocks. In evaluation on a GPU, MACE does this on its own when its edge
+    weights would not fit.
+  - ``PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`` reduces fragmentation,
+    so somewhat larger structures fit.
+
+- **Export.** TorchScript and LAMMPS exports always contain the reference, so
+  an exported model runs anywhere TorchScript does.
+- **HIPPO in mixed precision.** ``use_fast`` never changes the numbers. The
+  HIPPO option ``mixed_precision=True`` does: it evaluates the pair terms fully
+  in float32, as Tinker9 does. MD steps get faster. The energies stay at the
+  float32 round-off, and the forces lose up to one digit.
 
 .. _howto-fast-paths-cpu:
 
 On a CPU
 ========
-D3, D4 and the symmetry functions of HDNNP also have a fast path on CPUs. It is
-the same PyTorch computation compiled with ``torch.compile`` into C++ and OpenMP
-loops. So, the code needs a C++ compiler on the machine:
+Most models run the reference on a CPU. The models below have a CPU fast path.
+
+**D3, D4 and HDNNP.** Their fast path is the same PyTorch code, compiled by
+``torch.compile`` into C++ loops. It needs a C++ compiler.
 
 .. code-block:: python
 
-   model.set_use_fast(True)     # the compiled path on a CPU, where torch.compile works
+   model.set_use_fast(True)
 
-- **First call.** The first evaluation compiles, which takes 10 to 60 seconds.
-  Later calls of any system size reuse the compiled code.
-- **Choice.** A standalone D3 or D4 term computes a molecule of up to 2048
-  atoms, or a batch of molecules of up to 256 atoms, over all atom pairs and
-  triangles in one compiled call. ``"auto"`` takes that at every size. For cells
-  and larger systems, ``"auto"`` takes the compiled path above 5000 edges (about
-  75 atoms). A 2G HDNNP takes its direct path (below) at every size.
-- **Threads.** The compiled code keeps the OpenMP thread count of the process that
-  compiled it. Give runs with different thread counts their own
-  ``TORCHINDUCTOR_CACHE_DIR``. With exactly as many threads as allotted cores,
-  the compiled code's OpenMP threads can stall against PyTorch's own. Allot a
-  few more cores than threads, or set ``OMP_WAIT_POLICY=PASSIVE``.
-- **Evaluation only.** Covers the energies, forces and stress. A training step
-  runs the reference path. A standalone D3 or D4 term (no wrapped model), and a
-  2G HDNNP, form their forces and stress from written-out derivatives instead
-  of an autograd pass. Their outputs then carry no autograd graph.
-- **Fallback.** Where ``torch.compile`` cannot produce CPU code, the reference
-  path runs.
+- The first evaluation compiles, which takes 10 to 60 seconds. Later
+  evaluations of any size reuse the compiled code.
+- A standalone D3 or D4 term takes it under ``"auto"`` for any molecule up to
+  2048 atoms. Cells and larger systems take it above about 75 atoms, up to
+  8192 atoms with the three-body term. A 2G HDNNP takes it at every size.
+- It covers evaluations only. A training step runs the reference. The outputs
+  of a standalone D3 or D4 term and of a 2G HDNNP carry no autograd graph.
+- The compiled code keeps the thread count it was compiled with. Give runs with
+  different thread counts their own ``TORCHINDUCTOR_CACHE_DIR``.
+- If you use as many threads as allotted cores, set ``OMP_WAIT_POLICY=PASSIVE``
+  or allot a few spare cores.
+- Where ``torch.compile`` cannot build CPU code, the reference runs.
 
-**Optional C++ kernels.** For D3, D4 and HDNNP, xnn also ships hand-written C++
-and OpenMP kernels with the loops of the Fortran codes. They are off by default.
-Turn them on with ``XNN_CPP_KERNELS=1`` in the environment or in Python:
+**Classical force fields, AMOEBA, HIPPO and GFN0/GFN1/GFN2-xTB.** These run
+their GPU kernels as C++ loops. They need the ``triton`` package and a C++
+compiler with OpenMP.
+
+- The kernels compile on first use, in about a minute. They are cached in
+  ``~/.cache/xnn/cpu_kernels``, or in ``XNN_CPU_KERNELS_DIR`` if set.
+- AMOEBA and HIPPO take the kernels with ``"auto"`` from about 50,000 atom
+  pairs (about 1500 atoms of water), and at every size with ``use_fast=True``.
+- The xTB methods take them at every size, in training with a force loss too.
+  Trainable Slater exponents use the reference integrals.
+- The classical force fields use them through the MD steppers below.
+
+**Optional C++ kernels.** D3, D4, HDNNP and the semiempirical methods also have
+hand-written C++ kernels. They are off by default. Turn them on with
+``XNN_CPP_KERNELS=1`` in the environment, or in Python:
 
 .. code-block:: python
 
    from xnn.common.models import cpu_extension
    cpu_extension.enable()
 
-They need ``ninja`` (``pip install "xnns[cpu-kernels]"``) and build in about a
-minute on first use. ``"auto"`` then takes them at every size. They take a
-fraction of the time of simple-dftd3, dftd4 and RuNNer.
-
-The same switch speeds up the semiempirical methods on a CPU. For small
-molecules without gradients, PM3, PM6, PM7, OM2, OM3, ODM2 and ODM3 run their
-SCF iterations in C++. OM2, OM3, ODM2 and ODM3 also build their matrices in
-C++. The results match the PyTorch path to round-off. With these kernels, an
-OM2 or OM3 energy of a molecule with 12 to 14 atoms takes 0.4 to 0.7 times
-SCINE Sparrow's time on one core.
-
-AMOEBA and HIPPO also run their GPU kernels on a CPU, as C++ loops. The
-results match the reference.
-
-- **First call.** The kernels compile on first use, in about a minute. They are
-  cached in ``~/.cache/xnn/cpu_kernels`` (or ``XNN_CPU_KERNELS_DIR``).
-- **Choice.** ``"auto"`` uses them from about 50 000 atom pairs (about 1500
-  water atoms). ``use_fast=True`` uses them at every size.
-- **Training.** A training step uses the pair kernels. The mesh and the dipole
-  solver run eagerly.
-
-GFN0-xTB, GFN1-xTB and GFN2-xTB run their integral kernels on a CPU in the same
-way, with the same cache.
-
-- **Choice.** ``"auto"`` uses them at every size.
-- **Training.** A training step with a force loss uses them too. GFN2-xTB also
-  keeps its compiled three-body term. Trained Slater exponents take the
-  reference integrals.
-
-What to expect from fast implementations
-========================================
-- **Precision.** The kernels sum in a different order. In float64, the agreement
-  between the fast and reference implementations are about 1e-14 in relative
-  error. In float32, the agreement is about 1e-6. Performing a float32
-  evaluation warns the user once on the first usage with a
-  :class:`~xnn.common.models.fast.FastPathPrecisionWarning`. Use
-  ``use_fast=False`` when results must match the reference implementation, bit
-  for bit.
-- **Mixed precision (HIPPO).** The HIPPO kernels evaluate the radial ladders of
-  the pair terms in float64 and cast, so a float32 model stays at the round-off
-  of the float32 reference. ``mixed_precision=True`` (a model option, also a
-  config key) evaluates them in float32 throughout, as Tinker9's mixed precision
-  does. It is ten to thirty percent faster per MD step, depending on the GPU.
-  The energies stay at the float32 round-off, the forces lose up to one digit.
-  ``use_fast`` alone never changes the numbers.
-- **Training.** Every fast path with a Fast-Path (Training) mark in
-  :ref:`model-support` is twice differentiable, so force training runs
-  through it. The NewtonNet kernels are differentiable to any order, so Hessians
-  run through them too. The MACE, NequIP, LES, SchNet, PaiNN, TensorNet, AIMNet2, GemNet,
-  DimeNet, Allegro and CACE fast paths also take LoRA adapters. The three-body kernels of D3 and D4 are twice
-  differentiable on a GPU, stress included, so force training runs through
-  them. With trainable damping parameters (``s9``, ``a1``, ``a2``), the
-  reference three-body term runs. The kernels of the
-  classical force fields are twice differentiable, so force training and
-  Hessians run through them. With a cell gradient (stress) they are
-  differentiable once, so a stress loss trains on the reference terms.
-- **Memory.** Above one million edges, the radial networks of MACE and NequIP,
-  the filter networks of TensorNet and the filters of PaiNN are recomputed in
-  the backward pass instead of being kept in memory
-  (:func:`~xnn.gnn.models.set_recompute_radial` sets it per model; ``True``
-  helps on small GPUs). For PaiNN this needs about a third of the memory of an
-  evaluation for 25 to 60 % more time. The SchNet, PaiNN and TensorNet kernels
-  need about half the memory of their reference counterparts, the NewtonNet kernels
-  about three quarters, the AIMNet2 kernels
-  a quarter to three quarters, the Allegro kernels a half to two thirds, the CACE
-  kernels under half, the DimeNet kernels a tenth to two fifths and the DimeNet++
-  kernels about half from a hundred atoms on. The LES fast path
-  needs 10 to 30 times less memory than its reference counterpart on large
-  periodic cells.
-- **Large structures.** When MACE's per-edge weights would not fit in GPU memory,
-  MACE processes the edges in blocks. Each block is recomputed in the backward
-  pass in evaluation (training keeps every block). Larger structures fit, at the
-  cost of a second pass over the edges.
-  :func:`~xnn.gnn.models.set_message_blocks` sets the blocks per model. With
-  ``PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`` in the environment, GPU
-  memory fragments less and somewhat larger structures fit.
-- **MACE self-connections.** The fast path groups the atoms by element and
-  multiplies each group by its own weights. Grouping reads the element counts on
-  the host, so a captured CUDA graph keeps the reference self-connection.
-- **Export.** TorchScript and LAMMPS export frameworks always script the
-  reference implementation. Therefore, an exported model runs anywhere
-  TorchScript does.
-- **Compilation.** The TensorNet fast path compiles its atom-wise steps with
-  ``torch.compile`` on the first evaluation in each precision (seconds to a
-  minute). Later evaluations of any system size reuse them. MEGNet does the same. CGCNN compiles its
-  stage once for each of three size classes (below 8192 bonds, below 65,536, and above), so that each is
-  tuned for graphs of its size. SpookyNet's
-  compiled block takes about a minute the first time. The compiled blocks of
-  Equiformer and EquiformerV2 also compile on their first evaluation.
+- They need ``ninja`` (``pip install "xnns[cpu-kernels]"``) and build in about
+  a minute on first use.
+- With them, D3, D4 and HDNNP take the kernels at every size under ``"auto"``.
+- PM3, PM6, PM7, OM2, OM3, ODM2 and ODM3 use them for small molecules without
+  gradients. The results match the PyTorch path to round-off.
 
 Captured training steps
 =======================
-A training step on small molecules is bound by kernel launches, not by the
-GPU's arithmetic. For DimeNet, DimeNet++, GemNet, PhysNet, SpookyNet, MACE, TensorNet, QET and
-QRNN, the trainer can record the whole step once as a CUDA graph and replay it for every
-batch:
+Training on small molecules is limited by kernel launches. The trainer can
+record a whole training step once as a CUDA graph and replay it for every
+batch. This works for DimeNet, DimeNet++, GemNet, PhysNet, SpookyNet, MACE,
+TensorNet, QET and QRNN:
 
 .. code-block:: yaml
 
    trainer:
      cuda_graph: true
 
-The data loader pads every batch to fixed counts with one inert structure
-and builds the model's index work on the CPU: the triplets of DimeNet, the
-quadruplets of GemNet, the local edges and long-range pairs of SpookyNet, and the angular triplets
-of QRNN.
-The step runs the reference implementation (SpookyNet's runs its fused MLPs).
-SpookyNet steps are 3 to 5 times faster this way on small and medium systems. They do not support the Ewald
-sum. QRNN steps are 3 to 4 times faster on small molecules. They need the recursive charges (not
-QeqNN) and molecules when the Coulomb or dispersion terms are on. The results equal those of ordinary
-steps up to round-off. Where ``use_fast`` takes the fused kernels for the
-padded batch size, the first steps time ordinary steps on the kernels against
-captured ones, and training goes on with the faster. It needs one GPU and a
-single head, and drops the last, smaller batch of each epoch. Validation runs
-ordinary steps.
+- The results equal those of ordinary steps to round-off.
+- It needs one GPU and a single head. The last, smaller batch of each epoch is
+  dropped. Validation runs ordinary steps.
+- Where the fused kernels are available too, the trainer times both kinds of
+  step at the start and keeps the faster one.
+- SpookyNet does not support the Ewald sum here. QRNN needs the recursive
+  charges (not QeqNN), and molecules rather than cells when its Coulomb or
+  dispersion terms are on.
 
 Captured evaluations
 ====================
-An evaluation of a small structure is bound by kernel launches in the same
-way. For DimeNet, DimeNet++, GemNet, PhysNet, SpookyNet, MACE, AIMNet2, TensorNet, QET, QRNN and Cormorant, the ASE
-calculator can record the evaluation once as a CUDA graph and replay it at every step:
+The ASE calculator can record an evaluation once as a CUDA graph and replay it
+at every MD step. This works for DimeNet, DimeNet++, GemNet, PhysNet,
+SpookyNet, MACE, AIMNet2, TensorNet, QET, QRNN and Cormorant:
 
 .. code-block:: python
 
@@ -220,92 +169,47 @@ calculator can record the evaluation once as a CUDA graph and replay it at every
 
    atoms.calc = XNNCalculator(model, cutoff=model.cutoff, device="cuda", cuda_graph=True)
 
-Each structure is padded to fixed atom and edge counts with one inert structure,
-with 5 % headroom. A structure that outgrows the counts is recorded again. The
-replay runs the same code as an ordinary evaluation, so the results equal those
-of ordinary evaluations up to round-off. After each recording, a few replays are
-timed against ordinary evaluations, and the faster one is kept. Large structures
-therefore run ordinarily. SpookyNet's replay also uses its compiled block where
-``"auto"`` takes it. TensorNet and QET replay on their fused layers. QRNN replays its networks
-together as batched products, with the same limits as its captured training steps. AIMNet2 replays on its fused shell convolutions, which need
-a power-of-two ``n_rbf``, with ``coulomb=None`` or ``"dsf"``. Its all-pairs,
-Ewald and PME sums size their work on the host, so they cannot be captured.
+- The results equal those of ordinary evaluations to round-off.
+- A structure that outgrows the recording is recorded again.
+- The calculator keeps whichever is faster, the replay or an ordinary
+  evaluation. Large structures therefore run ordinarily.
+- AIMNet2 needs a power-of-two ``n_rbf`` and ``coulomb=None`` or ``"dsf"``.
+  QRNN has the same limits as in training.
+
 :class:`~xnn.common.deploy.GraphedEvaluation` does the same for any evaluation
-of a graph. It leaves evaluations slower than ``max_ms`` (100 ms by default)
-uncaptured, because launches are a small part of them.
+of a graph. It skips evaluations slower than ``max_ms`` (100 ms by default).
 
-Semiempirical methods
-=====================
-PM3, PM6, PM6-ORG and PM7 have no separate kernels. On a GPU the model replays
-CUDA graphs of its own launches instead: the integral build with the core-core
-terms, the SCF iterations, the density response, and the energies, charges and
-dipoles from the densities, each with its derivatives. The corrections
-(peptide torsions, hydrogen bonds, dispersion and the like: small terms found by
-searches per molecule) run on the host.
-
-A batch is padded to the sizes of a bucket. Ghost atoms without orbitals or
-core charge fill up the atoms, the atom pairs and the basis functions, and
-their terms are cleared. A batch goes into a kept bucket that holds it with at
-most twice each size. Otherwise it starts a bucket of its sizes rounded up to
-2, 3 or 4 times a power of two. Every batch of a bucket replays the same
-graphs, so shuffled training batches of other molecules replay them too. A
-bucket records its graphs at its third evaluation, which takes a few tenths of
-a second:
+Semiempirical methods on a GPU
+==============================
+PM3, PM6, PM6-ORG, PM7, OM2, OM3, ODM2 and ODM3 replay CUDA graphs of their own
+launches on a GPU. A batch shape is recorded at its third evaluation. The
+graphs cover the derivatives too, so force training runs on them. The results
+equal those of ordinary evaluations to round-off.
 
 .. code-block:: python
 
    from xnn.sqmnn.models import PM7, nddo, scf
 
-   scf.GRAPH_MEMORY = 0.3               # share of the GPU memory for graphs (before creating the model)
-   model = PM7().to("cuda").eval()      # use_fast="auto": graphs from the third evaluation
-   model.set_use_fast(False)            # always launched
-   nddo.BUCKETS["cuda"] = False         # graphs per batch composition, without padding
+   scf.GRAPH_MEMORY = 0.3               # share of GPU memory for graphs (set before creating the model)
+   model = PM7().to("cuda").eval()      # "auto": graphs from the third evaluation
+   model.set_use_fast(False)            # never record graphs
+   nddo.BUCKETS["cuda"] = False         # record each batch composition separately
 
-The graphs of one model take at most a fifth of the GPU memory by default.
-Buckets met after that run launched, with the same results.
-
-With ``use_fast="auto"``, a batch replays graphs where its largest structure
-has up to about 430 atoms, or up to about 240 atoms in training mode on an
-A100 (about 70 on an L40S and 40 on an A30). Larger structures run launched:
-their graphs take several times the memory of a launched evaluation and are no
-longer faster.
-
-The eigenvalue problem runs between the replays. A batch of structures solves
-it on the GPU, and one or two small structures solve it on the host. The results equal those of
-launched evaluations up to round-off. Open shells replay graphs too, those of
-their smeared first iterations and of restarts at other temperatures included.
-In a molecular dynamics run or a geometry
-optimization on a GPU, each SCF starts from the previous step's orbitals and
-rotates them from its first iteration. That saves one diagonalization per step.
-Gradients taken with ``create_graph`` (Hessians, force training) and their
-gradients replay graphs of their own, recorded at the next evaluation after the
-first such gradient. With trainable parameters the build is replayed from the
-parameters, those of the core-core terms included, and the density response
-from graphs of its iterations, so a force-loss training step runs on the graphs
-too.
-
-On an A100, shuffled PM7 energy and force training of small CHNO molecules in
-float64 runs about 1.5 times as fast as on 8 CPU cores at batch sizes 1, 64 and
-122, 1.6 times as fast at batch size 8 and 1.8 times as fast at batch size 32.
-
-OM2, OM3, ODM2 and ODM3 also replay CUDA graphs on a GPU. They keep one set
-of graphs per batch composition, without padding, and record it at the
-composition's third evaluation. The graphs cover the whole evaluation and its
-derivatives, so a force-loss training step runs on them too. Only the
-diagonalizations of the SCF iterations run on the host.
-
-With ``use_fast="auto"``, a batch uses the graphs when its largest structure
-has up to about 390 atoms on an A100, in evaluation and in training. In
-training mode, the limit is about 170 atoms on an L40S and 140 atoms on an
-A30.
+- ``"auto"`` uses graphs while the largest structure in the batch is small
+  enough. The limit is about 430 atoms for the PM methods (240 in
+  training) and about 390 atoms for OM2, OM3, ODM2 and ODM3. In training, the
+  L40S and A30 have lower limits.
+- The graphs of one model use at most a fifth of the GPU memory by default.
+  Once that is used up, new batch shapes run without graphs, with the same
+  results.
+- The PM methods pad batches to a few standard sizes, so batches of different
+  molecules share graphs. This also speeds up shuffled training.
 
 Molecular dynamics with classical force fields
 ==============================================
-For an MD run of one OPLS, AMBER, CHARMM or DREIDING structure,
-:class:`~xnn.ffnn.models.ClassicalStepper` runs the kernels without the
-per-evaluation overhead. It keeps a neighbor list with a skin, rebuilds it
-only when an atom has moved by half the skin, and replays each step as a CUDA
-graph:
+:class:`~xnn.ffnn.models.ClassicalStepper` runs MD steps of one OPLS, AMBER,
+CHARMM or DREIDING structure with little overhead. It keeps a neighbor list
+with a skin and replays each step as a CUDA graph:
 
 .. code-block:: python
 
@@ -315,24 +219,18 @@ graph:
    out = stepper({"pos": pos, "atomic_numbers": z, "cell": cell, "pbc": pbc})
    out["energy"], out["forces"]
 
-Each call returns the energy and forces at new positions of the same atoms and
-cell. The numbers are those of the model's evaluation to round-off.
-
-On a CPU, pass a model on the CPU. The stepper then runs the same kernels as C++
-loops over the CPU threads (:mod:`xnn.common.cpu_kernels`), so the machine needs a
-C++ compiler. The first call compiles each kernel and keeps it in
-``~/.cache/xnn/cpu_kernels`` (or ``XNN_CPU_KERNELS_DIR``). Later runs reuse it.
-``stepper(struct, energy=False)`` returns the forces alone. Use it between the steps
-that report the energy: the kernels then skip the energy sums.
+- Each call takes new positions of the same atoms and cell. The results equal
+  the model's evaluation to round-off.
+- ``stepper(struct, energy=False)`` returns only the forces and skips the
+  energy sums. Use it for the steps that do not report the energy.
+- On a CPU, pass a model on the CPU. The stepper then runs the kernels as C++
+  loops, which needs a C++ compiler.
 
 Molecular dynamics with ReaxFF
 ==============================
-:class:`~xnn.ffnn.models.ReaxFFStepper` does the same for a classical ReaxFF
-field in the LAMMPS conventions. At a list rebuild it keeps the candidates of
-every term: the pairs, the bonds that can reach the bond-order cutoff within
-the skin, and their angles, torsions and hydrogen bonds. Each step flags the
-candidates that take part, solves for the charges from an extrapolation of the
-previous steps' charges, and replays the kernels as CUDA graphs:
+:class:`~xnn.ffnn.models.ReaxFFStepper` does the same for a ReaxFF force field
+in the LAMMPS conventions. It also returns the charges, and starts each charge
+solve from the previous steps:
 
 .. code-block:: python
 
@@ -342,11 +240,13 @@ previous steps' charges, and replays the kernels as CUDA graphs:
    out = stepper({"pos": pos, "atomic_numbers": z, "cell": cell, "pbc": pbc})
    out["energy"], out["forces"], out["charges"]
 
-``tol`` is the relative residual of the charge solve. LAMMPS's
-``fix qeq/reaxff`` commonly takes 1e-6. The default is the model's tighter
-one. The numbers are those of the model's evaluation, with the charges
-converged to ``tol``. On a CPU it runs as :class:`~xnn.ffnn.models.ClassicalStepper`
-does, without graphs.
+- ``tol`` is the relative residual of the charge solve. LAMMPS's
+  ``fix qeq/reaxff`` commonly uses 1e-6. The default is the model's own,
+  tighter tolerance.
+- The results equal the model's evaluation, with the charges converged to
+  ``tol``.
+- On a CPU, it runs as :class:`~xnn.ffnn.models.ClassicalStepper` does, without
+  graphs.
 
-The ``notebooks/parity_checks/`` notebooks compare every fast paths with their
-reference implementations on real systems.
+The notebooks in ``notebooks/parity_checks/`` compare every fast path with its
+reference on real systems.

@@ -198,6 +198,7 @@ html_js_files = [
      {"async": "async"}),
     "gtag-init.js",
     "toc-collapse.js",
+    "section-toggle.js",
 ]
 
 # The MolSSI-AI mark, matching the e3nn course.

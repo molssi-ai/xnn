@@ -60,6 +60,8 @@ implementation, pass ``use_fast=True`` or ``use_fast=False``.
 The sections below give the thresholds per model. The A100 comes first. Each
 entry names its policies, which hold the values for every measured GPU.
 
+.. rst-class:: xnn-collapse
+
 Graph neural networks
 =====================
 - **MACE** (:data:`xnn.gnn.fast.AUTO_POLICY`,
@@ -127,6 +129,8 @@ Graph neural networks
   takes the kernels from 15k edges in float32 and 8k in float64. Training takes
   them from 12k and 5k. Smaller GPUs start between 2k and 12k edges.
 
+.. rst-class:: xnn-collapse
+
 Transformers
 ============
 - **ET** (:data:`xnn.trfnn.fast.et.AUTO_POLICY`,
@@ -140,6 +144,8 @@ Transformers
 - **EquiformerV2** (:data:`xnn.trfnn.fast.equiformer_v2.AUTO_POLICY`,
   :data:`xnn.trfnn.fast.equiformer_v2.AUTO_POLICY_TRAINING`). The compiled
   blocks are taken below 1000 edges, in both modes.
+
+.. rst-class:: xnn-collapse
 
 Dense neural networks
 =====================
@@ -164,6 +170,8 @@ Dense neural networks
   reference. A GPU without a measurement keeps it in both precisions. On a
   CPU, see :ref:`howto-fast-paths-cpu`.
 
+.. rst-class:: xnn-collapse
+
 Convolutional neural networks
 =============================
 - **SE(3) steerable CNN and 3D CNN** (:data:`xnn.cnn.fast.AUTO_POLICY`,
@@ -172,6 +180,8 @@ Convolutional neural networks
 - **Spherical CNN** (:data:`xnn.cnn.fast.spherical.AUTO_POLICY`,
   :data:`xnn.cnn.fast.spherical.AUTO_POLICY_TRAINING`). Every size, on every
   GPU.
+
+.. rst-class:: xnn-collapse
 
 Hybrid models
 =============
@@ -196,6 +206,8 @@ Hybrid models
   periodic cells, ByteFF-Pol solves its dipoles and runs its mesh sums on GPU
   kernels in evaluation mode.
 
+.. rst-class:: xnn-collapse
+
 Kernel models
 =============
 - **GDML and sGDML** (:data:`xnn.krnn.fast.sgdml.AUTO_POLICY`,
@@ -203,6 +215,8 @@ Kernel models
   structures times the training geometries times their symmetries, not edges.
   Every size, except on a T4 in float64. A T4 takes the kernels from 12k in
   evaluation and 6k in training.
+
+.. rst-class:: xnn-collapse
 
 Force fields
 ============
@@ -216,6 +230,8 @@ Force fields
   loops from 50,000 pairs, about 1500 water atoms.
 - **GFN-FF.** Every size, on CPUs and GPUs, in both modes.
 
+.. rst-class:: xnn-collapse
+
 Semiempirical methods
 =====================
 These models have no size threshold. ``"auto"`` behaves like ``True``.
@@ -228,6 +244,8 @@ These models have no size threshold. ``"auto"`` behaves like ``True``.
 - **DFTB1, DFTB2 and DFTB3.** On a GPU, large batches build their matrices on
   the kernels and small batches are evaluated on the host. Calculations with
   k-points run the reference.
+
+.. rst-class:: xnn-collapse
 
 Add-on terms
 ============

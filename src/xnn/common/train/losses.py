@@ -40,6 +40,70 @@ def _residual_sq(diff: Tensor, delta: float) -> Tensor:
     return torch.where(a <= delta, diff ** 2, 2.0 * delta * a - delta ** 2)
 
 
+#: Values of the loss options ``optim.loss_energy``, ``optim.loss_error`` and ``optim.loss_average``.
+LOSS_ENERGIES = ("per_atom", "total")
+LOSS_ERRORS = ("squared", "absolute", "norm")
+LOSS_AVERAGES = ("weights", "count")
+
+
+def check_loss_form(energy: str = "per_atom", error: str = "squared", average: str = "weights",
+                    huber: bool = False) -> None:
+    """Check the loss options of :func:`weighted_loss`.
+
+    Parameters
+    ----------
+    energy, error, average : str, optional
+        The values of ``loss_energy``, ``loss_error`` and ``loss_average``.
+    huber : bool, optional
+        Whether a Huber crossover is set; it needs the squared error.
+
+    Raises
+    ------
+    ValueError
+        For an unknown value, or Huber tails with another error than ``"squared"``.
+    """
+    for name, value, allowed in (("loss_energy", energy, LOSS_ENERGIES), ("loss_error", error, LOSS_ERRORS),
+                                 ("loss_average", average, LOSS_AVERAGES)):
+        if value not in allowed:
+            raise ValueError(f"{name} must be one of {', '.join(allowed)}, got {value!r}")
+    if huber and error != "squared":
+        raise ValueError(f"huber_delta needs loss_error='squared', got {error!r}")
+
+
+def _error(diff: Tensor, delta: float, error: str) -> Tensor:
+    """The error of every element (``"squared"``, ``"absolute"``) or of every row (``"norm"``).
+
+    Parameters
+    ----------
+    diff : Tensor
+        Residuals ``pred - target``; the first axis indexes atoms or structures.
+    delta : float
+        Huber crossover of the squared error (see :func:`_residual_sq`).
+    error : str
+        ``"squared"``, ``"absolute"``, or ``"norm"``: the Euclidean length of each
+        row (a force vector, a stress tensor), and the absolute value of a scalar.
+
+    Returns
+    -------
+    Tensor
+        The same shape as ``diff``, or ``(len(diff),)`` for ``"norm"``.
+    """
+    if error == "squared":
+        return _residual_sq(diff, delta)
+    if error == "absolute" or diff.dim() == 1:
+        return diff.abs()
+    sq = (diff * diff).flatten(1).sum(-1)
+    # a zero residual has length 0 and no gradient (the square root has none to give there)
+    nonzero = sq > 0
+    return torch.where(nonzero, torch.sqrt(torch.where(nonzero, sq, torch.ones_like(sq))), torch.zeros_like(sq))
+
+
+def _root(term: Tensor) -> Tensor:
+    """The square root of a loss term; 0, with no gradient, where the term is 0."""
+    pos = term > 0
+    return torch.where(pos, torch.sqrt(torch.where(pos, term, torch.ones_like(term))), torch.zeros_like(term))
+
+
 def _first_output(pred: dict[str, Tensor]) -> Tensor:
     """The energy, or the property of a model without one: the dtype and device of the loss."""
     return pred["energy"] if "energy" in pred else pred["properties"]
@@ -76,7 +140,7 @@ def _masked(w: Optional[Tensor], mask: Optional[Tensor], like: Tensor,
     return m if w is None else w * m
 
 
-def _mean(err: Tensor, w: Optional[Tensor], sync: bool = True) -> Tensor:
+def _mean(err: Tensor, w: Optional[Tensor], sync: bool = True, n=None) -> Tensor:
     """Mean of ``err``, weighted by ``w`` broadcast over the trailing axes.
 
     Parameters
@@ -90,6 +154,9 @@ def _mean(err: Tensor, w: Optional[Tensor], sync: bool = True) -> Tensor:
     sync : bool, optional
         ``False``: a zero weight sum gives 0 instead of 0 / 0 (see
         :func:`weighted_loss`).
+    n : float or Tensor, optional
+        Divide by ``n`` units (the labelled ones, ``loss_average="count"``)
+        instead of the sum of the weights.
 
     Returns
     -------
@@ -100,14 +167,14 @@ def _mean(err: Tensor, w: Optional[Tensor], sync: bool = True) -> Tensor:
         return err.mean()
     shape = (-1,) + (1,) * (err.dim() - 1)
     per_element = err.numel() / err.shape[0]          # 1 for energy, 3 for forces
-    total = w.sum()
+    total = w.sum() if n is None else torch.as_tensor(n, dtype=err.dtype, device=err.device)
     if not sync:
         # a term without labelled structures is 0, not 0 / 0 (the host cannot check)
         total = total.clamp_min(torch.finfo(err.dtype).tiny)
     return (w.reshape(shape) * err).sum() / (total * per_element)
 
 
-def _count(err: Tensor, w: Optional[Tensor], sync: bool = True):
+def _count(err: Tensor, w: Optional[Tensor], sync: bool = True, n=None):
     """The weight :func:`_mean` divides by, in units of its first axis.
 
     Parameters
@@ -116,6 +183,8 @@ def _count(err: Tensor, w: Optional[Tensor], sync: bool = True):
         Element-wise errors, as passed to :func:`_mean`.
     w : Tensor or None
         Their weights, as passed to :func:`_mean`.
+    n : float or Tensor, optional
+        The count passed to :func:`_mean`, returned as it is.
 
     Returns
     -------
@@ -126,6 +195,8 @@ def _count(err: Tensor, w: Optional[Tensor], sync: bool = True):
     """
     if w is None:
         return float(err.shape[0])
+    if n is not None:
+        return float(n) if sync else torch.as_tensor(n, dtype=err.dtype, device=err.device)
     return float(w.sum().detach()) if sync else w.sum().detach()
 
 
@@ -138,7 +209,9 @@ def _terms(pred: dict[str, Tensor], data: AtomicGraph, w: Optional[Tensor],
            les_charge_weight: float = 0.0, sync: bool = True,
            property_weight: float = 0.0, parts: Optional[dict] = None,
            latent_force_weight: float = 0.0, dipole_magnitude_weight: float = 0.0,
-           ionization_weight: float = 0.0) -> tuple[Tensor, dict[str, float]]:
+           ionization_weight: float = 0.0, sel: Optional[Tensor] = None,
+           loss_energy: str = "per_atom", loss_error: str = "squared",
+           loss_average: str = "weights", loss_root: bool = False) -> tuple[Tensor, dict[str, float]]:
     """The weighted energy, force, stress, dipole, polarizability, charge, latent-force and property
     terms over the structures weighted by ``w``.
 
@@ -157,6 +230,11 @@ def _terms(pred: dict[str, Tensor], data: AtomicGraph, w: Optional[Tensor],
     parts : dict or None, optional
         Filled, when given, with every included term times its weight, under
         its log key.
+    sel : Tensor or None, optional
+        Bool or 0/1 ``(B,)``, the structures of this head (``None`` = all).
+        ``loss_average="count"`` counts only these.
+    loss_energy, loss_error, loss_average, loss_root
+        As in :func:`weighted_loss`.
 
     Returns
     -------
@@ -172,20 +250,39 @@ def _terms(pred: dict[str, Tensor], data: AtomicGraph, w: Optional[Tensor],
     def value(t: Tensor):
         return float(t.detach()) if sync else t.detach()
 
+    def labelled(mask: Optional[Tensor], like: Tensor) -> Optional[Tensor]:
+        # the structures that carry the label (within the head), 0/1 per structure
+        if loss_average != "count":
+            return None
+        m = like.new_ones(data.n_atoms.shape[0])
+        if mask is not None:
+            m = m * mask.to(like.dtype)
+        if sel is not None:
+            m = m * sel.to(like.dtype)
+        return m
+
+    def add(key: str, err: Tensor, w_t: Optional[Tensor], weight: float, n=None, root: bool = loss_root):
+        # one term: its mean, the optional root, logs and counts
+        nonlocal loss
+        mean = _mean(err, w_t, sync, n)
+        term = _root(mean) if root else mean
+        loss = loss + weight * term
+        logs[key] = value(mean)
+        if parts is not None:
+            parts[key] = weight * term
+        if counts is not None:
+            counts[key] = (_count(err, w_t, sync, n), weight)
+
     if data.energy is not None and energy_weight > 0 and "energy" in pred:
         w_e = _masked(w, getattr(data, "energy_mask", None), pred["energy"],
                       getattr(data, "energy_weight", None))
-        if present(w_e):
-            # per-atom energy error -> size-extensive, well-scaled across structures
-            n = data.n_atoms.to(pred["energy"].dtype)
-            err = _residual_sq((pred["energy"] - data.energy) / n, d_e)
-            e_loss = _mean(err, w_e, sync)
-            loss = loss + energy_weight * e_loss
-            logs["energy_mse"] = value(e_loss)
-            if parts is not None:
-                parts["energy_mse"] = energy_weight * e_loss
-            if counts is not None:
-                counts["energy_mse"] = (_count(err, w_e, sync), energy_weight)
+        m = labelled(getattr(data, "energy_mask", None), pred["energy"])
+        if present(w_e if m is None else m):
+            diff = pred["energy"] - data.energy
+            if loss_energy == "per_atom":
+                # per-atom energy error -> size-extensive, well-scaled across structures
+                diff = diff / data.n_atoms.to(diff.dtype)
+            add("energy_mse", _error(diff, d_e, loss_error), w_e, energy_weight, None if m is None else m.sum())
 
     if data.forces is not None and force_weight > 0 and "forces" in pred:
         w_f = _masked(w, getattr(data, "forces_mask", None), pred["forces"],
@@ -197,28 +294,19 @@ def _terms(pred: dict[str, Tensor], data: AtomicGraph, w: Optional[Tensor],
         if a is not None:
             a = a.to(pred["forces"].dtype)
             w_atom = a if w_atom is None else w_atom * a
-        if present(w_atom):
-            err = _residual_sq(pred["forces"] - data.forces, d_f)
-            f_loss = _mean(err, w_atom, sync)
-            loss = loss + force_weight * f_loss
-            logs["force_mse"] = value(f_loss)
-            if parts is not None:
-                parts["force_mse"] = force_weight * f_loss
-            if counts is not None:
-                counts["force_mse"] = (_count(err, w_atom, sync), force_weight)
+        m = labelled(getattr(data, "forces_mask", None), pred["forces"])
+        if present(w_atom if m is None else m):
+            diff = pred["forces"] - data.forces
+            add("force_mse", _error(diff, d_f, loss_error), w_atom, force_weight,
+                None if m is None else m[data.batch].sum())
 
     if data.stress is not None and stress_weight > 0 and "stress" in pred:
         w_s = _masked(w, getattr(data, "stress_mask", None), pred["stress"],
                       getattr(data, "stress_weight", None))
-        if present(w_s):
-            err = _residual_sq(pred["stress"] - data.stress, d_s)
-            s_loss = _mean(err, w_s, sync)
-            loss = loss + stress_weight * s_loss
-            logs["stress_mse"] = value(s_loss)
-            if parts is not None:
-                parts["stress_mse"] = stress_weight * s_loss
-            if counts is not None:
-                counts["stress_mse"] = (_count(err, w_s, sync), stress_weight)
+        m = labelled(getattr(data, "stress_mask", None), pred["stress"])
+        if present(w_s if m is None else m):
+            diff = pred["stress"] - data.stress
+            add("stress_mse", _error(diff, d_s, loss_error), w_s, stress_weight, None if m is None else m.sum())
 
     # the tensorial labels of molecules (PaiNN, PhysNet, AIMNet2 dipoles, the
     # LES latent dipole): per-structure means over the 3 (dipole) or 9
@@ -231,14 +319,7 @@ def _terms(pred: dict[str, Tensor], data: AtomicGraph, w: Optional[Tensor],
             continue
         w_t = _masked(w, getattr(data, label + "_mask", None), pred[key])
         if present(w_t):
-            err = _residual_sq(pred[key] - target, d_t)
-            t_loss = _mean(err, w_t, sync)
-            loss = loss + weight * t_loss
-            logs[key + "_mse"] = value(t_loss)
-            if parts is not None:
-                parts[key + "_mse"] = weight * t_loss
-            if counts is not None:
-                counts[key + "_mse"] = (_count(err, w_t, sync), weight)
+            add(key + "_mse", _residual_sq(pred[key] - target, d_t), w_t, weight)
 
     # scalar labels of molecules: the magnitude of the dipole (labels without a direction) and the ionization
     # potential, per-structure means over the labelled structures
@@ -258,14 +339,7 @@ def _terms(pred: dict[str, Tensor], data: AtomicGraph, w: Optional[Tensor],
                                       torch.zeros_like(mu2))
             else:
                 value_t = pred[source]
-            err = _residual_sq(value_t - target.to(value_t.dtype), d_t)
-            t_loss = _mean(err, w_t, sync)
-            loss = loss + weight * t_loss
-            logs[key + "_mse"] = value(t_loss)
-            if parts is not None:
-                parts[key + "_mse"] = weight * t_loss
-            if counts is not None:
-                counts[key + "_mse"] = (_count(err, w_t, sync), weight)
+            add(key + "_mse", _residual_sq(value_t - target.to(value_t.dtype), d_t), w_t, weight)
 
     # per-atom partial charges (the charge networks of the 3G / 4G HDNNPs, the
     # LES latent charges), averaged over the atoms of the labelled structures
@@ -277,14 +351,7 @@ def _terms(pred: dict[str, Tensor], data: AtomicGraph, w: Optional[Tensor],
         w_q = _masked(w, getattr(data, "charges_mask", None), pred[key])
         if present(w_q):
             w_atom = None if w_q is None else w_q[data.batch]
-            err = _residual_sq(pred[key] - data.charges, d_t)
-            q_loss = _mean(err, w_atom, sync)
-            loss = loss + weight * q_loss
-            logs[name] = value(q_loss)
-            if parts is not None:
-                parts[name] = weight * q_loss
-            if counts is not None:
-                counts[name] = (_count(err, w_atom, sync), weight)
+            add(name, _residual_sq(pred[key] - data.charges, d_t), w_atom, weight)
 
     # the direction of the latent forces (NewtonNet): 1 - cos of the angle to the reference force of
     # every atom, averaged over the atoms like the force term
@@ -299,13 +366,8 @@ def _terms(pred: dict[str, Tensor], data: AtomicGraph, w: Optional[Tensor],
             ok = norms > torch.finfo(lat.dtype).tiny
             safe = torch.where(ok, norms, torch.ones_like(norms))
             err = 1.0 - torch.where(ok, (lat * ref).sum(-1) / safe.sqrt(), torch.zeros_like(norms))
-            l_loss = _mean(err, w_atom, sync)
-            loss = loss + latent_force_weight * l_loss
-            logs["latent_force_dir"] = value(l_loss)
-            if parts is not None:
-                parts["latent_force_dir"] = latent_force_weight * l_loss
-            if counts is not None:
-                counts["latent_force_dir"] = (_count(err, w_atom, sync), latent_force_weight)
+            # not a squared error, so never under a root
+            add("latent_force_dir", err, w_atom, latent_force_weight, root=False)
 
     # intensive per-structure targets (MEGNet): the plain mean over the labelled
     # structures and the components of each, with no division by the atom count
@@ -313,14 +375,8 @@ def _terms(pred: dict[str, Tensor], data: AtomicGraph, w: Optional[Tensor],
         w_p = _masked(w, getattr(data, "properties_mask", None), pred["properties"])
         if present(w_p):
             target = data.properties.to(pred["properties"].dtype)
-            err = _residual_sq(pred["properties"] - target.reshape(pred["properties"].shape), d_t)
-            p_loss = _mean(err, w_p, sync)
-            loss = loss + property_weight * p_loss
-            logs["property_mse"] = value(p_loss)
-            if parts is not None:
-                parts["property_mse"] = property_weight * p_loss
-            if counts is not None:
-                counts["property_mse"] = (_count(err, w_p, sync), property_weight)
+            add("property_mse", _residual_sq(pred["properties"] - target.reshape(pred["properties"].shape), d_t),
+                w_p, property_weight)
     return loss, logs
 
 
@@ -345,6 +401,10 @@ def weighted_loss(pred: dict[str, Tensor], data: AtomicGraph,
                   counts: Optional[dict] = None,
                   sync: bool = True,
                   parts: Optional[dict] = None,
+                  loss_energy: str = "per_atom",
+                  loss_error: str = "squared",
+                  loss_average: str = "weights",
+                  loss_root: bool = False,
                   ) -> tuple[Tensor, dict[str, float]]:
     """Compute a weighted sum of energy, force and stress loss terms.
 
@@ -440,6 +500,22 @@ def weighted_loss(pred: dict[str, Tensor], data: AtomicGraph,
     arguments override it. See :func:`_residual_sq` for the exact form and how
     it compares with MACE's.
 
+    **Form of the terms.** Four options set it; their defaults give the form
+    above. The first three act on the energy, force and stress terms.
+
+    - ``loss_energy="total"`` compares total energies instead of energies per
+      atom.
+    - ``loss_error="absolute"`` takes the absolute error of every component.
+      ``"norm"`` takes the length of every force vector and stress tensor (and
+      the absolute energy error), and divides by the summed weights alone.
+    - ``loss_average="count"`` divides each weighted sum by the number of
+      labelled structures (energy, stress) or of their atoms (forces), instead
+      of by the summed weights.
+    - ``loss_root=True`` takes the square root of every squared-error term
+      (root-mean-square terms), the dipole, charge and property terms
+      included. ``logs`` and ``counts`` keep the means under the root, so the
+      root of a dataset-level mean is taken after averaging.
+
     Parameters
     ----------
     pred : dict of str to Tensor
@@ -513,6 +589,17 @@ def weighted_loss(pred: dict[str, Tensor], data: AtomicGraph,
         When given, filled with every included term times its weight (the
         summands of ``loss``) under its log key, for :class:`UncertaintyWeights`.
         Batches of one head only.
+    loss_energy : {"per_atom", "total"}, optional
+        Energy residual per atom (the default) or of the whole structure.
+    loss_error : {"squared", "absolute", "norm"}, optional
+        The error of the energy, force and stress residuals. Default
+        ``"squared"``; Huber tails need it.
+    loss_average : {"weights", "count"}, optional
+        Divide by the summed weights (the default) or by the number of labelled
+        structures or atoms.
+    loss_root : bool, optional
+        Take the square root of every term but ``latent_force_dir`` (see
+        :data:`ROOT_TERMS`). Default ``False``.
 
     Returns
     -------
@@ -531,6 +618,8 @@ def weighted_loss(pred: dict[str, Tensor], data: AtomicGraph,
     d_e = huber_delta if huber_delta_energy is None else huber_delta_energy
     d_f = huber_delta if huber_delta_forces is None else huber_delta_forces
     d_s = huber_delta if huber_delta_stress is None else huber_delta_stress
+    check_loss_form(loss_energy, loss_error, loss_average, max(d_e, d_f, d_s) > 0)
+    form = dict(loss_energy=loss_energy, loss_error=loss_error, loss_average=loss_average, loss_root=loss_root)
     weights = (energy_weight, force_weight, stress_weight)
 
     if not sync:
@@ -541,7 +630,8 @@ def weighted_loss(pred: dict[str, Tensor], data: AtomicGraph,
                             charge_weight, counts, les_dipole_weight, les_charge_weight, sync=False,
                             property_weight=property_weight, parts=parts,
                             latent_force_weight=latent_force_weight,
-                            dipole_magnitude_weight=dipole_magnitude_weight, ionization_weight=ionization_weight)
+                            dipole_magnitude_weight=dipole_magnitude_weight, ionization_weight=ionization_weight,
+                            **form)
         logs["loss"] = loss.detach()
         return loss, logs
 
@@ -557,7 +647,8 @@ def weighted_loss(pred: dict[str, Tensor], data: AtomicGraph,
                             charge_weight, part_counts, les_dipole_weight,
                             les_charge_weight, property_weight=property_weight, parts=parts,
                             latent_force_weight=latent_force_weight,
-                            dipole_magnitude_weight=dipole_magnitude_weight, ionization_weight=ionization_weight)
+                            dipole_magnitude_weight=dipole_magnitude_weight, ionization_weight=ionization_weight,
+                            **form)
         if heads and head_names is not None:
             # one head of a multi-head run: log under its name, like mixed batches
             name = _name(heads[0])
@@ -585,7 +676,7 @@ def weighted_loss(pred: dict[str, Tensor], data: AtomicGraph,
                                  les_charge_weight, property_weight=property_weight,
                                  latent_force_weight=latent_force_weight,
                                  dipole_magnitude_weight=dipole_magnitude_weight,
-                                 ionization_weight=ionization_weight)
+                                 ionization_weight=ionization_weight, sel=mask, **form)
         loss = loss + part
         name = _name(h)
         logs.update({f"{name}/{k}": v for k, v in part_logs.items()})
@@ -595,6 +686,10 @@ def weighted_loss(pred: dict[str, Tensor], data: AtomicGraph,
     logs["loss"] = float(loss.detach())
     return loss, logs
 
+
+#: The terms that ``loss_root`` takes the square root of: every squared error of :func:`weighted_loss`.
+ROOT_TERMS = ("energy_mse", "force_mse", "stress_mse", "dipole_mse", "polarizability_mse", "les_dipole_mse",
+              "dipole_magnitude_mse", "ionization_mse", "charge_mse", "les_charge_mse", "property_mse")
 
 #: Loss terms and the config weights that switch them on.
 LOSS_TERMS = {"energy_mse": "energy_weight", "force_mse": "force_weight", "stress_mse": "stress_weight",

@@ -258,6 +258,21 @@ class OptimConfig:
         Per-term override of ``huber_delta`` for the stress term.
     huber_delta_reactions : float, optional
         Per-term override of ``huber_delta`` for the reaction-energy term.
+    loss_energy : str
+        ``"per_atom"`` (the default) compares energies per atom, ``"total"``
+        the total energies of the structures.
+    loss_error : str
+        Error of the energy, force and stress residuals: ``"squared"`` (the
+        default), ``"absolute"`` (of every component) or ``"norm"`` (the length
+        of every force vector and stress tensor). Huber tails need
+        ``"squared"``.
+    loss_average : str
+        ``"weights"`` (the default) divides each term by the sum of its
+        weights, ``"count"`` by the number of labelled structures or atoms.
+    loss_root : bool
+        Take the square root of every squared-error term, the dipole, charge
+        and property terms included (a root-mean-square loss). Defaults to
+        ``False``.
     optimizer : str
         ``"adam"`` (default; ``weight_decay`` is an L2 penalty), ``"amsgrad"``
         (Adam with the AMSGrad maximum of the second moment, whose steps
@@ -328,6 +343,10 @@ class OptimConfig:
     huber_delta_forces: Optional[float] = None
     huber_delta_stress: Optional[float] = None
     huber_delta_reactions: Optional[float] = None
+    loss_energy: str = "per_atom"      # per_atom / total energy residual
+    loss_error: str = "squared"        # squared / absolute / norm (length of each force vector)
+    loss_average: str = "weights"      # weights / count: divide by summed weights or by labelled structures/atoms
+    loss_root: bool = False            # square root of every squared-error term (root-mean-square loss)
     optimizer: str = "adam"            # adam / amsgrad / adamw (decoupled weight decay)
     clip_grad: float = 0.0             # max gradient norm per step; 0 = no clipping
     ema_decay: float = 0.0             # > 0: exponential moving average of the weights for validation and checkpoints
@@ -556,6 +575,11 @@ class Config:
         if self.data.replay_filter not in REPLAY_FILTERS:
             raise ValueError(f"data.replay_filter must be one of {REPLAY_FILTERS}, "
                              f"got {self.data.replay_filter!r}")
+        from ..train.losses import check_loss_form
+        o = self.optim
+        deltas = (o.huber_delta_energy, o.huber_delta_forces, o.huber_delta_stress)
+        check_loss_form(o.loss_energy, o.loss_error, o.loss_average,
+                        any((o.huber_delta if d is None else d) > 0 for d in deltas))
         if self.optim.optimizer.lower() not in ("adam", "amsgrad", "adamw"):
             raise ValueError(f"optim.optimizer must be adam, amsgrad or adamw, got {self.optim.optimizer!r}")
         self.trainer.validate()

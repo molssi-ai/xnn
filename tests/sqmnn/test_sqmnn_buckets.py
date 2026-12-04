@@ -82,6 +82,22 @@ def test_padded_batches_match_the_batch(cls, buckets):
     assert key[0] == "bucket" and key[2] >= 14 + 2
 
 
+def test_restart_runs_are_keyed_by_composition(buckets, monkeypatch):
+    """The further starts of a padded batch (on its structures without ghost atoms) take graph keys of the batch
+    composition, not of the bucket that batches of other compositions share."""
+    keys = []
+
+    def run_scf(*args, **kwargs):
+        keys.append(kwargs.get("graph_key"))
+        return scf.run_scf(*args, **kwargs)
+    monkeypatch.setattr(nddo, "run_scf", run_scf)
+    model = PM7(restart_gap=float("inf"), reuse_density=False, tol_density=1e-10, tol_energy=1e-11)
+    _outputs(model, _graph(FORMAMIDE))
+    restarts = [k for k in keys if k and "restarts" in k]
+    assert restarts and all(k[0] == tuple(FORMAMIDE[1]) for k in restarts)
+    assert all(k[0] == "bucket" for k in keys if k and "restarts" not in k)
+
+
 def test_padded_training_and_hessians_match(buckets):
     """The parameter gradients of an energy and force loss and the Hessians of a padded batch are those of the
     batch."""
@@ -223,6 +239,32 @@ def test_open_shell_cold_starts_replay_smeared_graphs(cls, options):
     for train in (False, True) * 3:
         _close(_outputs(fast, data(), train), _outputs(ref, data(), train), 1e-8)
     assert fast._scf_graphs.entries
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_restart_graphs_keep_each_compositions_layout(monkeypatch):
+    """Formamide and the same molecule in another atom order share a bucket and its shapes: alternating, the
+    further starts of each (whose graphs keep the layout without ghost atoms) converge to the reference's
+    ground state."""
+    settings = dict(tol_density=1e-12, tol_energy=1e-13, restart_gap=float("inf"), reuse_density=False)
+    fast = PM7(**settings).cuda()
+    ref = PM7(use_fast=False, **settings).cuda()
+    order = [3, 0, 4, 1, 5, 2]
+    shuffled = (FORMAMIDE[0][order], [FORMAMIDE[1][i] for i in order])
+    candidates = []
+
+    def lowest(results):
+        candidates.extend(results)
+        return scf.lowest(results)
+    monkeypatch.setattr(nddo, "lowest", lowest)
+    for system in [FORMAMIDE, shuffled] * 4:
+        candidates.clear()
+        _close(_outputs(fast, _graph(system, device="cuda")), _outputs(ref, _graph(system, device="cuda")), 1e-8)
+        ground = float(ref.last_scf.electronic[0])
+        for r in candidates:
+            assert bool(r.converged.all())
+            assert abs(float(r.electronic[0]) - ground) < 1e-6
+    assert any("restarts" in key[0] for key in fast._scf_graphs.entries)
+
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 def test_bucket_graphs_take_each_batchs_electrons():

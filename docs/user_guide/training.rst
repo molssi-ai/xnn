@@ -62,6 +62,11 @@ You can shape the loss further:
   outliers. Below :math:`\delta` it equals the squared error, so the loss
   weights keep their meaning when you switch it on (MACE's Huber loss is half
   as large).
+- **Form of the terms.** ``optim.loss_energy``, ``loss_error``,
+  ``loss_average`` and ``loss_root`` switch to total energies, absolute errors
+  or force-vector lengths, averages over counts, and root-mean-square terms.
+  Together with the weights, they reproduce the losses of other codes (see
+  :ref:`howto-weight-force-labels`).
 - **Several heads.** A multi-head model sums each head's terms, and
   ``optim.head_weights`` gives a head its own weights (see
   :ref:`howto-finetune`).
