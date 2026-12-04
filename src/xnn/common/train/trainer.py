@@ -44,7 +44,7 @@ from ..models import ForceStressOutput
 from ..models.registry import prepare_model
 from .callbacks import EarlyStopping, ModelCheckpoint, ProgressBar, monitored_value
 from .loggers import build_loggers, metric_units
-from .losses import LOSS_TERMS, UncertaintyWeights, weighted_loss
+from .losses import LOSS_TERMS, ROOT_TERMS, UncertaintyWeights, weighted_loss
 
 
 def resolve_device(name: str) -> torch.device:
@@ -205,8 +205,12 @@ class _Sums:
         return self
 
 
-def _finish(acc: _Sums, is_distributed: bool, device) -> dict:
-    """Dataset-level values of accumulated sums, combined over the ranks when distributed."""
+def _finish(acc: _Sums, is_distributed: bool, device, root: bool = False) -> dict:
+    """Dataset-level values of accumulated sums, combined over the ranks when distributed.
+
+    With ``root``, the terms of :data:`~xnn.common.train.losses.ROOT_TERMS` enter the loss as the
+    square roots of their dataset-level means; their logged values stay the means.
+    """
     sums, totals, weights, n = acc.sums, acc.totals, acc.weights, acc.n
     if is_distributed:
         weights = distributed.merge_dicts(weights)
@@ -225,10 +229,11 @@ def _finish(acc: _Sums, is_distributed: bool, device) -> dict:
             if k.endswith("_rmse"):
                 out[k] = v ** 0.5
             continue
-        loss += weights[k] * v
+        term = v ** 0.5 if root and k.rsplit("/", 1)[-1] in ROOT_TERMS else v
+        loss += weights[k] * term
         if "/" in k:
             head = k.rsplit("/", 1)[0]
-            heads[head] = heads.get(head, 0.0) + weights[k] * v
+            heads[head] = heads.get(head, 0.0) + weights[k] * term
     out.update({f"{h}/loss": v for h, v in heads.items()})
     out["loss"] = loss
     return out
@@ -947,6 +952,8 @@ class Trainer:
             huber_delta_energy=o.huber_delta_energy,
             huber_delta_forces=o.huber_delta_forces,
             huber_delta_stress=o.huber_delta_stress,
+            loss_energy=o.loss_energy, loss_error=o.loss_error,
+            loss_average=o.loss_average, loss_root=o.loss_root,
             counts=counts, sync=False)
         if self._prior:
             prior = sum(w * (p - p0).pow(2).sum() for p, p0, w in self._prior)
@@ -1085,6 +1092,8 @@ class Trainer:
             huber_delta_energy=o.huber_delta_energy,
             huber_delta_forces=o.huber_delta_forces,
             huber_delta_stress=o.huber_delta_stress,
+            loss_energy=o.loss_energy, loss_error=o.loss_error,
+            loss_average=o.loss_average, loss_root=o.loss_root,
             head_weights=self._head_weights or None, head_names=self.heads,
             counts=counts, parts=parts)
         if self.tcfg.metrics:
@@ -1183,9 +1192,9 @@ class Trainer:
             self._callback("on_train_batch_end", logs, i)
             if t.log_every_n_steps > 0 and self.global_step % t.log_every_n_steps == 0:
                 acc = epoch if t.step_average == "running" else _Sums().add(logs, counts)
-                values = _finish(acc, self.distributed, self.device)
+                values = _finish(acc, self.distributed, self.device, self.cfg.optim.loss_root)
                 self.log_metrics({f"train_step/{k}": v for k, v in values.items()})
-        return _finish(epoch, self.distributed, self.device)
+        return _finish(epoch, self.distributed, self.device, self.cfg.optim.loss_root)
 
     def log_metrics(self, metrics: dict, step: int | None = None) -> None:
         """Send ``metrics`` to every logger (rank 0 only).
@@ -1387,7 +1396,8 @@ class Trainer:
         acc = _Sums()
         for logs, counts in steps:
             acc.add(logs, counts)
-        return _finish(acc, self.distributed, getattr(self, "device", None))
+        root = getattr(getattr(getattr(self, "cfg", None), "optim", None), "loss_root", False)
+        return _finish(acc, self.distributed, getattr(self, "device", None), root)
 
     def save(self, path: str):
         """Serialize the model state dict and configuration to disk.

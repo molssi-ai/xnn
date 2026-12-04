@@ -71,6 +71,10 @@ training configuration in YAML format, with the default values for each section.
      reaction_batch_size: 16    # Reactions per training step
      reaction_proton_energy: 0.0  # eV per bare proton a reaction leaves out (heats of formation: 15.86)
      huber_delta: 0.0           # > 0 clips the loss tails; per-term huber_delta_energy / _forces / _stress / _reactions
+     loss_energy: per_atom      # per_atom / total energy residual
+     loss_error: squared        # squared / absolute / norm (length of each force vector)
+     loss_average: weights      # weights / count: divide by the summed weights or by the labelled structures or atoms
+     loss_root: false           # Square root of every squared-error term
      scheduler: plateau         # none / cosine / plateau
      clip_grad: 0.0             # Max gradient norm per step; 0 = off
      ema_decay: 0.0             # > 0 keeps a weight average for validation and checkpoints
