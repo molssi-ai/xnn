@@ -78,6 +78,23 @@ def test_loss_is_the_weighted_mean_of_scaled_squared_errors():
     assert g.shape == e.shape and bool(g.abs().sum() > 0)
 
 
+def test_omitted_protons():
+    """Every reaction counts the hydrogens its species do not balance (or takes the record's count); the loss
+    and errors add proton_energy per omitted proton, and subsets keep the counts."""
+    assert ReactionSet(STRUCTURES, RECORDS).protons.tolist() == [0.0, -1.0, -2.0, -4.0]
+    pa = ReactionSet(STRUCTURES, [{"subset": "X", "species": ["A", "C"], "stoichiometry": [1, -1], "reference": 1.0},
+                                  {"species": ["B"], "stoichiometry": [1], "reference": 0.0, "protons": 3}])
+    assert pa.protons.tolist() == [1.0, 3.0]
+    e = torch.tensor([0.3, -1.2, 0.7, 2.0], requires_grad=True)
+    base = pa.errors(e)
+    shifted = base + torch.tensor([2.5, 7.5])
+    assert torch.allclose(pa.errors(e, proton_energy=2.5), shifted)
+    assert torch.allclose(pa.loss(e, proton_energy=2.5), (shifted ** 2).mean())
+    plain = reaction_energy_loss(e, pa.stoichiometry(), pa.reference, protons=pa.protons, proton_energy=2.5)
+    assert torch.allclose(plain, (shifted ** 2).mean())
+    assert pa.subset([1]).protons.tolist() == [3.0]
+
+
 def test_subsets_and_batches():
     """A subset keeps the species its reactions need in the order met (and their graphs); the batches of one
     pass cover every reaction once, in a seeded order."""
@@ -154,6 +171,12 @@ def test_trainer_adds_the_reaction_term(tmp_path):
     scored = Trainer(_cfg(tmp_path / "v"), train, logger=False, val_reactions=rs)
     metrics = scored._reaction_metrics({})
     assert "loss" not in metrics and metrics["reaction_rmse"] >= metrics["reaction_mae"]
+
+    proton = Trainer(_cfg(tmp_path / "p", reaction_proton_energy=1.5), train, logger=False, val_reactions=rs)
+    metrics = proton._reaction_metrics({})
+    with torch.no_grad():
+        energies = rs.species_energies(proton._potential(False), CUTOFF)
+    assert metrics["reaction_mae"] == pytest.approx(float(rs.errors(energies, 1.5).abs().mean()), rel=1e-10)
 
 
 def test_trainer_refuses_what_it_cannot_run(tmp_path):

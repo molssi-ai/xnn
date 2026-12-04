@@ -149,7 +149,7 @@ def test_load_structures_and_reactions(fake_gmtkn55):
     assert ("BH76RC", "ch3cl") in by_key and ("BH76", "ch3cl") not in by_key
     r = [x for x in d["reactions"] if x["subset"] == "S22"]
     assert r[1] == {"subset": "S22", "category": "intermolecular_nci", "index": 2,
-                    "species": ["02", "02a"], "stoichiometry": [-1, 2], "reference": 4.989}
+                    "species": ["02", "02a"], "stoichiometry": [-1, 2], "reference": 4.989, "protons": 0}
     assert len(d["reactions"]) == 8
     assert not (fake_gmtkn55 / "gmtkn55" / "raw" / "v2" / "eval.py").exists()
 
@@ -214,6 +214,13 @@ def test_reaction_energies_and_wtmad2(fake_gmtkn55):
     assert pred[s22] == pytest.approx((113.0 + 2 * (-56.6)) * HARTREE_TO_KCAL)
     hartree = {k: v / gmtkn55.HARTREE_TO_EV for k, v in energies.items()}
     assert reaction_energies(d["reactions"], hartree, units="hartree") == pytest.approx(pred)
+    hydrogens = {k: int((s["atomic_numbers"] == 1).sum()) for k, s in
+                 (((s["subset"], s["name"]), s) for s in d["structures"])}
+    for r in d["reactions"]:
+        assert r["protons"] == -sum(c * hydrogens[(r["subset"], s)] for s, c in zip(r["species"], r["stoichiometry"]))
+    pa = [dict(r, protons=1) for r in d["reactions"]]
+    shifted = reaction_energies(pa, energies, proton_energy=gmtkn55.KCAL_MOL_TO_EV * 365.7)
+    assert shifted - reaction_energies(pa, energies) == pytest.approx(np.full(len(pa), 365.7))
 
     ref = np.array([r["reference"] for r in d["reactions"]])
     stats = subset_statistics(d["reactions"], ref + 1.0)

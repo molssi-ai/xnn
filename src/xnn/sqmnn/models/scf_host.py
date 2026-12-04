@@ -6,6 +6,10 @@ so small that the cost of a PyTorch operation outweighs its arithmetic. The eige
 rotations stay with PyTorch. :func:`~.scf.scf_solve` selects it (see :func:`fits`); the converged quantities,
 restarts and everything differentiable are computed from its state in PyTorch as for any loop.
 """
+import contextlib
+import ctypes
+import functools
+from pathlib import Path
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -31,6 +35,46 @@ def fits(H: Tensor) -> bool:
     if torch.get_num_threads() > 1:
         limit = min(limit, HOST_SCF_ELEMENTS_THREADED)
     return not H.is_cuda and not H.requires_grad and H.shape[0] * H.shape[-1] * H.shape[-1] <= limit
+
+
+@functools.lru_cache(maxsize=None)
+def _numpy_openblas():
+    """The thread-count functions ``(get, set)`` of the OpenBLAS bundled with NumPy's wheels, or None (another
+    BLAS, or none found)."""
+    root = Path(np.__file__).parent
+    for folder in (root.parent / "numpy.libs", root / ".libs", root / ".dylibs"):
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*openblas*")):
+            try:
+                lib = ctypes.CDLL(str(path))
+            except OSError:
+                continue
+            for prefix, suffix in (("scipy_openblas", "64_"), ("scipy_openblas", ""), ("openblas", "64_"),
+                                   ("openblas", "")):
+                get = getattr(lib, f"{prefix}_get_num_threads{suffix}", None)
+                put = getattr(lib, f"{prefix}_set_num_threads{suffix}", None)
+                if get is not None and put is not None:
+                    get.restype, get.argtypes = ctypes.c_int, []
+                    put.restype, put.argtypes = None, [ctypes.c_int]
+                    return get, put
+    return None
+
+
+@contextlib.contextmanager
+def one_blas_thread():
+    """NumPy's BLAS on one thread within the block. The host iterations alternate small NumPy products with
+    PyTorch operations; OpenBLAS threads that wait busily between products would take the cores from PyTorch's
+    threads."""
+    blas = _numpy_openblas()
+    before = blas[0]() if blas is not None else 1
+    if before > 1:
+        blas[1](1)
+    try:
+        yield
+    finally:
+        if before > 1:
+            blas[1](before)
 
 
 def _sigmoid(x: np.ndarray) -> np.ndarray:

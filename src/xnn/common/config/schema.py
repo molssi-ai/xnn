@@ -230,6 +230,14 @@ class OptimConfig:
         trainer), in eV squared. Defaults to ``0.0``.
     reaction_batch_size : int
         Reactions per training step of that term. Defaults to ``16``.
+    reaction_proton_energy : float
+        Energy (eV) of every bare proton a reaction leaves out (proton
+        affinities of GMTKN55, see
+        :attr:`~xnn.common.train.reactions.ReactionSet.protons`). ``0``
+        suits models of total energies; models whose energy is a heat of
+        formation (the NDDO methods) take
+        :data:`~xnn.common.train.reactions.PROTON_HEAT_OF_FORMATION`
+        (15.86 eV). Defaults to ``0.0``.
     scheduler : str
         Learning-rate scheduler (``none`` / ``cosine`` / ``plateau``). MACE uses
         ``ReduceLROnPlateau``. Defaults to ``"plateau"``.
@@ -313,6 +321,7 @@ class OptimConfig:
     property_weight: float = 0.0       # > 0 trains a property model (MEGNet) on properties labels
     reaction_weight: float = 0.0       # > 0 trains on reaction energies (a ReactionSet given to the trainer)
     reaction_batch_size: int = 16      # reactions per training step
+    reaction_proton_energy: float = 0.0  # eV per bare proton a reaction leaves out (heats of formation: 15.86)
     scheduler: str = "plateau"         # none / cosine / plateau (MACE: ReduceLROnPlateau)
     huber_delta: float = 0.0           # > 0 clips the loss tails; 0 = squared error
     huber_delta_energy: Optional[float] = None   # per-term overrides of huber_delta

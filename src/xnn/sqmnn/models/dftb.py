@@ -1209,7 +1209,7 @@ class DFTB(TightBinding):
         return self.scc_tolerance if self.scc else math.inf
 
     def _scc_error(self, r: Tensor, owner: Tensor, count: Tensor) -> Tensor:
-        return torch.zeros_like(count).index_reduce(0, owner, r.detach().abs(), "amax", include_self=True)
+        return torch.zeros_like(count).scatter_reduce(0, owner, r.detach().abs(), "amax", include_self=True)
 
     def scc_context(self, z: Tensor, pos: Tensor, basis: _DFTBBasis, cn, batch: Tensor, n_struct: int) -> dict:
         """Gamma (and Gamma of the third order) between the charge sites: atoms, or shells when resolved."""

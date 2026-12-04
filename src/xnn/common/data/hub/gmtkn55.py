@@ -46,9 +46,13 @@ Contents
   and the oracle of the verification notebook);
 * ``reactions``: one record per relative energy with ``subset``,
   ``category``, ``index`` (1-based within the set), ``species`` (names),
-  ``stoichiometry`` (signed integers) and ``reference`` in kcal/mol. A
-  reaction energy is ``sum(coefficient * E(species))``; the sign convention
-  is the repository's (e.g. S22 and S66 binding energies are positive).
+  ``stoichiometry`` (signed integers), ``reference`` in kcal/mol and
+  ``protons``. A reaction energy is ``sum(coefficient * E(species))``; the
+  sign convention is the repository's (e.g. S22 and S66 binding energies
+  are positive). ``protons`` counts the bare protons a reaction leaves out
+  (the proton affinities of PA26 are ``E(A) - E(AH+)``, since a proton has
+  no electronic energy); models whose energy is a heat of formation add
+  them back with ``proton_energy`` of :func:`reaction_energies`.
 
 The BH76RC set is defined on the structures of the BH76 folder; its species
 are listed under ``subset="BH76RC"`` as well.
@@ -278,9 +282,12 @@ class GMTKN55Builder(DatasetBuilder):
                         cache[s] = self._structure(folder / s, subset, s)
                 if not self._keep(species, cache, allowed, max_abs_charge, closed_shell):
                     continue
+                hydrogens = [sum(int(z) == 1 for z in cache[s]["atomic_numbers"]) for s in species]
+                protons = -sum(c * h for c, h in zip(coefficients, hydrogens))
                 reactions.append({"subset": subset, "category": _CATEGORY_OF[subset],
                                   "index": k, "species": species,
-                                  "stoichiometry": coefficients, "reference": reference})
+                                  "stoichiometry": coefficients, "reference": reference,
+                                  "protons": protons})
             used = {s for r in reactions if r["subset"] == subset for s in r["species"]}
             structures.extend(cache[s] for s in cache if s in used)
 
@@ -346,7 +353,7 @@ register_dataset(GMTKN55Builder())
 
 
 def reaction_energies(reactions: Sequence[Mapping], energies: Mapping[tuple[str, str], float],
-                      units: str = "eV") -> np.ndarray:
+                      units: str = "eV", proton_energy: float = 0.0) -> np.ndarray:
     """Reaction energies (kcal/mol) from per-species energies.
 
     Parameters
@@ -358,6 +365,11 @@ def reaction_energies(reactions: Sequence[Mapping], energies: Mapping[tuple[str,
     units : str, optional
         Units of ``energies``: ``"eV"`` (default), ``"kcal/mol"`` or
         ``"hartree"``.
+    proton_energy : float, optional
+        Energy of a bare proton in the units of ``energies``, added for every
+        proton a reaction leaves out (its ``protons``); default 0. Heats of
+        formation take
+        :data:`~xnn.common.train.reactions.PROTON_HEAT_OF_FORMATION` (eV).
 
     Returns
     -------
@@ -368,8 +380,9 @@ def reaction_energies(reactions: Sequence[Mapping], energies: Mapping[tuple[str,
               "hartree": HARTREE_TO_EV / KCAL_MOL_TO_EV}[units.lower()]
     out = np.empty(len(reactions))
     for k, r in enumerate(reactions):
-        out[k] = factor * sum(c * energies[(r["subset"], s)]
-                              for s, c in zip(r["species"], r["stoichiometry"]))
+        out[k] = factor * (sum(c * energies[(r["subset"], s)]
+                               for s, c in zip(r["species"], r["stoichiometry"]))
+                           + proton_energy * r.get("protons", 0))
     return out
 
 

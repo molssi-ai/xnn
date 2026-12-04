@@ -57,7 +57,8 @@ def _pair(qt: Dict[str, Tensor], tables: Dict[str, Dict[str, Tensor]], c: Dict[s
 
 
 def padded_blocks(ints: Dict[str, Tensor], ka: int, kb: int, k: int) -> Dict[str, Tensor]:
-    """Pair integrals of atoms with ``ka`` and ``kb`` orbitals zero-padded to ``k`` orbitals each."""
+    """The overlap and core-attraction integrals of a pair of atoms with ``ka`` and ``kb`` orbitals zero-padded to
+    ``k`` orbitals each (the two-electron ones stay at their size, see :func:`build_integrals`)."""
     da, db = k - ka, k - kb
     if da == 0 and db == 0:
         return ints
@@ -65,8 +66,14 @@ def padded_blocks(ints: Dict[str, Tensor], ka: int, kb: int, k: int) -> Dict[str
     out["S"] = torch.nn.functional.pad(ints["S"], [0, db, 0, da])
     out["VA"] = torch.nn.functional.pad(ints["VA"], [0, da, 0, da])
     out["VB"] = torch.nn.functional.pad(ints["VB"], [0, db, 0, db])
-    out["W"] = torch.nn.functional.pad(ints["W"], [0, db, 0, db, 0, da, 0, da])
     return out
+
+
+def _feather_weights(r: Tensor, r_point: float, width: float) -> Tuple[Tensor, Tensor]:
+    """``c`` and ``(1 - c) e^2 / R`` of :func:`feather` at the distances ``r``."""
+    c = torch.where(r < r_point, 1.0 - torch.exp(-width * (r - r_point) ** 2), torch.zeros_like(r))
+    point = 14.399645478456 / r                                          # COULOMB
+    return c, (1.0 - c) * point
 
 
 def feather(ints: Dict[str, Tensor], mask_a: Tensor, mask_b: Tensor, tore_a: Tensor, tore_b: Tensor,
@@ -78,20 +85,27 @@ def feather(ints: Dict[str, Tensor], mask_a: Tensor, mask_b: Tensor, tore_a: Ten
     Coulomb ones (``(mu mu|la la)``, the core attractions of the diagonal
     distributions and the core-core ``gamma``) gain ``(1 - c)`` times the
     point-charge value ``e^2 / R``: the integrals reach the exact
-    point-charge limit at ``r_point``. Used by PM7 and PM6-ORG.
+    point-charge limit at ``r_point``. Used by PM7 and PM6-ORG. This function
+    blends the core attractions and ``gamma``; :func:`feather_coulomb` the
+    two-electron integrals of each group of pairs.
     """
-    r = ints["r"]
-    c = torch.where(r < r_point, 1.0 - torch.exp(-width * (r - r_point) ** 2), torch.zeros_like(r))
-    point = 14.399645478456 / r                                          # COULOMB
-    one = 1.0 - c
+    c, cp = _feather_weights(ints["r"], r_point, width)
     eye_a = torch.diag_embed(mask_a)
     eye_b = torch.diag_embed(mask_b)
-    ints["W"] = (c[:, None, None, None, None] * ints["W"]
-                 + (one * point)[:, None, None, None, None] * eye_a[:, :, :, None, None]
-                 * eye_b[:, None, None, :, :])
-    ints["VA"] = c[:, None, None] * ints["VA"] - (one * point * tore_b)[:, None, None] * eye_a
-    ints["VB"] = c[:, None, None] * ints["VB"] - (one * point * tore_a)[:, None, None] * eye_b
-    ints["gab"] = c * ints["gab"] + one * point
+    ints["VA"] = c[:, None, None] * ints["VA"] - (cp * tore_b)[:, None, None] * eye_a
+    ints["VB"] = c[:, None, None] * ints["VB"] - (cp * tore_a)[:, None, None] * eye_b
+    ints["gab"] = c * ints["gab"] + cp
+
+
+def feather_coulomb(W: Tensor, r: Tensor, mask_a: Tensor, mask_b: Tensor, r_point: float = 7.0,
+                    width: float = 0.22) -> Tensor:
+    """The two-electron integrals ``(P, ka, ka, kb, kb)`` blended as in :func:`feather`, the orbitals of the
+    two atoms in ``mask_a`` ``(P, ka)`` and ``mask_b`` ``(P, kb)``."""
+    c, cp = _feather_weights(r, r_point, width)
+    eye_a = torch.diag_embed(mask_a)
+    eye_b = torch.diag_embed(mask_b)
+    return (c[:, None, None, None, None] * W
+            + cp[:, None, None, None, None] * eye_a[:, :, :, None, None] * eye_b[:, None, None, :, :])
 
 
 def _diagonal_sum(W: Tensor, rows: List[int], cols: List[int], left_on_a: bool) -> Tensor:
@@ -127,32 +141,41 @@ def pm7_balance(ints: Dict[str, Tensor], za: Tensor, zb: Tensor, n_orb_a: Tensor
     For an atom X with ``d`` electrons in its reference configuration (``occ_d`` by atomic number) the average
     of the two-center Coulomb integrals between its ``d`` shell and the ``s``, ``p`` and ``d`` shells of the
     partner, and of the attraction of its ``d`` (and, the partner having ``p`` orbitals, its ``p``) electrons by
-    the partner's core, are set to the ``(ss|ss)`` value used in the core-core term.
+    the partner's core, are set to the ``(ss|ss)`` value used in the core-core term. This function shifts the
+    core attractions; :func:`pm7_balance_coulomb` the two-electron integrals of each group of pairs.
     """
-    if ints["W"].shape[-1] < 9:
+    if ints["VA"].shape[-1] < 9:
         return
-    W, VA, VB = ints["W"].clone(), ints["VA"].clone(), ints["VB"].clone()
-    ints["W"], ints["VA"], ints["VB"] = W, VA, VB
-    s, p, d = [0], [1, 2, 3], [4, 5, 6, 7, 8]
-    ss = W[:, 0, 0, 0, 0].clone()
+    VA, VB = ints["VA"].clone(), ints["VB"].clone()
+    ints["VA"], ints["VB"] = VA, VB
+    p, d = [1, 2, 3], [4, 5, 6, 7, 8]
     # the partner listed second in the reference program's pair loop is atom B
     x_has = occ_d[zb] > 0                   # d electrons on B
     y_has = occ_d[za] > 0                   # d electrons on A
     p_on_a, p_on_b = n_orb_a > 1, n_orb_b > 1
-    # B's d shell with A's p and s shells; B's p and d core attraction
-    m1 = x_has & p_on_a
-    _shift(W, p, d, ss - _diagonal_sum(W, p, d, True) / 15.0, m1)
-    _core_shift(VB, p, m1)
-    _shift(W, s, d, ss - _diagonal_sum(W, s, d, True) / 5.0, x_has)
+    _core_shift(VB, p, x_has & p_on_a)
     _core_shift(VB, d, x_has)
-    # A's d shell with B's d, p and s shells; A's p and d core attraction
-    m2 = y_has & x_has
-    _shift(W, d, d, ss - _diagonal_sum(W, d, d, True) / 25.0, m2)
-    m3 = y_has & p_on_b
-    _shift(W, d, p, ss - _diagonal_sum(W, d, p, True) / 15.0, m3)
-    _core_shift(VA, p, m3)
-    _shift(W, d, s, ss - _diagonal_sum(W, d, s, True) / 5.0, y_has)
+    _core_shift(VA, p, y_has & p_on_b)
     _core_shift(VA, d, y_has)
+
+
+def pm7_balance_coulomb(W: Tensor, za: Tensor, zb: Tensor, n_orb_a: Tensor, n_orb_b: Tensor,
+                        occ_d: Tensor) -> Tensor:
+    """The two-electron integrals ``(P, 9, 9, 9, 9)`` balanced as in :func:`pm7_balance` (every shifted
+    integral has a ``d`` orbital, so pairs without one keep theirs)."""
+    W = W.clone()
+    s, p, d = [0], [1, 2, 3], [4, 5, 6, 7, 8]
+    ss = W[:, 0, 0, 0, 0].clone()
+    x_has = occ_d[zb] > 0
+    y_has = occ_d[za] > 0
+    p_on_a, p_on_b = n_orb_a > 1, n_orb_b > 1
+    # B's d shell with A's p and s shells, then A's d shell with B's d, p and s shells
+    _shift(W, p, d, ss - _diagonal_sum(W, p, d, True) / 15.0, x_has & p_on_a)
+    _shift(W, s, d, ss - _diagonal_sum(W, s, d, True) / 5.0, x_has)
+    _shift(W, d, d, ss - _diagonal_sum(W, d, d, True) / 25.0, y_has & x_has)
+    _shift(W, d, p, ss - _diagonal_sum(W, d, p, True) / 15.0, y_has & p_on_b)
+    _shift(W, d, s, ss - _diagonal_sum(W, d, s, True) / 5.0, y_has)
+    return W
 
 
 def build_integrals(qt: Dict[str, Tensor], tables: Dict[str, Dict[str, Tensor]], c: Dict[str, Tensor],
@@ -162,44 +185,71 @@ def build_integrals(qt: Dict[str, Tensor], tables: Dict[str, Dict[str, Tensor]],
                     ) -> Tuple[Dict[str, Tensor], Tensor, Tensor, Tensor, Tensor]:
     """The molecular-frame pair integrals, the core Hamiltonian ``(B, n, n)``, the one-center integrals
     ``(N, k, k, k, k)`` and the atom and pair blocks of the core Hamiltonian, from the positions; ``kappa``
-    ``(P, 1)`` or ``(P, 2)``: the factors of :func:`resonance_overlap` of every pair."""
+    ``(P, 1)`` or ``(P, 2)``: the factors of :func:`resonance_overlap` of every pair. The two-center integrals
+    ``"W"`` are ``(P, k, k, k, k)`` in a padded layout, and in a grouped one the blocks of each group of
+    :meth:`~.scf.Layout.pair_groups` at its own size, concatenated in group order (see
+    :func:`~.scf.pack_pairs`)."""
     dtype, device = positions.dtype, positions.device
     # gathers whose backward adds without synchronizing (capturable in a CUDA graph)
     vec = positions.gather(0, pb[:, None].expand(-1, 3)) - positions.gather(0, pa[:, None].expand(-1, 3))
-    # each group of pairs at the orbital counts of its atoms, padded to k with zeros afterwards
+    # each group of pairs at the orbital counts of its atoms (all at k in a padded layout): the integrals of the
+    # core Hamiltonian padded to k afterwards, the two-electron ones blended and balanced per chunk and kept at
+    # the group's size in a grouped layout (the form of pack_pairs; a padded copy would hold every pair at k)
+    mask = has.to(dtype)
+    padded = layout.padded_pairs
     parts: List[Dict[str, Tensor]] = []
+    w_parts: List[Tensor] = []
     order: List[Tensor] = []
     for ka, kb, rows, _, _ in layout.pair_groups():
         # in chunks: the multipole intermediates scale as pairs x components
         chunk = 20000 if max(ka, kb) < 9 else 1250                       # PAIR_CHUNK, PAIR_CHUNK // 16
+        if padded:
+            ka, kb = k, k
         for s in range(0, int(rows.shape[0]), chunk):
             sub = rows[s:s + chunk]
-            if layout.padded_pairs:
-                # every block at k orbitals; the masks below clear the orbitals an atom does not have
-                parts.append(_pair(qt, tables, c, ea[pa[sub]], ea[pb[sub]], vec[sub], k, k, k == 9, False))
-            else:
-                parts.append(padded_blocks(_pair(qt, tables, c, ea[pa[sub]], ea[pb[sub]], vec[sub], ka, kb,
-                                                 k == 9, False), ka, kb, k))
+            a, b = pa[sub], pb[sub]
+            made = _pair(qt, tables, c, ea[a], ea[b], vec[sub], ka, kb, k == 9, False)
+            ma, mb = take0(mask, a)[:, :ka], take0(mask, b)[:, :kb]
+            W = made["W"]
+            if padded:
+                # the orbitals an atom does not have
+                mAA, mBB = ma[:, :, None] * ma[:, None, :], mb[:, :, None] * mb[:, None, :]
+                W = W * (mAA[:, :, :, None, None] * mBB[:, None, None, :, :])
+            if use_feather:
+                W = feather_coulomb(W, made["r"], ma, mb)
+            if balance and k == 9 and max(ka, kb) == 9:
+                W = pm7_balance_coulomb(torch.nn.functional.pad(W, [0, k - kb, 0, k - kb, 0, k - ka, 0, k - ka]),
+                                        z[a], z[b], n_orb[a], n_orb[b], occ_d)[:, :ka, :ka, :kb, :kb]
+            w_parts.append(W if padded else W.reshape(-1))
+            rest: Dict[str, Tensor] = {}
+            for key, value in made.items():
+                if key != "W":
+                    rest[key] = value
+            parts.append(padded_blocks(rest, ka, kb, k))
             order.append(sub)
     if len(parts) == 0:
-        parts = [padded_blocks(_pair(qt, tables, c, ea[:0], ea[:0], vec, k, k, k == 9, True), k, k, k)]
+        empty = padded_blocks(_pair(qt, tables, c, ea[:0], ea[:0], vec, k, k, k == 9, True), k, k, k)
+        w_parts = [empty["W"]]
+        parts = [empty]
         order = [pa]
-    inverse = torch.argsort(torch.cat(order))
-    if len(order) == 1 and layout.padded_pairs:
-        ints = parts[0]          # one group of all pairs in order
-    else:
-        ints: Dict[str, Tensor] = {}
+    ints: Dict[str, Tensor] = {}
+    if padded:
+        # one group of all pairs, its chunks in order
         for key in parts[0].keys():
-            ints[key] = torch.cat([p[key] for p in parts]).index_select(0, inverse)
-    mask = has.to(dtype)
-    if layout.padded_pairs:
-        # the orbitals an atom does not have
+            ints[key] = torch.cat([p[key] for p in parts]) if len(parts) > 1 else parts[0][key]
+        ints["W"] = torch.cat(w_parts) if len(w_parts) > 1 else w_parts[0]
+    else:
+        inverse = torch.argsort(torch.cat(order))
+        for key in parts[0].keys():
+            if key != "W":
+                ints[key] = torch.cat([p[key] for p in parts]).index_select(0, inverse)
+        ints["W"] = torch.cat(w_parts)
+    if padded:
         mA, mB = mask[pa], mask[pb]
         mAA, mBB = mA[:, :, None] * mA[:, None, :], mB[:, :, None] * mB[:, None, :]
         ints["S"] = ints["S"] * (mA[:, :, None] * mB[:, None, :])
         ints["VA"] = ints["VA"] * mAA
         ints["VB"] = ints["VB"] * mBB
-        ints["W"] = ints["W"] * (mAA[:, :, :, None, None] * mBB[:, None, None, :, :])
     if use_feather:
         core = take0(qt["tore"], ea)
         feather(ints, mask[pa], mask[pb], take0(core, pa), take0(core, pb))

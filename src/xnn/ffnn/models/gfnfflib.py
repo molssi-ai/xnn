@@ -234,6 +234,50 @@ def components(n, edges):
     return g, [sorted(c) for c in nx.connected_components(g)]
 
 
+#: topological distances (Angstrom) above this count as TOPO_FAR
+TOPO_CAP = 12.0
+TOPO_FAR = 13.0
+#: fragments above this many atoms update only the atoms within the cap at each step
+TOPO_NEAR_ATOMS = 64
+
+
+@functools.lru_cache(maxsize=4)
+def _topology_paths(z, edges):
+    """Shortest-path lengths (Angstrom) over the bonds ``edges`` (sorted index pairs), with bond lengths r_A + r_B
+    rounded to single precision and the paths summed in single precision, in Floyd-Warshall order; lengths above
+    :data:`TOPO_CAP` are :data:`TOPO_FAR`. Read-only and cached: the two neighbour passes usually give the same
+    graph.
+
+    A path through atom k is no shorter than either of its parts, so a step may update only the atoms within the
+    cap of k: the lengths up to the cap come out exactly as from the full update, the others stay above it. Small
+    fragments, and steps where most atoms are within the cap, take the full update.
+    """
+    n = len(z)
+    rad = np.array([TOPO_RAD[v] for v in z])
+    path = np.full((n, n), np.float32(1e10), dtype=np.float32)
+    np.fill_diagonal(path, 0.0)
+    for i, j in edges:
+        path[i, j] = path[j, i] = np.float32(rad[i] + rad[j])
+    for frag in components(n, list(edges))[1]:
+        if len(frag) < 3:
+            continue
+        m = len(frag)
+        sub = path[np.ix_(frag, frag)]
+        for k in range(m):
+            near = np.flatnonzero(sub[:, k] <= TOPO_CAP) if m > TOPO_NEAR_ATOMS else None
+            if near is None or 2 * len(near) > m:
+                np.minimum(sub, sub[:, k:k + 1] + sub[k:k + 1, :], out=sub)
+            else:
+                block = np.ix_(near, near)
+                col = sub[near, k]
+                sub[block] = np.minimum(sub[block], col[:, None] + col[None, :])
+        path[np.ix_(frag, frag)] = sub
+    path[path > TOPO_CAP] = TOPO_FAR
+    path = path.astype(np.float64)
+    path.setflags(write=False)
+    return path
+
+
 def topology_charges(z, edges, charge, frags=None, x=None, nbl=None):
     """Topology charges on a graph: shortest-path distances over bonds of 1.175 (r_A + r_B) and the square root of
     the neighbour count, capped at 4.4."""
@@ -242,22 +286,8 @@ def topology_charges(z, edges, charge, frags=None, x=None, nbl=None):
     frags = comps if frags is None else frags
     nbl = [sorted(g[i]) for i in range(n)] if nbl is None else nbl
     nn = np.minimum(np.array([len(v) for v in ligand_view(z, nbl, eta_only=True)[0]], dtype=float), 4.4)
-    # bond lengths r_A + r_B (Angstrom) rounded to single precision, shortest paths summed in single precision
-    rad = np.array([TOPO_RAD[int(v)] for v in z])
-    far = np.float32(1e10)
-    path = np.full((n, n), far, dtype=np.float32)
-    np.fill_diagonal(path, 0.0)
-    for i, j in g.edges:
-        path[i, j] = path[j, i] = np.float32(rad[i] + rad[j])
-    for frag in comps:
-        if len(frag) < 3:
-            continue
-        sub = path[np.ix_(frag, frag)]
-        for k in range(len(frag)):
-            np.minimum(sub, sub[:, k:k + 1] + sub[k:k + 1, :], out=sub)
-        path[np.ix_(frag, frag)] = sub
-    path = path.astype(np.float64)
-    tdist = np.where(path > 12.0, 13.0, path) * 1.175 / TOPO_BOHR
+    key = tuple(sorted((min(int(i), int(j)), max(int(i), int(j))) for i, j in g.edges))
+    tdist = _topology_paths(tuple(int(v) for v in z), key) * 1.175 / TOPO_BOHR
     en, jj, alp = (PAR[np.asarray(z) - 1, c] for c in (0, 1, 3))
     kappa = PAR[np.asarray(z) - 1, 2]
     hyb, _ = hybridization(z, nbl, x)
