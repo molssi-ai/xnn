@@ -631,7 +631,8 @@ class Trainer:
         cutoff = float(getattr(self._base, "cutoff", None) or self.cfg.model.cutoff)
         energies = reactions.species_energies(self._potential(train), cutoff, self.cfg.data.batch_size, self.device)
         delta = o.huber_delta if o.huber_delta_reactions is None else o.huber_delta_reactions
-        return reactions.loss(energies, delta), reactions.errors(energies.detach())
+        proton = o.reaction_proton_energy
+        return reactions.loss(energies, delta, proton), reactions.errors(energies.detach(), proton)
 
     def _reaction_metrics(self, metrics: dict) -> dict:
         """``metrics`` with those of the validation reactions; a trained reaction term enters the ``"loss"``."""

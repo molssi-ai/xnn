@@ -69,6 +69,7 @@ training configuration in YAML format, with the default values for each section.
      property_weight: 0.0       # Property labels per structure (MEGNet, CGCNN), not divided by the atom count
      reaction_weight: 0.0       # Reaction energies of a ReactionSet given to the trainer
      reaction_batch_size: 16    # Reactions per training step
+     reaction_proton_energy: 0.0  # eV per bare proton a reaction leaves out (heats of formation: 15.86)
      huber_delta: 0.0           # > 0 clips the loss tails; per-term huber_delta_energy / _forces / _stress / _reactions
      scheduler: plateau         # none / cosine / plateau
      clip_grad: 0.0             # Max gradient norm per step; 0 = off

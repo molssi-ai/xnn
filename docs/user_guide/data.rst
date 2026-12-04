@@ -275,9 +275,15 @@ Currently, the following datasets are available:
   reaction energies, barrier heights and noncovalent interactions with
   CCSD(T)-quality references in kcal/mol. Returns ``structures`` (species
   with ``total_charge``, ``spin_multiplicity`` and the maintainers' PBEh-3c
-  energy) and ``reactions`` (species, stoichiometry, reference). The helpers
+  energy) and ``reactions`` (species, stoichiometry, reference and
+  ``protons``). The helpers
   :func:`~xnn.common.data.hub.gmtkn55.reaction_energies` and
   :func:`~xnn.common.data.hub.gmtkn55.wtmad2` score a model.
+  ``protons`` counts the bare protons a reaction leaves out: the proton
+  affinities are written ``E(A) - E(AH+)`` because a proton has no
+  electronic energy. Models whose energy is a heat of formation (PM6, PM7)
+  add them back with ``proton_energy``
+  (:data:`~xnn.common.train.reactions.PROTON_HEAT_OF_FORMATION`).
 
   - Available arguments: ``version`` (``v2``, the maintainers' updated
     references, or ``v1``, the paper's), ``subsets``, ``elements``,
