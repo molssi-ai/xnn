@@ -537,3 +537,91 @@ html[data-theme="dark"] img.logo__image {
 .check-green { color: #1a9c3e; }
 .check-orange { color: #f08c00; }
 .cross-red { color: #d62828; }
+
+
+/* Collapsible sections (section-toggle.js), used on the models page */
+.xnn-toggle-title {
+	cursor: pointer;
+}
+
+.xnn-section-toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.2em;
+	height: 1.2em;
+	margin-right: 0.4rem;
+	padding: 0;
+	border: none;
+	background: none;
+	color: var(--pst-color-primary);
+	vertical-align: middle;
+	cursor: pointer;
+}
+
+/* Family titles (h2): a boxed plus that turns into a minus when open */
+h2 > .xnn-section-toggle {
+	position: relative;
+	width: 0.55em;
+	height: 0.55em;
+	margin-right: 0.6rem;
+	border: 0.08em solid currentColor;
+	border-radius: 0.15em;
+}
+
+h2 > .xnn-section-toggle::before,
+h2 > .xnn-section-toggle::after {
+	content: "";
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	background-color: currentColor;
+	transform: translate(-50%, -50%);
+	transition: transform 0.15s ease;
+}
+
+h2 > .xnn-section-toggle::before {
+	width: 0.3em;
+	height: 0.08em;
+}
+
+h2 > .xnn-section-toggle::after {
+	width: 0.08em;
+	height: 0.3em;
+}
+
+h2 > .xnn-section-toggle[aria-expanded="true"]::after {
+	transform: translate(-50%, -50%) scaleY(0);
+}
+
+/* Model titles (h3): a chevron that points down when open */
+h3 > .xnn-section-toggle::before {
+	content: "";
+	width: 0.45em;
+	height: 0.45em;
+	border-right: 0.14em solid currentColor;
+	border-bottom: 0.14em solid currentColor;
+	transform: rotate(-45deg);
+	transition: transform 0.15s ease;
+}
+
+h3 > .xnn-section-toggle[aria-expanded="true"]::before {
+	transform: rotate(45deg);
+}
+
+.xnn-section-toggle:focus-visible {
+	outline: 2px solid var(--pst-color-primary);
+	outline-offset: 2px;
+	border-radius: 0.2rem;
+}
+
+@media print {
+	.xnn-section-toggle {
+		display: none;
+	}
+
+	.xnn-section-body[hidden] {
+		display: block;
+		content-visibility: visible;
+	}
+}

@@ -1,3 +1,5 @@
+.. rst-class:: xnn-collapse-sections
+
 .. _models:
 
 ******
@@ -27,8 +29,11 @@ AIMNet2, Equiformer, EquiformerV2 and the SE(3) steerable CNN require the
 ``gnn`` extra dependencies installed (alongside e3nn).
 
 
+Graph neural networks (``gnn``)
+===============================
+
 MACE
-====
+----
 The :class:`~xnn.gnn.models.mace.MACE` model (`ACEsuit/mace
 <https://github.com/ACEsuit/mace>`_) offers the higher-order equivariant message
 passing framework of `Batatia et al., Adv. Neural Inf. Process. Syst. 35, 11423
@@ -54,8 +59,9 @@ Other options such as ``max_L``, ``hidden_irreps``, ``MLP_irreps``,
 ``radial_type``, ``distance_transform`` (Agnesi / Soft), ``pair_repulsion``
 (ZBL), and ``scale`` / ``shift`` can also be set.
 
+
 NequIP
-======
+------
 :class:`~xnn.gnn.models.nequip.NequIP` (`mir-group/nequip
 <https://github.com/mir-group/nequip>`_) is an E(3)-equivariant message passing
 model with gated nonlinearities (`Batzner et al., Nat. Commun. 13, 2453 (2022)
@@ -78,8 +84,9 @@ Other options, including ``invariant_layers`` / ``invariant_neurons``,
 ``resnet``, ``use_sc``, ``trainable_rbf``, and ``atomic_scales`` are also
 available.
 
+
 Allegro
-=======
+-------
 :class:`~xnn.gnn.models.allegro.Allegro` (`mir-group/allegro
 <https://github.com/mir-group/allegro>`_ v0.3.0) is a strictly local equivariant
 many-body potential without message passing (`Musaelian et al., Nat. Commun. 14,
@@ -102,8 +109,9 @@ many-body potential without message passing (`Musaelian et al., Nat. Commun. 14,
 Other options, including ``parity``, ``env_embed``, ``edge_eng``,
 ``latent_resnet``, and ``atomic_scales`` can also be used.
 
+
 CACE
-====
+----
 :class:`~xnn.gnn.models.cace.CACE` (`BingqingCheng/cace
 <https://github.com/BingqingCheng/cace>`_) is the Cartesian atomic cluster
 expansion of `Cheng, npj Comput. Mater. 10, 157 (2024)
@@ -126,8 +134,9 @@ passing.
 Other options, including ``message_types`` (M / Ar / Bchi), ``n_rbf``,
 ``readout_hidden`` and ``atomic_energies``, are also available.
 
+
 AIMNet2
-=======
+-------
 :class:`~xnn.gnn.models.aimnet2.AIMNet2` (`isayevlab/aimnetcentral
 <https://github.com/isayevlab/aimnetcentral>`_) is the atoms-in-molecules
 network of `Anstine et al., Chem. Sci. 16, 10228 (2025)
@@ -148,8 +157,9 @@ scratch, set ``n_features``, ``n_rbf``, ``n_interactions``, ``hidden``,
 ``aim_size``, ``charge_channels`` (2 for open shells), ``coulomb`` and
 ``lr_cutoff``. The outputs also include ``charges`` and ``dipole``.
 
+
 SchNet
-======
+------
 :class:`~xnn.gnn.models.schnet.SchNet` (`schnetpack
 <https://github.com/atomistic-machine-learning/schnetpack>`_) is the
 continuous-filter convolutional network of `Schütt et al., Adv. Neural Inf.
@@ -171,8 +181,9 @@ Its defaults are those of the reference code.
 ``configs/model/schnet.yaml`` lists every option with its default, and the
 paper's settings.
 
+
 DimeNet and DimeNet++
-=====================
+---------------------
 :class:`~xnn.gnn.models.dimenet.DimeNet` and
 :class:`~xnn.gnn.models.dimenet.DimeNetPP` (`gasteigerjo/dimenet
 <https://github.com/gasteigerjo/dimenet>`_) are the directional message passing
@@ -199,8 +210,9 @@ Other options, including ``n_bilinear`` (DimeNet), ``n_triplet_features`` /
 ``n_basis_features`` / ``n_output_features`` (DimeNet++), ``p`` and
 ``trainable_rbf``, are also available.
 
+
 GemNet
-======
+------
 :class:`~xnn.gnn.models.gemnet.GemNet` (`TUM-DAML/gemnet_pytorch
 <https://github.com/TUM-DAML/gemnet_pytorch>`_) is the geometric message
 passing network of `Gasteiger et al., Adv. Neural Inf. Process. Syst. 34, 6790
@@ -231,8 +243,9 @@ Other options, including the feature sizes ``n_edge_features``,
 ``fit_scaling``, can also be set. Direct forces are not conservative, so they
 cannot be combined with LES or dispersion terms or exported to TorchScript.
 
+
 PaiNN
-=====
+-----
 :class:`~xnn.gnn.models.painn.PaiNN` (`schnetpack
 <https://github.com/atomistic-machine-learning/schnetpack>`_) is the
 equivariant message passing network of `Schütt et al., Proc. Mach. Learn. Res.
@@ -258,8 +271,9 @@ Optional heads predict dipole moments and polarizability tensors, trained with
 ``configs/model/painn.yaml`` lists every option with its default, and the
 paper's settings.
 
+
 NewtonNet
-=========
+---------
 :class:`~xnn.gnn.models.newtonnet.NewtonNet` (`THGLab/NewtonNet
 <https://github.com/THGLab/NewtonNet>`_) is the Newtonian message passing
 network of `Haghighatlari et al., Digital Discovery 1, 333 (2022)
@@ -291,8 +305,9 @@ displacement features.
 - ``configs/model/newtonnet.yaml`` lists every option with its default, and the
   paper's settings.
 
+
 Cormorant
-=========
+---------
 :class:`~xnn.gnn.models.cormorant.Cormorant` (`risilab/cormorant
 <https://github.com/risilab/cormorant>`_) is the covariant molecular network of
 `Anderson et al., Adv. Neural Inf. Process. Syst. 32 (2019)
@@ -324,8 +339,9 @@ message passing input and a two-network readout.
 - ``configs/model/cormorant.yaml`` lists every option with its default, and the
   paper's settings.
 
+
 TensorNet
-=========
+---------
 :class:`~xnn.gnn.models.tensornet.TensorNet` (`torchmd/torchmd-net
 <https://github.com/torchmd/torchmd-net>`_) is the Cartesian tensor network of
 `Simeon and De Fabritiis, Adv. Neural Inf. Process. Syst. 36, 37334 (2023)
@@ -367,8 +383,9 @@ The MatGL TensorNet foundation potentials trained on MatPES load with one call:
 - They use the smooth spherical Bessel basis, the gated readout and no self pairs.
 - The weights are downloaded from MatGL's release and keep MatGL's BSD-3-Clause license.
 
+
 QET
-===
+---
 :class:`~xnn.gnn.models.qet.QET` (`MatGL
 <https://github.com/materialyzeai/matgl>`_) is the charge-equilibrated TensorNet
 of `Ko et al., arXiv:2511.07249 (2025)
@@ -412,8 +429,9 @@ The MatGL QET foundation potentials trained on MatPES load with one call:
 
 - The weights are downloaded from MatGL's release and keep MatGL's BSD-3-Clause license.
 
+
 MEGNet
-======
+------
 :class:`~xnn.gnn.models.megnet.MEGNet` (`MatGL
 <https://github.com/materialyzeai/matgl>`_) predicts one property per
 structure, such as a band gap (`Chen et al., Chem. Mater. 31, 3564 (2019)
@@ -461,8 +479,9 @@ MatGL's pretrained models load with one call:
   the band gaps.
 - The weights of the pre-trained models keep MatGL's BSD-3-Clause license.
 
+
 CGCNN
-=====
+-----
 :class:`~xnn.gnn.models.cgcnn.CGCNN` is the crystal graph network of `Xie and
 Grossman, Phys. Rev. Lett. 120, 145301 (2018)
 <https://doi.org/10.1103/PhysRevLett.120.145301>`_. It predicts one property per
@@ -512,61 +531,12 @@ The authors' pretrained models load with one call:
 - The classification model gives the probability that a crystal is a metal.
 - The weights and the element table keep the authors' MIT license.
 
-SE(3) steerable CNN and 3D CNN
-==============================
-:class:`~xnn.cnn.models.steerable.SteerableCNN` is the rotation-equivariant
-convolutional network of `Weiler et al., Adv. Neural Inf. Process. Syst. 31
-(2018)
-<https://proceedings.neurips.cc/paper/2018/hash/488e4104520c6aab692863cc1dba45af-Abstract.html>`_,
-applied to a voxel grid around each atom (one density channel per species).
-:class:`~xnn.cnn.models.cnn3d.CNN3D` is the conventional 3D CNN baseline with the
-same grids and readout.
 
-.. code-block:: yaml
-
-   model:
-     name: se3cnn                # Or cnn3d
-     cutoff: 4.0                 # Half the side of the voxel cube
-     species: [1, 6, 8]
-     grid_size: 17               # Voxels per axis
-     n_features: 32              # Channels of the last block
-     n_interactions: 3           # Number of blocks
-     l_max: 2                    # Highest field order (se3cnn only)
-     kernel_size: 5
-     atomic_energies: {1: -13.6, 6: -1029.9, 8: -2042.8}
-
-Other options, including ``strides``, ``activation``, ``normalization``,
-``bandlimit`` and ``sigma``, can also be set. Because the grid is discrete, the
-steerable model is exactly invariant only under rotations that map the grid
-onto itself, and approximately invariant under all others.
-
-Spherical CNN
-=============
-:class:`~xnn.cnn.models.spherical.SphericalCNN` (`jonas-koehler/s2cnn
-<https://github.com/jonas-koehler/s2cnn>`_) is the rotation-equivariant network
-of `Cohen et al., Int. Conf. Learn. Represent. (2018)
-<https://arxiv.org/abs/1801.10130>`_. Each atom sees its
-neighbors as signals on a sphere around it, one channel per species, which
-spherical convolutions map to rotation-invariant per-atom energies.
-
-.. code-block:: yaml
-
-   model:
-     name: s2cnn
-     cutoff: 10.0                # Neighbor radius of the potential sums
-     species: [1, 6, 7, 8, 16]
-     radius: 0.48                # Sphere radius in Angstrom
-     bandwidth: 10               # 2b x 2b samples per sphere
-     n_features: 160             # Channels of the last block
-     n_interactions: 5           # ResNet blocks, as in the paper
-     atomic_energies: {1: -13.6, 6: -1029.9, 7: -1485.3, 8: -2042.8, 16: -10831.3}
-
-Other options, including ``features`` / ``bandwidths`` per block,
-``set_readout`` (the paper's DeepSet readout), ``normalization`` and
-``activation``, are also available.
+Dense neural networks (``dnn``)
+===============================
 
 ANI
-===
+---
 :class:`~xnn.dnn.models.ani.ANI` (`aiqm/torchani
 <https://github.com/aiqm/torchani>`_) is the per-element network over atomic
 environment vectors of `Smith et al., Chem. Sci. 8, 3192 (2017)
@@ -587,8 +557,9 @@ In a config, set ``preset: ani-2x`` (or ``ani-1``, ``ani-1x``, ``ani-1ccx``).
 Without a preset, ``species``, ``radial_cutoff``, ``angular_cutoff``,
 ``hidden``, ``activation`` and ``atomic_energies`` define the model.
 
+
 PhysNet
-=======
+-------
 :class:`~xnn.dnn.models.physnet.PhysNet` (`MMunibas/PhysNet
 <https://github.com/MMunibas/PhysNet>`_) is the message passing network of
 `Unke and Meuwly, J. Chem. Theory Comput. 15, 3678 (2019)
@@ -608,8 +579,9 @@ embeds elements directly, so it needs no species list, and also returns
      use_electrostatics: true
      use_dispersion: true
 
+
 HDNNP
-=====
+-----
 High-dimensional neural network potentials cover the four generations of
 the classification of `Behler, Chem. Rev. 121, 10037 (2021)
 <https://doi.org/10.1021/acs.chemrev.0c00868>`_ and
@@ -635,8 +607,9 @@ The 3G and 4G models also return ``charges``, ``energy_elec`` and ``dipole``.
 You can also train the charges with ``charge_weight`` on ``charges`` labels. The
 ``configs/model/hdnnp.yaml`` config file lists every available option.
 
+
 QRNN
-====
+----
 :class:`~xnn.dnn.models.qrnn.QRNN` is the charge recursive neural network of
 `Jacobson et al., J. Chem. Theory Comput. 18, 2354 (2022)
 <https://doi.org/10.1021/acs.jctc.1c00821>`_, written from the paper. It is an
@@ -664,288 +637,70 @@ charges then enter the atomic energies.
 
 The ``configs/model/qrnn.yaml`` config file lists every available option.
 
-Equivariant Transformer (ET)
-============================
-:class:`~xnn.trfnn.models.et.EquivariantTransformer` (`torchmd/torchmd-net
-<https://github.com/torchmd/torchmd-net>`_) is the equivariant transformer of
-`Thölke and De Fabritiis, Int. Conf. Learn. Represent. (2022)
-<https://arxiv.org/abs/2202.02541>`_: scalar and vector
-features updated by a distance-filtered multi-head attention. The default
-``vector_cutoff`` applies the TorchMD-Net 2.0 fix that makes the energy
-continuous at the cutoff. Setting it to ``false`` corresponds to the original
-model.
+
+Convolutional neural networks (``cnn``)
+=======================================
+
+SE(3) steerable CNN and 3D CNN
+------------------------------
+:class:`~xnn.cnn.models.steerable.SteerableCNN` is the rotation-equivariant
+convolutional network of `Weiler et al., Adv. Neural Inf. Process. Syst. 31
+(2018)
+<https://proceedings.neurips.cc/paper/2018/hash/488e4104520c6aab692863cc1dba45af-Abstract.html>`_,
+applied to a voxel grid around each atom (one density channel per species).
+:class:`~xnn.cnn.models.cnn3d.CNN3D` is the conventional 3D CNN baseline with the
+same grids and readout.
 
 .. code-block:: yaml
 
    model:
-     name: et
-     cutoff: 5.0
-     n_features: 128
-     n_interactions: 6
-     n_rbf: 32
-     num_heads: 8
-     vector_cutoff: true
+     name: se3cnn                # Or cnn3d
+     cutoff: 4.0                 # Half the side of the voxel cube
      species: [1, 6, 8]
+     grid_size: 17               # Voxels per axis
+     n_features: 32              # Channels of the last block
+     n_interactions: 3           # Number of blocks
+     l_max: 2                    # Highest field order (se3cnn only)
+     kernel_size: 5
      atomic_energies: {1: -13.6, 6: -1029.9, 8: -2042.8}
 
-Other options, including ``neighbor_embedding``, ``distance_influence`` (both /
-keys / values / none), ``attn_activation``, ``radial_basis`` (expnorm, gaussian
-or bessel), ``trainable_rbf`` and
-``energy_shift`` / ``energy_scale``, are also available. The attention weights
-of a structure are returned by ``model.attention_weights(graph)``.
+Other options, including ``strides``, ``activation``, ``normalization``,
+``bandlimit`` and ``sigma``, can also be set. Because the grid is discrete, the
+steerable model is exactly invariant only under rotations that map the grid
+onto itself, and approximately invariant under all others.
 
-Equiformer
-==========
-:class:`~xnn.trfnn.models.equiformer.Equiformer` (`atomicarchitects/equiformer
-<https://github.com/atomicarchitects/equiformer>`_) is the equivariant graph
-attention transformer of `Liao and Smidt, Int. Conf. Learn. Represent. (2023)
-<https://arxiv.org/abs/2206.11990>`_. Irreps features pass through pre-norm
-blocks of graph attention and feed-forward networks. The attention combines MLP
-attention weights with non-linear messages built from depth-wise tensor
-products.
 
-.. code-block:: yaml
-
-   model:
-     name: equiformer
-     cutoff: 5.0
-     n_features: 128      # even scalars of the paper architecture
-     n_interactions: 6
-     n_rbf: 32
-     l_max: 2             # 1 (OC20), 2 (QM9, MD17) or 3 (MD17)
-     e3: false            # true: the E(3) model with both parities
-     radial_basis: expnorm
-     smooth_cutoff: true  # continuous energy at the cutoff (not in the paper)
-
-``n_features`` scales the irreps of the paper architecture. Explicit irreps
-(``irreps_node_embedding``, ``irreps_head``, ``irreps_mlp_mid``) override it.
-Other options include ``attention: dot_product`` (the ablation baseline),
-``nonlinear_message``, ``avg_degree`` / ``avg_num_nodes`` and the dropout rates.
-
-EquiformerV2
-============
-:class:`~xnn.trfnn.models.equiformer_v2.EquiformerV2` (`fairchem
-<https://github.com/facebookresearch/fairchem>`_) is the eSCN-based successor of
-`Liao et al., Int. Conf. Learn. Represent. (2024)
-<https://arxiv.org/abs/2306.12059>`_. The tensor products become SO(2) linear
-maps in edge-aligned frames, which makes degrees up to 6 or 8 affordable. The
-attention adds a layer norm on its scalars, the activations act on samples of
-the sphere, and the layer norm treats degree 0 separately.
+Spherical CNN
+-------------
+:class:`~xnn.cnn.models.spherical.SphericalCNN` (`jonas-koehler/s2cnn
+<https://github.com/jonas-koehler/s2cnn>`_) is the rotation-equivariant network
+of `Cohen et al., Int. Conf. Learn. Represent. (2018)
+<https://arxiv.org/abs/1801.10130>`_. Each atom sees its
+neighbors as signals on a sphere around it, one channel per species, which
+spherical convolutions map to rotation-invariant per-atom energies.
 
 .. code-block:: yaml
 
    model:
-     name: equiformer_v2
-     cutoff: 5.0
-     n_features: 96       # channels per coefficient
-     n_interactions: 6
-     n_rbf: 128
-     l_max: 4
-     m_max: 4             # orders kept in the edge frames (2 in the OC20 models)
-     num_heads: 4
-     smooth_cutoff: true
-     # direct_forces: true  # the OC20 force head (not conservative)
+     name: s2cnn
+     cutoff: 10.0                # Neighbor radius of the potential sums
+     species: [1, 6, 7, 8, 16]
+     radius: 0.48                # Sphere radius in Angstrom
+     bandwidth: 10               # 2b x 2b samples per sphere
+     n_features: 160             # Channels of the last block
+     n_interactions: 5           # ResNet blocks, as in the paper
+     atomic_energies: {1: -13.6, 6: -1029.9, 7: -1485.3, 8: -2042.8, 16: -10831.3}
 
-Forces and stress from autograd include the dependence of the edge frames on the
-positions, so they are exact derivatives of the energy. The reference code
-detaches the frames. ``norm_type`` (``layer_norm_sh`` / ``layer_norm`` /
-``rms_norm_sh``), ``activation`` (``sep_s2`` / ``s2`` / ``gate``),
-``use_grid_mlp`` and ``grid_resolution`` select the variants of the paper's
-ablations. The reference's truncation to the nearest ``max_neighbors`` atoms is
-not supported, because it makes the energy discontinuous. Use a smaller cutoff
-instead.
+Other options, including ``features`` / ``bandwidths`` per block,
+``set_readout`` (the paper's DeepSet readout), ``normalization`` and
+``activation``, are also available.
 
-BAMBOO
-======
-:class:`~xnn.hybnn.models.bamboo.BAMBOO` (`bytedance/bamboo
-<https://github.com/bytedance/bamboo>`_) is the graph equivariant transformer
-of `Gong et al., Nat. Mach. Intell. 7, 543 (2025)
-<https://doi.org/10.1038/s42256-025-01009-7>`_ with a charge-equilibrium
-electrostatic term. It works in kcal/mol and Angstrom and also returns
-``charges``, ``dipole``, ``energy_nn`` and ``energy_elec``.
 
-.. code-block:: yaml
-
-   model:
-     name: bamboo
-     cutoff: 5.0
-     n_features: 64
-     n_interactions: 3
-     num_heads: 16
-     use_electrostatics: true
-     use_dispersion: false       # Optional D3(CSO) term
-
-SpookyNet
-=========
-:class:`~xnn.hybnn.models.spookynet.SpookyNet` (`OUnke/SpookyNet
-<https://github.com/OUnke/SpookyNet>`_) is the message passing network of
-`Unke et al., Nat. Commun. 12, 7273 (2021)
-<https://doi.org/10.1038/s41467-021-27504-0>`_ with electronic degrees of
-freedom and nonlocal effects. The total charge and spin enter as embeddings, and
-self-attention over all atoms carries nonlocal effects. The saved reference
-models can be loaded with ``SpookyNet.from_reference_checkpoint(path)``.
-
-.. code-block:: yaml
-
-   model:
-     name: spookynet
-     cutoff: 5.29                # 10 bohr
-     n_features: 128
-     n_interactions: 6
-     n_rbf: 16
-     lr_cutoff: 10.0             # Long-range cutoff, needed for periodic cells
-     electrostatics: false       # Enable when you have dipole or charge labels
-     d4_dispersion: false
-
-Other options, including ``nonlocal_interactions``, ``attention`` (favor /
-exact), ``zbl_repulsion`` and ``ewald``, are also available. The outputs also
-include ``charges`` and ``dipole``.
-
-ByteFF and ByteFF-Pol
-=====================
-:class:`~xnn.hybnn.models.byteff.ByteFF` and
-:class:`~xnn.hybnn.models.byteff.ByteFFPol` (`ByteDance-Seed/byteff2
-<https://github.com/ByteDance-Seed/byteff2>`_) are classical force fields whose
-parameters a graph transformer predicts from the two-dimensional molecular
-graph. ByteFF (`Zheng et al., Chem. Sci. 16, 2730 (2025)
-<https://doi.org/10.1039/D4SC06640E>`_) has the AMBER functional form.
-ByteFF-Pol (`Zheng et al., Nat. Commun. 17, 8276 (2026)
-<https://doi.org/10.1038/s41467-026-73566-3>`_) adds polarization and splits the
-non-bonded energy into repulsion, dispersion, electrostatics, polarization and
-charge transfer terms.
-
-.. code-block:: python
-
-   from xnn.hybnn.models import ByteFF, ByteFFPol
-
-   model = ByteFF.from_foundation("byteff-26")       # five networks, averaged
-   model.bind("CC(=O)Nc1ccc(O)cc1")                  # SMILES, RDKit Mol or ase.Atoms
-   params = model.predicted_parameters()             # kcal/mol, Angstrom, radians, e
-
-   pol = ByteFFPol.from_foundation()                 # ByteFF-Pol-25
-   pol.bind(["CCOC(=O)OC", "[Li+]"])                 # a cluster
-
-   box = ByteFFPol.from_foundation(cutoff=10.0)      # periodic cells (Ewald sums)
-   box.bind(["COC(=O)OC"] * 60 + ["[Li+]", "FS(=O)(=O)[N-]S(=O)(=O)F"] * 5)
-
-- A model is bound to one system. Every structure it evaluates is a
-  conformation of that system, in the atom order of the bound molecules.
-- The parameters are predicted once per distinct molecule and reused until the
-  weights change.
-- Every pair of atoms interacts by default. Both models also take a cutoff
-  (``all_pairs: false``) for periodic cells. ByteFF truncates or switches its
-  pairs there. ByteFF-Pol truncates its short-range terms, adds their long-range
-  correction and sums the charges and induced dipoles by particle mesh Ewald, as
-  byteff2's OpenMM setup does. A cell must be at least twice the cutoff wide.
-- For molecular dynamics in a cell, :class:`~xnn.common.deploy.StepGraph`
-  evaluates ByteFF-Pol on a step plan (:meth:`~xnn.hybnn.models.ByteFFPol.plan_step`):
-  a Verlet pair list, fixed solve lengths and, on a GPU, one replayed CUDA
-  graph per step. ``predictor: aspc`` starts each dipole solve from the last
-  steps' dipoles. Install the ``vesin`` extra: it finds the next pair list
-  while a step runs. ``StepGraph(..., late_checks=True)`` keeps the GPU busy
-  between steps (see the step plans of AMOEBA and HIPPO below).
-- With a cutoff on a GPU, ByteFF evaluates its terms with the fused kernels of
-  the classical force fields (``use_fast``), for inference and training alike.
-- Without a cutoff, ByteFF and ByteFF-Pol compile their energy terms on a GPU
-  (``use_fast``). Compiling takes tens of seconds per system and batch size,
-  so ``"auto"`` waits for 1000 evaluations. Pass ``use_fast=True`` for
-  molecular dynamics and training.
-- For molecules and clusters on a GPU,
-  :class:`~xnn.common.deploy.GraphedEvaluation` (or
-  ``XNNCalculator(..., cuda_graph=True)``) replays an evaluation as one CUDA
-  graph: five to eight times faster for small systems, with the same results.
-- The released networks are licensed for non-commercial use only (CC BY-NC
-  4.0). They download on first use, and xnn states their terms when they load.
-
-.. code-block:: yaml
-
-   model:
-     name: byteff                # or byteff_pol
-     cutoff: 0.1                 # Neighbor-list radius; every pair interacts
-     structure: CCO
-     members: 1
-
-PM6-ML
-======
-:class:`~xnn.hybnn.models.pm6ml.PM6ML` is the delta-learning method of
-`Nováček and Řezáč, J. Chem. Theory Comput. 21, 678 (2025)
-<https://doi.org/10.1021/acs.jctc.4c01330>`_ (`Honza-R/mopac-ml
-<https://github.com/Honza-R/mopac-ml>`_). Its energy is the sum of three terms:
-
-- PM6, unchanged;
-- the D3 dispersion of the ωB97M-D3BJ functional (Becke-Johnson damping and the
-  three-body term);
-- an equivariant transformer (:class:`~xnn.trfnn.models.et.EquivariantTransformer`)
-  trained to the ωB97M-D3BJ/def2-TZVPPD energies and forces of the SPICE and
-  NCIAtlas sets.
-
-.. code-block:: python
-
-   from xnn.common.models import from_pretrained
-
-   model = from_pretrained("pm6-ml")           # The published correction
-
-- The published correction covers H, Li, C, N, O, F, Na, Mg, P, S, Cl, K, Ca,
-  Br and I, and the model refuses other elements.
-- Each structure provides its own ``total_charge`` and ``spin_multiplicity``,
-  which PM6 uses. Open shells are treated unrestricted.
-- ``energy`` is the heat of formation in eV, and ``heat_of_formation`` is the
-  same value in kcal/mol, as MOPAC reports it. The three parts are returned as
-  ``energy_pm6``, ``energy_disp`` and ``energy_ml``. The PM6 outputs, such as
-  ``charges`` and ``dipole``, are returned too.
-- PM6 always computes in float64. A float32 model runs the correction and D3
-  in float32, as the MOPAC interface does.
-- The published correction has a kink in its energy where an atom's
-  surroundings are exactly symmetric, as for the central atom of a tetrahedral
-  CH4 or NH4+. The force on that atom is undefined at that point, as in
-  TorchMD-Net. Any small displacement removes the kink.
-- The published correction is licensed under the Academic Software License
-  (ASL). It downloads on first use, and xnn states its terms when it loads.
-- Built from options instead of a checkpoint, the model has an untrained
-  correction with the published architecture, ready for training. The
-  ``pm6`` and ``d3`` options configure the two physical terms.
-
-.. code-block:: yaml
-
-   model:
-     name: pm6_ml
-     cutoff: 5.0                 # Cutoff of the correction; D3 takes its own
-     n_features: 128
-     n_interactions: 6
-     pm6: {}                     # Options of PM6
-     d3: {s9: 1.0}               # Options of D3
-
-GDML / sGDML
-============
-:class:`~xnn.krnn.models.sgdml.SGDML` is the symmetrized gradient-domain machine-learning force field
-(`Chmiela et al., Sci. Adv. 3, e1603015 (2017) <https://doi.org/10.1126/sciadv.1603015>`_;
-`Chmiela et al., Nat. Commun. 9, 3887 (2018) <https://doi.org/10.1038/s41467-018-06169-2>`_;
-`Chmiela et al., Comput. Phys. Commun. 240, 38 (2019) <https://doi.org/10.1016/j.cpc.2019.02.007>`_).
-It models one molecule with its atoms in a fixed order. The energy is a kernel expansion over the training
-geometries, and its gradient reproduces the training forces.
-
-.. code-block:: python
-
-   from xnn.krnn.models import SGDML
-   from xnn.krnn.common import load_sgdml_model
-
-   model = SGDML(species=["C", "C", "O"] + ["H"] * 6, sigma=10.0)
-   model.fit(train_graphs)                  # Forces, plus energies for the constant
-   model = load_sgdml_model("m_ethanol.npz")  # A model trained by the sGDML package
-
-- ``fit`` finds the molecule's permutational symmetries from the training geometries. Use the ``gdml``
-  model to leave them out.
-- Pass a list of ``sigma`` values and ``validation`` structures to pick the length scale with the lowest
-  force error.
-- Every structure must list the atoms in the model's order.
-- Large training sets are fitted iteratively when the kernel matrix does not fit in memory. Pass
-  ``solver="cg"`` to choose this yourself. The result matches the exact fit to the tolerance ``tol``
-  (1e-4 by default).
-
-The ``configs/model/sgdml.yaml`` config file lists every available option.
+Force field neural networks (``ffnn``)
+======================================
 
 ReaxFF / ReaxFF-nn
-==================
+------------------
 :class:`~xnn.ffnn.models.reaxff.ReaxFF` is the bond-order reactive force field
 of `van Duin et al., J. Phys. Chem. A 105, 9396 (2001)
 <https://doi.org/10.1021/jp004368u>`_ and its neural
@@ -965,8 +720,9 @@ ReaxFF-nn JSON library (see :ref:`howto-forcefield-files`). For classical
 fields, the default ``conventions: lammps`` reproduces LAMMPS ``pair_style
 reaxff``. So, a field refit in xnn runs unchanged in LAMMPS.
 
+
 OPLS / L-OPLS
-=============
+-------------
 :class:`~xnn.ffnn.models.opls.OPLS` is the fixed-topology force field of
 `Jorgensen et al., J. Am. Chem. Soc. 118, 11225 (1996)
 <https://doi.org/10.1021/ja9621760>`_, matching OpenMM.
@@ -993,8 +749,9 @@ formation energies, are taken up by per-element reference energies: set
 parameters toward their starting values, ``optim.prior_weight``, keeps a fit
 of many parameters against few data well posed (:ref:`training`).
 
+
 DREIDING / DREIDING-X6
-======================
+----------------------
 :class:`~xnn.ffnn.models.dreiding.Dreiding` is the generic force field of
 `Mayo et al., J. Phys. Chem. 94, 8897 (1990)
 <https://doi.org/10.1021/j100389a010>`_, matching the LAMMPS
@@ -1012,8 +769,9 @@ Other options, including ``bond_style`` (harmonic / morse), ``angle_style`` and
 ``hbond``, are also available. Set resonance types, such as an amide
 ``C_R``-``N_R``, explicitly.
 
+
 GFN-FF
-======
+------
 :class:`~xnn.ffnn.models.gfnff.GFNFF` is the general force field of `Spicher et
 al., Angew. Chem. Int. Ed. 59, 15665 (2020)
 <https://doi.org/10.1002/anie.202004239>`_. It needs no atom types and no input
@@ -1072,8 +830,9 @@ stress, for molecules and periodic cells. To serve a checkpoint with
   within half the ``skin`` of its starting position. Beyond that, a call raises
   an error. For longer runs, build the model with a larger ``skin``.
 
+
 AMBER (ff94)
-============
+------------
 :class:`~xnn.ffnn.models.amber.Amber` is the force field of
 `Cornell et al., J. Am. Chem. Soc. 117, 5179 (1995)
 <https://doi.org/10.1021/ja00124a002>`_, matching LAMMPS and the AMBER
@@ -1101,8 +860,9 @@ Waals ``rstar`` and ``epsilon``, the per-atom ``charge`` and ``atom_ref``.
 periodicities and phases of the Fourier terms stay fixed. Later AMBER sets
 with the same functional form are further ``.frc`` libraries for this model.
 
+
 CHARMM22
-========
+--------
 :class:`~xnn.ffnn.models.charmm.Charmm` is the all-atom protein force field of
 `MacKerell et al., J. Phys. Chem. B 102, 3586 (1998)
 <https://doi.org/10.1021/jp973084f>`_, matching LAMMPS and NAMD. On top
@@ -1149,8 +909,9 @@ correction of later CHARMM sets is not implemented, so ``charmm22`` is the
    rings, and 0 on all but one of the terms that share a quadruple. The
    fidelity notebook derives those weights from xnn's pair list.
 
+
 Classical force fields on GPUs and in LAMMPS
-============================================
+--------------------------------------------
 On a GPU, OPLS, AMBER, CHARMM, DREIDING, ReaxFF and ReaxFF-nn evaluate their
 terms on fused kernels (``use_fast="auto"``), in evaluation and in training.
 A stress loss trains on the eager terms. The numbers are those of the eager
@@ -1162,8 +923,9 @@ C++ loops (:ref:`howto-fast-paths`).
 a model with LAMMPS's own styles, ReaxFF, AMOEBA and HIPPO included
 (:ref:`howto-lammps`).
 
+
 AMOEBA and HIPPO
-================
+----------------
 :class:`~xnn.ffnn.models.amoeba.Amoeba` is the polarizable multipole force
 field of `Ren and Ponder, J. Phys. Chem. B 107, 5933 (2003)
 <https://doi.org/10.1021/jp027815+>`_ and `Ponder et al., J. Phys. Chem. B
@@ -1200,7 +962,7 @@ cell the term is tapered by the switch of the repulsion.
 option with its default.
 
 Ions
-----
+^^^^
 A HIPPO library can add three terms for ions. In a Tinker ``.prm`` file they
 look like this (class numbers, kcal/mol and angstrom):
 
@@ -1244,7 +1006,7 @@ The terms train as the groups ``ionct``, ``mbct`` (with the rows' ``x``) and
 export.
 
 Molecules
----------
+^^^^^^^^^
 For a molecule or cluster, every pair within ``cutoff`` interacts in full, so
 choose a cutoff that encloses the whole system. ``polarization`` selects
 mutual, direct or no induction. The default is the library's setting.
@@ -1257,7 +1019,7 @@ take fewer iterations but rarely give a faster step. ``polar_eps`` sets the
 convergence of the induced dipoles in Debye.
 
 Periodic cells
---------------
+^^^^^^^^^^^^^^
 A structure with a cell is evaluated with Ewald sums. The multipoles, the
 induction and HIPPO's dispersion split into a real-space part within
 ``ewald_cutoff`` and a particle-mesh part. The van der Waals, repulsion and
@@ -1292,7 +1054,7 @@ correction. Leave a vacuum gap of at least the slab thickness along the free
 axis.
 
 Molecular dynamics
-------------------
+^^^^^^^^^^^^^^^^^^
 ``predictor="aspc"`` starts each induction solve from dipoles extrapolated
 from the last steps, which saves a fifth to a third of the iterations. Every
 backward solve starts from the previous one.
@@ -1365,7 +1127,7 @@ two energies differ by the mesh discretization. For constant pressure, set
 every volume.
 
 Training and files
-------------------
+^^^^^^^^^^^^^^^^^^
 ``trainable`` names the parameter groups to refit: the valence tables
 (``bond``, ``angle``, ``strbnd``, ``urey``, ``opbend``, ``torsion``,
 ``pitors``, ``tortor``), ``vdw``, the multipoles (``charge``, ``dipole``,
@@ -1383,8 +1145,309 @@ the molecular dipole. Libraries are read from ``.frc`` and Tinker ``.prm``
 files and written back to either. A Tinker ``.xyz`` file builds the topology
 directly.
 
+
+Transformer neural networks (``trfnn``)
+=======================================
+
+Equivariant Transformer (ET)
+----------------------------
+:class:`~xnn.trfnn.models.et.EquivariantTransformer` (`torchmd/torchmd-net
+<https://github.com/torchmd/torchmd-net>`_) is the equivariant transformer of
+`Thölke and De Fabritiis, Int. Conf. Learn. Represent. (2022)
+<https://arxiv.org/abs/2202.02541>`_: scalar and vector
+features updated by a distance-filtered multi-head attention. The default
+``vector_cutoff`` applies the TorchMD-Net 2.0 fix that makes the energy
+continuous at the cutoff. Setting it to ``false`` corresponds to the original
+model.
+
+.. code-block:: yaml
+
+   model:
+     name: et
+     cutoff: 5.0
+     n_features: 128
+     n_interactions: 6
+     n_rbf: 32
+     num_heads: 8
+     vector_cutoff: true
+     species: [1, 6, 8]
+     atomic_energies: {1: -13.6, 6: -1029.9, 8: -2042.8}
+
+Other options, including ``neighbor_embedding``, ``distance_influence`` (both /
+keys / values / none), ``attn_activation``, ``radial_basis`` (expnorm, gaussian
+or bessel), ``trainable_rbf`` and
+``energy_shift`` / ``energy_scale``, are also available. The attention weights
+of a structure are returned by ``model.attention_weights(graph)``.
+
+
+Equiformer
+----------
+:class:`~xnn.trfnn.models.equiformer.Equiformer` (`atomicarchitects/equiformer
+<https://github.com/atomicarchitects/equiformer>`_) is the equivariant graph
+attention transformer of `Liao and Smidt, Int. Conf. Learn. Represent. (2023)
+<https://arxiv.org/abs/2206.11990>`_. Irreps features pass through pre-norm
+blocks of graph attention and feed-forward networks. The attention combines MLP
+attention weights with non-linear messages built from depth-wise tensor
+products.
+
+.. code-block:: yaml
+
+   model:
+     name: equiformer
+     cutoff: 5.0
+     n_features: 128      # even scalars of the paper architecture
+     n_interactions: 6
+     n_rbf: 32
+     l_max: 2             # 1 (OC20), 2 (QM9, MD17) or 3 (MD17)
+     e3: false            # true: the E(3) model with both parities
+     radial_basis: expnorm
+     smooth_cutoff: true  # continuous energy at the cutoff (not in the paper)
+
+``n_features`` scales the irreps of the paper architecture. Explicit irreps
+(``irreps_node_embedding``, ``irreps_head``, ``irreps_mlp_mid``) override it.
+Other options include ``attention: dot_product`` (the ablation baseline),
+``nonlinear_message``, ``avg_degree`` / ``avg_num_nodes`` and the dropout rates.
+
+
+EquiformerV2
+------------
+:class:`~xnn.trfnn.models.equiformer_v2.EquiformerV2` (`fairchem
+<https://github.com/facebookresearch/fairchem>`_) is the eSCN-based successor of
+`Liao et al., Int. Conf. Learn. Represent. (2024)
+<https://arxiv.org/abs/2306.12059>`_. The tensor products become SO(2) linear
+maps in edge-aligned frames, which makes degrees up to 6 or 8 affordable. The
+attention adds a layer norm on its scalars, the activations act on samples of
+the sphere, and the layer norm treats degree 0 separately.
+
+.. code-block:: yaml
+
+   model:
+     name: equiformer_v2
+     cutoff: 5.0
+     n_features: 96       # channels per coefficient
+     n_interactions: 6
+     n_rbf: 128
+     l_max: 4
+     m_max: 4             # orders kept in the edge frames (2 in the OC20 models)
+     num_heads: 4
+     smooth_cutoff: true
+     # direct_forces: true  # the OC20 force head (not conservative)
+
+Forces and stress from autograd include the dependence of the edge frames on the
+positions, so they are exact derivatives of the energy. The reference code
+detaches the frames. ``norm_type`` (``layer_norm_sh`` / ``layer_norm`` /
+``rms_norm_sh``), ``activation`` (``sep_s2`` / ``s2`` / ``gate``),
+``use_grid_mlp`` and ``grid_resolution`` select the variants of the paper's
+ablations. The reference's truncation to the nearest ``max_neighbors`` atoms is
+not supported, because it makes the energy discontinuous. Use a smaller cutoff
+instead.
+
+
+Hybrid neural networks (``hybnn``)
+==================================
+
+BAMBOO
+------
+:class:`~xnn.hybnn.models.bamboo.BAMBOO` (`bytedance/bamboo
+<https://github.com/bytedance/bamboo>`_) is the graph equivariant transformer
+of `Gong et al., Nat. Mach. Intell. 7, 543 (2025)
+<https://doi.org/10.1038/s42256-025-01009-7>`_ with a charge-equilibrium
+electrostatic term. It works in kcal/mol and Angstrom and also returns
+``charges``, ``dipole``, ``energy_nn`` and ``energy_elec``.
+
+.. code-block:: yaml
+
+   model:
+     name: bamboo
+     cutoff: 5.0
+     n_features: 64
+     n_interactions: 3
+     num_heads: 16
+     use_electrostatics: true
+     use_dispersion: false       # Optional D3(CSO) term
+
+
+SpookyNet
+---------
+:class:`~xnn.hybnn.models.spookynet.SpookyNet` (`OUnke/SpookyNet
+<https://github.com/OUnke/SpookyNet>`_) is the message passing network of
+`Unke et al., Nat. Commun. 12, 7273 (2021)
+<https://doi.org/10.1038/s41467-021-27504-0>`_ with electronic degrees of
+freedom and nonlocal effects. The total charge and spin enter as embeddings, and
+self-attention over all atoms carries nonlocal effects. The saved reference
+models can be loaded with ``SpookyNet.from_reference_checkpoint(path)``.
+
+.. code-block:: yaml
+
+   model:
+     name: spookynet
+     cutoff: 5.29                # 10 bohr
+     n_features: 128
+     n_interactions: 6
+     n_rbf: 16
+     lr_cutoff: 10.0             # Long-range cutoff, needed for periodic cells
+     electrostatics: false       # Enable when you have dipole or charge labels
+     d4_dispersion: false
+
+Other options, including ``nonlocal_interactions``, ``attention`` (favor /
+exact), ``zbl_repulsion`` and ``ewald``, are also available. The outputs also
+include ``charges`` and ``dipole``.
+
+
+ByteFF and ByteFF-Pol
+---------------------
+:class:`~xnn.hybnn.models.byteff.ByteFF` and
+:class:`~xnn.hybnn.models.byteff.ByteFFPol` (`ByteDance-Seed/byteff2
+<https://github.com/ByteDance-Seed/byteff2>`_) are classical force fields whose
+parameters a graph transformer predicts from the two-dimensional molecular
+graph. ByteFF (`Zheng et al., Chem. Sci. 16, 2730 (2025)
+<https://doi.org/10.1039/D4SC06640E>`_) has the AMBER functional form.
+ByteFF-Pol (`Zheng et al., Nat. Commun. 17, 8276 (2026)
+<https://doi.org/10.1038/s41467-026-73566-3>`_) adds polarization and splits the
+non-bonded energy into repulsion, dispersion, electrostatics, polarization and
+charge transfer terms.
+
+.. code-block:: python
+
+   from xnn.hybnn.models import ByteFF, ByteFFPol
+
+   model = ByteFF.from_foundation("byteff-26")       # five networks, averaged
+   model.bind("CC(=O)Nc1ccc(O)cc1")                  # SMILES, RDKit Mol or ase.Atoms
+   params = model.predicted_parameters()             # kcal/mol, Angstrom, radians, e
+
+   pol = ByteFFPol.from_foundation()                 # ByteFF-Pol-25
+   pol.bind(["CCOC(=O)OC", "[Li+]"])                 # a cluster
+
+   box = ByteFFPol.from_foundation(cutoff=10.0)      # periodic cells (Ewald sums)
+   box.bind(["COC(=O)OC"] * 60 + ["[Li+]", "FS(=O)(=O)[N-]S(=O)(=O)F"] * 5)
+
+- A model is bound to one system. Every structure it evaluates is a
+  conformation of that system, in the atom order of the bound molecules.
+- The parameters are predicted once per distinct molecule and reused until the
+  weights change.
+- Every pair of atoms interacts by default. Both models also take a cutoff
+  (``all_pairs: false``) for periodic cells. ByteFF truncates or switches its
+  pairs there. ByteFF-Pol truncates its short-range terms, adds their long-range
+  correction and sums the charges and induced dipoles by particle mesh Ewald, as
+  byteff2's OpenMM setup does. A cell must be at least twice the cutoff wide.
+- For molecular dynamics in a cell, :class:`~xnn.common.deploy.StepGraph`
+  evaluates ByteFF-Pol on a step plan (:meth:`~xnn.hybnn.models.ByteFFPol.plan_step`):
+  a Verlet pair list, fixed solve lengths and, on a GPU, one replayed CUDA
+  graph per step. ``predictor: aspc`` starts each dipole solve from the last
+  steps' dipoles. Install the ``vesin`` extra: it finds the next pair list
+  while a step runs. ``StepGraph(..., late_checks=True)`` keeps the GPU busy
+  between steps (see the step plans of AMOEBA and HIPPO below).
+- With a cutoff on a GPU, ByteFF evaluates its terms with the fused kernels of
+  the classical force fields (``use_fast``), for inference and training alike.
+- Without a cutoff, ByteFF and ByteFF-Pol compile their energy terms on a GPU
+  (``use_fast``). Compiling takes tens of seconds per system and batch size,
+  so ``"auto"`` waits for 1000 evaluations. Pass ``use_fast=True`` for
+  molecular dynamics and training.
+- For molecules and clusters on a GPU,
+  :class:`~xnn.common.deploy.GraphedEvaluation` (or
+  ``XNNCalculator(..., cuda_graph=True)``) replays an evaluation as one CUDA
+  graph: five to eight times faster for small systems, with the same results.
+- The released networks are licensed for non-commercial use only (CC BY-NC
+  4.0). They download on first use, and xnn states their terms when they load.
+
+.. code-block:: yaml
+
+   model:
+     name: byteff                # or byteff_pol
+     cutoff: 0.1                 # Neighbor-list radius; every pair interacts
+     structure: CCO
+     members: 1
+
+
+PM6-ML
+------
+:class:`~xnn.hybnn.models.pm6ml.PM6ML` is the delta-learning method of
+`Nováček and Řezáč, J. Chem. Theory Comput. 21, 678 (2025)
+<https://doi.org/10.1021/acs.jctc.4c01330>`_ (`Honza-R/mopac-ml
+<https://github.com/Honza-R/mopac-ml>`_). Its energy is the sum of three terms:
+
+- PM6, unchanged;
+- the D3 dispersion of the ωB97M-D3BJ functional (Becke-Johnson damping and the
+  three-body term);
+- an equivariant transformer (:class:`~xnn.trfnn.models.et.EquivariantTransformer`)
+  trained to the ωB97M-D3BJ/def2-TZVPPD energies and forces of the SPICE and
+  NCIAtlas sets.
+
+.. code-block:: python
+
+   from xnn.common.models import from_pretrained
+
+   model = from_pretrained("pm6-ml")           # The published correction
+
+- The published correction covers H, Li, C, N, O, F, Na, Mg, P, S, Cl, K, Ca,
+  Br and I, and the model refuses other elements.
+- Each structure provides its own ``total_charge`` and ``spin_multiplicity``,
+  which PM6 uses. Open shells are treated unrestricted.
+- ``energy`` is the heat of formation in eV, and ``heat_of_formation`` is the
+  same value in kcal/mol, as MOPAC reports it. The three parts are returned as
+  ``energy_pm6``, ``energy_disp`` and ``energy_ml``. The PM6 outputs, such as
+  ``charges`` and ``dipole``, are returned too.
+- PM6 always computes in float64. A float32 model runs the correction and D3
+  in float32, as the MOPAC interface does.
+- The published correction has a kink in its energy where an atom's
+  surroundings are exactly symmetric, as for the central atom of a tetrahedral
+  CH4 or NH4+. The force on that atom is undefined at that point, as in
+  TorchMD-Net. Any small displacement removes the kink.
+- The published correction is licensed under the Academic Software License
+  (ASL). It downloads on first use, and xnn states its terms when it loads.
+- Built from options instead of a checkpoint, the model has an untrained
+  correction with the published architecture, ready for training. The
+  ``pm6`` and ``d3`` options configure the two physical terms.
+
+.. code-block:: yaml
+
+   model:
+     name: pm6_ml
+     cutoff: 5.0                 # Cutoff of the correction; D3 takes its own
+     n_features: 128
+     n_interactions: 6
+     pm6: {}                     # Options of PM6
+     d3: {s9: 1.0}               # Options of D3
+
+
+Kernel-based neural networks (``krnn``)
+=======================================
+
+GDML / sGDML
+------------
+:class:`~xnn.krnn.models.sgdml.SGDML` is the symmetrized gradient-domain machine-learning force field
+(`Chmiela et al., Sci. Adv. 3, e1603015 (2017) <https://doi.org/10.1126/sciadv.1603015>`_;
+`Chmiela et al., Nat. Commun. 9, 3887 (2018) <https://doi.org/10.1038/s41467-018-06169-2>`_;
+`Chmiela et al., Comput. Phys. Commun. 240, 38 (2019) <https://doi.org/10.1016/j.cpc.2019.02.007>`_).
+It models one molecule with its atoms in a fixed order. The energy is a kernel expansion over the training
+geometries, and its gradient reproduces the training forces.
+
+.. code-block:: python
+
+   from xnn.krnn.models import SGDML
+   from xnn.krnn.common import load_sgdml_model
+
+   model = SGDML(species=["C", "C", "O"] + ["H"] * 6, sigma=10.0)
+   model.fit(train_graphs)                  # Forces, plus energies for the constant
+   model = load_sgdml_model("m_ethanol.npz")  # A model trained by the sGDML package
+
+- ``fit`` finds the molecule's permutational symmetries from the training geometries. Use the ``gdml``
+  model to leave them out.
+- Pass a list of ``sigma`` values and ``validation`` structures to pick the length scale with the lowest
+  force error.
+- Every structure must list the atoms in the model's order.
+- Large training sets are fitted iteratively when the kernel matrix does not fit in memory. Pass
+  ``solver="cg"`` to choose this yourself. The result matches the exact fit to the tolerance ``tol``
+  (1e-4 by default).
+
+The ``configs/model/sgdml.yaml`` config file lists every available option.
+
+
+Semiempirical quantum mechanics neural networks (``sqmnn``)
+===========================================================
+
 Semiempirical methods: PM3, PM6, PM6-ORG, PM7
-=============================================
+---------------------------------------------
 :class:`~xnn.sqmnn.models.PM6` and its siblings are the NDDO semiempirical
 methods of Stewart (PM3: `Stewart, J. Comput. Chem. 10, 209 (1989)
 <https://doi.org/10.1002/jcc.540100208>`_; PM6:
@@ -1445,8 +1508,9 @@ the license that applies to them.
   from its own last solution, which needs far fewer iterations than a cold
   start.
 
+
 Tight-binding methods: GFN0-xTB, GFN1-xTB, GFN2-xTB
-===================================================
+---------------------------------------------------
 :class:`~xnn.sqmnn.models.GFN0`, :class:`~xnn.sqmnn.models.GFN1` and
 :class:`~xnn.sqmnn.models.GFN2` are the extended tight-binding methods of
 Grimme and coworkers. They reproduce the xtb program for molecules with
@@ -1491,8 +1555,9 @@ elements up to radon. The methods are described in these papers:
   ``parameter_text()``.
 - Hessians are exact, see :ref:`howto-hessians`.
 
+
 Density-functional tight binding: DFTB1, DFTB2, DFTB3
-=====================================================
+-----------------------------------------------------
 :class:`~xnn.sqmnn.models.DFTB1`, :class:`~xnn.sqmnn.models.DFTB2` and
 :class:`~xnn.sqmnn.models.DFTB3` are the density-functional tight-binding
 methods of the DFTB+ program (`Hourahine et al., J. Chem. Phys. 152, 124101
@@ -1534,8 +1599,9 @@ cells.
   use. They are licensed CC BY-SA 4.0. Cite the papers named in each set's
   README.
 
+
 Orthogonalization-corrected methods: OM2, OM3, ODM2, ODM3
-=========================================================
+---------------------------------------------------------
 :class:`~xnn.sqmnn.models.OM2`, :class:`~xnn.sqmnn.models.OM3`,
 :class:`~xnn.sqmnn.models.ODM2` and :class:`~xnn.sqmnn.models.ODM3` are NDDO
 methods with orthogonalization corrections and effective core potentials. They
@@ -1579,6 +1645,7 @@ cover molecules of H, C, N, O and F.
 - ODM2 and ODM3 treat the atomization energy as a value at 0 K without
   zero-point energy. Their heats of formation would need zero-point and
   thermal corrections, which xnn does not add.
+
 
 Add-ons for any model
 =====================
