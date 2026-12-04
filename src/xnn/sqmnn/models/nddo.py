@@ -323,10 +323,12 @@ class ColdStartSCF:
 
     def _cold_scf(self, layout: Layout, H: Tensor, W1: Tensor, W2: Tensor, n_alpha: Tensor, n_beta: Tensor,
                   uhf: bool, open_shell: Tensor, guess: Tensor, bond_order: Optional[BondOrder] = None,
-                  graph_cache=None, graph_key: tuple = ()):
+                  graph_cache=None, graph_key: tuple = (), restart_key: Optional[tuple] = None):
         """The SCF of a cold start: the first of :attr:`scf_starts`, the others for the structures that need them
         (:func:`~.scf.restart_mask`; ``open_shell`` marks the open shells), then any :attr:`search_starts`; per
-        structure the lowest solution."""
+        structure the lowest solution. The further starts run on the structures without the ghost atoms of a
+        bucket, a layout that their graphs keep: ``restart_key`` identifies it (the batch composition; by default
+        ``graph_key``, which does where the batch is not a bucket)."""
         def start(lay, h, w1, w2, na, nb, g, bo, kt, steps, cache, key, spin=None, schedule=None):
             return run_scf(lay, h, w1, w2, na, nb, uhf, g, self.max_iter, self.tol_density, self.tol_energy,
                            smearing=kt, smear_steps=steps, spin_guess=spin, graph_cache=cache, graph_key=key,
@@ -351,7 +353,8 @@ class ColdStartSCF:
                 cache, key = None, ()
                 host = False
                 if graph_cache is not None:
-                    cache, key = graph_cache, graph_key + ("restarts",) + tuple(idx.tolist())
+                    base = graph_key if restart_key is None else restart_key
+                    cache, key = graph_cache, base + ("restarts",) + tuple(idx.tolist())
                 else:
                     host = _host_restarts(H, int(rep.numel()))
                 if host:
@@ -1266,7 +1269,7 @@ class NDDO(ColdStartSCF, InteratomicPotential):
                     result = put_structures(empty_result(n_struct, r) if result is None else result, r, idx)
             else:
                 result = self._cold_scf(layout, H, W1, W2, n_alpha, n_beta, uhf, open_shell, guess, bo_scf,
-                                        self._graph_cache(), graph_key)
+                                        self._graph_cache(), graph_key, key)
         self.last_scf = result
         if self.reuse_density:
             self._warm.pop(key, None)
