@@ -1503,7 +1503,8 @@ def angle_t0(t, c, a, b):
         return 118.5, f
     if zc in (50, 82) and hc == 2:
         return 90.0, f
-    if zc == 8 and is_pi(t, c) and len(t.nb[c]) == 2:
+    # an O between two pi atoms opens to 109 even outside the pi system (vinyl trioxides, 1,2,3-trioxoles)
+    if zc == 8 and len(t.nb[c]) == 2 and (is_pi(t, c) or (is_pi(t, a) and is_pi(t, b))):
         return {3: 82.0, 4: 96.0}.get(ring_()) or (109.0 if is_pi(t, a) and is_pi(t, b) else 104.5), f
     if zc == 7 and hc == 3 and zab != (1, 1) and any(is_pi(t, v) for v in (a, b)):
         return {3: 82.0, 4: 96.0}.get(ring_(), 113.0), (f if sp else f * (1.0 - 0.70 * (t.bo(c, a) + t.bo(c, b))))
@@ -1793,14 +1794,15 @@ def torsion_rows(t):
             continue
         cz = tuple(sorted(CONGENER.get(z[c], z[c]) for c in (j, k)))
         ring = inring = t.ring(j, k, tors=True)
+        pipi = is_pi(t, j) and is_pi(t, k) and t.pisys[j] == t.pisys[k] and (min(j, k), max(j, k)) in t.P
+        # a pi bond between sp3 atoms (amide N included): open-chain form scaled by g(P), in rings too
+        pi3 = pipi and t.hyb[j] in (3, -3) and t.hyb[k] in (3, -3)
+        pipi = pipi and not pi3
         # larger rings, and bonds between two saturated equal heteroatoms (O-O, N-N, S-S, P-P), take the open-chain
         # forms (without the extra one-fold term inside a ring)
-        if ring > 6 or (cz in TORS_NP and (cz[0] == cz[1] or t.hyb[j] == t.hyb[k] == 3)
-                        and not (is_pi(t, j) or is_pi(t, k))):
+        if ring > 6 or pi3 or (cz in TORS_NP and (cz[0] == cz[1] or t.hyb[j] == t.hyb[k] == 3)
+                               and not (is_pi(t, j) or is_pi(t, k))):
             ring = 0
-        pipi = is_pi(t, j) and is_pi(t, k) and t.pisys[j] == t.pisys[k] and (min(j, k), max(j, k)) in t.P
-        pi3 = pipi and t.hyb[j] == t.hyb[k] == 3  # a pi bond between sp3 atoms: open-chain form scaled by g(P)
-        pipi = pipi and not pi3
         for i in t.lig[j]:
             for l in t.lig[k]:
                 if _holds((j, k), i) or _holds((j, k), l) or _same(i, l):
@@ -1851,7 +1853,7 @@ def torsion_rows(t):
                         p0 = 0.0 if 3 <= inring <= 6 else 180.0  # in a ring the one-fold term has its minimum at 0
                         out.append((i, j, k, l, 1, p0, 0.2 * base / PAIR_P.get(cz, 1.0)))
                     continue
-                if tpi(t, j) or tpi(t, k):
+                if (tpi(t, j) or tpi(t, k)) and not pi3:  # a pi bond between sp3 atoms takes the open-chain form
                     a, b = (j, k) if tpi(t, j) else (k, j)
                     za, zb = z[a], z[b]
                     if za == 6 and zb == 6:
@@ -1880,6 +1882,9 @@ def torsion_rows(t):
                         if extra_ok(t, i, j, k, l, cz, s5):
                             extra.append(len(out))
                             out.append((i, j, k, l, 1, 180.0, extra_n1(cz, t.hyb[j] == t.hyb[k] == 3) * base))
+                        continue
+                    elif za in (7, 8) and zb == 8 and t.hyb[b] == 3:  # in a ring: the same form, no one-fold term
+                        out.append((i, j, k, l, *TORS_NP[cz], base))
                         continue
                     elif za == 8 and zb in (15, 33) and t.hyb[b] == 3 and not ring:  # aryl and enol phosphate esters
                         out.append((i, j, k, l, *TORS_NP[cz], base))
