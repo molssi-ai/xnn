@@ -846,7 +846,8 @@ def evaluate_on_graph(term: nn.Module, data: AtomicGraph) -> Dict[str, Tensor]:
 
     Fills in an all-zero cell / periodicity for molecular batches, reads
     ``data.total_charge`` when present (zeros otherwise) and adds
-    ``"energy"`` ``(B,)`` to the keys the term returns.
+    ``"energy"`` ``(B,)`` to the keys the term returns (summed in float64, or
+    in the dtype of the per-atom energies when the term's ``pure_float32`` is on).
 
     Parameters
     ----------
@@ -874,7 +875,8 @@ def evaluate_on_graph(term: nn.Module, data: AtomicGraph) -> Dict[str, Tensor]:
         charge = torch.zeros(b, dtype=dtype, device=device)
     out = term.evaluate(data.atomic_numbers, pos, data.edge_index,
                         data.edge_vectors(), data.batch, b, cell, pbc, charge.to(dtype))
-    out["energy"] = structure_sum(out["node_energy"], data.batch, b)
+    out["energy"] = structure_sum(out["node_energy"], data.batch, b,
+                                  keep_dtype=bool(getattr(term, "pure_float32", False)))
     return out
 
 

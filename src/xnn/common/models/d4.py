@@ -94,6 +94,7 @@ import torch
 from torch import Tensor, nn
 
 from . import cpu_extension
+from .constants import ExactFloat64Constants, register_constant
 from .dispersion import (
     BOHR,
     HARTREE,
@@ -263,7 +264,7 @@ def c6_matrix(alpha_iw: Tensor) -> Tensor:
     return (3.0 / math.pi) * (alpha_iw * w) @ alpha_iw.T
 
 
-class DFTD4(nn.Module, FastPathModule):
+class DFTD4(ExactFloat64Constants, nn.Module, FastPathModule):
     """The D4 dispersion model as a TorchScript-compatible energy evaluator.
 
     Holds the damping parameters, the model constants and the reference
@@ -375,6 +376,15 @@ class DFTD4(nn.Module, FastPathModule):
         this module needs.
     regime : str
         The requested regime (``"auto"``, ``"dense"`` or ``"large"``).
+    pure_float32 : bool
+        Compute every step in the input dtype (see
+        :func:`~xnn.common.models.base.set_pure_float32`): in a float32 term
+        the EEQ solve is then refined with float32 residuals (a direct LU
+        solve, relative residual near 1.2e-7; the conjugate gradients of the
+        large regime stop at a relative residual of 1.2e-5, or 1e-6 on the
+        fast path and with the EEQ reuse, as without the option), the energies
+        are summed in float32 and the optional C++ kernels (float64) are left
+        to the float32 paths.
     """
 
     bohr: float
@@ -412,6 +422,10 @@ class DFTD4(nn.Module, FastPathModule):
     auto_large_periodic: int
     auto_large_molecular: int
     fast_active: bool
+    pure_float32: bool
+
+    # the exact float64 values of the constants serve casts of the eager module only
+    __jit_ignored_attributes__ = ["_exact_constants"]
 
     def __init__(self, s6: float = 1.0, s8: float = 1.20065498,
                  a1: float = 0.40085597, a2: float = 5.02928789,
@@ -433,6 +447,7 @@ class DFTD4(nn.Module, FastPathModule):
         # the fast paths (dispersion_fast) are chosen per evaluation by the
         # owning DispersionCorrection; off here, and always under TorchScript
         self.fast_active = False
+        self.pure_float32 = False
         regime = str(regime).lower()
         if regime not in REGIMES:
             raise ValueError(f"regime must be one of {REGIMES}, got {regime!r}")
@@ -476,19 +491,16 @@ class DFTD4(nn.Module, FastPathModule):
         self.tail_correction = bool(tail_correction)
         # Gauss-Legendre rule on [-1, 1] for the tail integrals
         gl_x, gl_w = np.polynomial.legendre.leggauss(48)
-        self.register_buffer("gl_x", torch.tensor(gl_x, dtype=torch.get_default_dtype()),
-                             persistent=False)
-        self.register_buffer("gl_w", torch.tensor(gl_w, dtype=torch.get_default_dtype()),
-                             persistent=False)
+        # the constants and reference tables stay exact when a float32 build is cast to float64
+        register_constant(self, "gl_x", gl_x, persistent=False)
+        register_constant(self, "gl_w", gl_w, persistent=False)
 
-        dt = torch.get_default_dtype()
         for name, value in [("s6", s6), ("s8", s8), ("a1", a1), ("a2", a2),
                             ("s9", s9)]:
-            t = torch.tensor(float(value), dtype=dt)
             if trainable:
-                setattr(self, name, nn.Parameter(t))
+                setattr(self, name, nn.Parameter(torch.tensor(float(value), dtype=torch.get_default_dtype())))
             else:
-                self.register_buffer(name, t)
+                register_constant(self, name, float(value))
 
         ref = _load_reference()
         if reference_charges not in ("eeq", "gfn2"):
@@ -497,36 +509,26 @@ class DFTD4(nn.Module, FastPathModule):
         if reference_charges == "gfn2":
             ref = dict(ref, refq=ref["refq_gfn2"], refh=ref["refh_gfn2"])
         # element tables, index = atomic number (row 0 unused)
-        self.register_buffer("rcov", torch.tensor(
-            4.0 / 3.0 * ref["covalent_radius_aa"] / BOHR, dtype=dt), persistent=False)
-        self.register_buffer("en", torch.tensor(ref["pauling_en"], dtype=dt),
-                             persistent=False)
-        self.register_buffer("zeff", torch.tensor(ref["zeff"], dtype=dt),
-                             persistent=False)
-        self.register_buffer("hardness", torch.tensor(ref["hardness"], dtype=dt),
-                             persistent=False)
+        register_constant(self, "rcov", 4.0 / 3.0 * ref["covalent_radius_aa"] / BOHR, persistent=False)
+        register_constant(self, "en", ref["pauling_en"], persistent=False)
+        register_constant(self, "zeff", ref["zeff"], persistent=False)
+        register_constant(self, "hardness", ref["hardness"], persistent=False)
         z = np.arange(ref["r4r2_raw"].shape[0], dtype=np.float64)
-        self.register_buffer("r4r2", torch.tensor(
-            np.sqrt(0.5 * ref["r4r2_raw"] * np.sqrt(z)), dtype=dt), persistent=False)
+        register_constant(self, "r4r2", np.sqrt(0.5 * ref["r4r2_raw"] * np.sqrt(z)), persistent=False)
         for key in ("eeq_chi", "eeq_eta", "eeq_kcnchi", "eeq_rad"):
-            self.register_buffer(key, torch.tensor(
-                np.nan_to_num(ref[key], nan=0.0), dtype=dt), persistent=False)
+            register_constant(self, key, np.nan_to_num(ref[key], nan=0.0), persistent=False)
         # reference systems: (7, 119) tables, 7 = max references per element
         self.register_buffer("nref", torch.tensor(ref["nref"], dtype=torch.long),
                              persistent=False)
         self.register_buffer("ngw", torch.tensor(ref["ngw"], dtype=torch.long),
                              persistent=False)
         self.max_ngw = int(ref["ngw"].max())
-        self.register_buffer("refcn", torch.tensor(ref["refcn"], dtype=dt),
-                             persistent=False)
-        self.register_buffer("refq", torch.tensor(ref["refq"], dtype=dt),
-                             persistent=False)
+        register_constant(self, "refcn", ref["refcn"], persistent=False)
+        register_constant(self, "refq", ref["refq"], persistent=False)
         # charge-scaled, partitioned reference polarizabilities (paper eq 5)
         alpha = self._reference_polarizabilities(ref)
-        self.register_buffer("refalpha", torch.tensor(alpha, dtype=dt),
-                             persistent=False)
-        self.register_buffer("cp_weights", torch.tensor(_CP_WEIGHTS, dtype=dt),
-                             persistent=False)
+        register_constant(self, "refalpha", alpha, persistent=False)
+        register_constant(self, "cp_weights", _CP_WEIGHTS, persistent=False)
 
     # setup
     def _reference_polarizabilities(self, ref: dict) -> np.ndarray:
@@ -714,9 +716,10 @@ class DFTD4(nn.Module, FastPathModule):
         rhs = torch.cat([x, total_charge.reshape(1).to(pos.dtype)]).unsqueeze(1)
         if pos.dtype == torch.float32:
             # one LU factor of the detached matrix, one float64-residual
-            # refinement round, derivatives through the residual (O(N^2) backward)
+            # refinement round (float32 residuals with pure_float32), derivatives
+            # through the residual (O(N^2) backward)
             lu, pivots = torch.linalg.lu_factor(full.detach())
-            sol = lu_solve_implicit(lu, pivots, full, rhs, 1)
+            sol = lu_solve_implicit(lu, pivots, full, rhs, 1, self.pure_float32)
         else:
             # the plain LAPACK solution, bit-exact against dftd4
             sol = torch.linalg.solve(full, rhs)
@@ -738,7 +741,10 @@ class DFTD4(nn.Module, FastPathModule):
     def cpu_kernels_apply(self, n_atoms: int) -> bool:
         """Whether the C++ kernels of :mod:`~xnn.common.models.dispersion_fast.cpu` evaluate the
         two- and three-body terms on a CPU: they build, no parameter is trained and, with a
-        three-body term, the structure fits their dense C6 arrays."""
+        three-body term, the structure fits their dense C6 arrays. They compute in float64, so a
+        pure float32 term leaves them out."""
+        if self.pure_float32 and self.rcov.dtype == torch.float32:
+            return False
         if not cpu_extension.enabled():
             return False
         from .dispersion_fast import cpu
@@ -898,13 +904,15 @@ class DFTD4(nn.Module, FastPathModule):
             if fast:
                 system = FastEEQSystem(diag, rad, pos, edge_index, edge_vec, alpha, gvec, gfac,
                                        grid, solver=self.eeq_solver, reuse=reuse,
-                                       signature=signature, cell=cell)
+                                       signature=signature, cell=cell, keep_dtype=self.pure_float32)
             else:
                 system = EEQSystem(diag, rad, pos, edge_index, edge_vec, alpha, gvec, gfac, grid,
-                                   solver=self.eeq_solver, reuse=reuse, signature=signature)
+                                   solver=self.eeq_solver, reuse=reuse, signature=signature,
+                                   keep_dtype=self.pure_float32)
             return eeq_charges_large(system, pos, edge_vec, rad, diag, x, total_charge, cell)
         system = (FastEEQSystem if fast else EEQSystem)(diag, rad, pos, solver=self.eeq_solver,
-                                                        reuse=reuse, signature=signature)
+                                                        reuse=reuse, signature=signature,
+                                                        keep_dtype=self.pure_float32)
         return eeq_charges_large(system, pos, None, rad, diag, x, total_charge)
 
     @torch.jit.unused
@@ -1129,7 +1137,7 @@ class DFTD4(nn.Module, FastPathModule):
         Tensor
             Shape ``(N,)``.
         """
-        vol = torch.det(cell).abs()
+        vol = cell_volume(cell)
         n_el = self.r4r2.shape[0]
         per_element = torch.zeros((n_el, alpha_iw.shape[1]), dtype=alpha_iw.dtype,
                                   device=alpha_iw.device).index_add(0, z, alpha_iw)
@@ -1298,9 +1306,9 @@ class DFTD4(nn.Module, FastPathModule):
             node_energy = node_energy + e3
         return {
             "node_energy": node_energy * self.hartree,
-            "energy_2body": structure_sum(e2, batch, num_graphs) * self.hartree,
-            "energy_3body": structure_sum(e3, batch, num_graphs) * self.hartree,
-            "energy_tail": structure_sum(e_tail, batch, num_graphs) * self.hartree,
+            "energy_2body": structure_sum(e2, batch, num_graphs, self.pure_float32) * self.hartree,
+            "energy_3body": structure_sum(e3, batch, num_graphs, self.pure_float32) * self.hartree,
+            "energy_tail": structure_sum(e_tail, batch, num_graphs, self.pure_float32) * self.hartree,
             "coordination_numbers": cn_d4,
             "charges": q,
             "polarizabilities": alpha_iw[:, 0],

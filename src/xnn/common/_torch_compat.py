@@ -37,3 +37,38 @@ def allow_e3nn_constants() -> None:
         add_safe_globals([slice])
     except Exception:  # pragma: no cover - never worth failing an import over
         pass
+
+
+def e3nn_shape_scratch() -> None:
+    """Give the shape scratch of e3nn's generated tensor products a fixed dtype.
+
+    The forward functions e3nn generates (tensor products, ``o3.Linear``) make
+    a 0-dim ``torch.empty((), device="cpu")`` and expand it to find broadcast
+    shapes. Made without a dtype, it takes the default dtype, so under a
+    float64 default a float32 model makes float64 tensors (no arithmetic, but
+    a pure float32 model would not be pure). The shim gives that tensor the
+    bool dtype in each graph before e3nn registers or scripts it; the shapes
+    are the same. A no-op without e3nn, and safe to call more than once.
+    """
+    try:
+        from e3nn.util.codegen import CodeGenMixin
+    except ImportError:  # pragma: no cover - e3nn is an optional dependency
+        return
+    register = getattr(CodeGenMixin, "_codegen_register", None)
+    if register is None or getattr(register, "_xnn_shape_scratch", False):
+        return
+
+    def _codegen_register(self, funcs):
+        for graphmod in funcs.values():
+            changed = False
+            for node in graphmod.graph.nodes:
+                if (node.op == "call_function" and node.target is torch.empty and node.args == ((),)
+                        and "dtype" not in node.kwargs):
+                    node.kwargs = {**node.kwargs, "dtype": torch.bool}
+                    changed = True
+            if changed:
+                graphmod.recompile()
+        return register(self, funcs)
+
+    _codegen_register._xnn_shape_scratch = True
+    CodeGenMixin._codegen_register = _codegen_register

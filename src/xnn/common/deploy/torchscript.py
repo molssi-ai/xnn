@@ -77,6 +77,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
+from ..models.base import is_pure_float32
 from ..models.charge_solve import bonded_fragments, charge_energy, solve_charges
 from ..models.fast import deactivate as deactivate_fast_paths
 from ..models.les import LATENT_CHARGE_PER_E
@@ -283,6 +284,8 @@ class _LatentEwaldHead(nn.Module):
         self.charge_weight = (les.charge_weight if les.charge_weight is not None
                               else nn.Linear(1, 1))
         self.charge_solve = bool(les.charge_solve)
+        # a pure float32 model solves its charges without the float64 refinement round
+        self.pure_float32 = bool(getattr(les, "pure_float32", False))
         self.use_hardness_table = les.hardness_table is not None
         self.hardness_table = (les.hardness_table if les.hardness_table is not None
                                else nn.Embedding(1, 1))
@@ -386,7 +389,7 @@ class _LatentEwaldHead(nn.Module):
                     raise ValueError("the formal ion charges of the fragments do not add up "
                                      "to the total_charge fixed at export")
                 target_t = targets * self.latent_unit
-            solved, _ = solve_charges(chi, hardness, gamma, target_t, frag)
+            solved, _ = solve_charges(chi, hardness, gamma, target_t, frag, keep_dtype=self.pure_float32)
             q = q.index_copy(1, channel, solved.unsqueeze(1))
             node_energy = node_energy + charge_energy(chi, hardness, solved)
         # the charge channel's energy is divided by the dielectric
@@ -706,6 +709,8 @@ class TorchScriptPotential(nn.Module):
                 break
         self.register_buffer("_dtype_probe",
                              torch.zeros(0, dtype=param_dtype))
+        # a pure float32 model sums its energies in float32 as well
+        self.pure_float32 = is_pure_float32(model)
 
     def _evaluate(self, pos: Tensor, atomic_numbers: Tensor,
                   edge_index: Tensor, cell_shifts: Tensor, cell: Tensor,
@@ -777,13 +782,14 @@ class TorchScriptPotential(nn.Module):
         features = out[0]
         node_energy = out[1]
         model_charges = out[2]
-        energy_sr = node_energy.sum(dtype=torch.float64)
+        sum_dtype = dtype if self.pure_float32 else torch.float64
+        energy_sr = node_energy.sum(dtype=sum_dtype)
         node_lr, charges, les_charges, les_dipole = self.lr(
             features, atomic_numbers, p_s, cell_s, pbc, edge_index, edge_vec)
         node_disp, eeq = self.disp(features, atomic_numbers, p_s, cell_s, pbc,
                                    edge_index, edge_vec)
-        energy_lr = node_lr.sum(dtype=torch.float64)
-        energy_disp = node_disp.sum(dtype=torch.float64)
+        energy_lr = node_lr.sum(dtype=sum_dtype)
+        energy_disp = node_disp.sum(dtype=sum_dtype)
         energy = energy_sr + energy_lr + energy_disp
 
         # allow_unused: a purely reference-energy model has no position or

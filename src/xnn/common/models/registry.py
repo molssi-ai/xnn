@@ -100,6 +100,8 @@ def build_model(cfg):
         ``True`` for the defaults) wraps it with the Latent Ewald Summation
         long-range term. Dispersion is applied before LES, so LES sees the
         D4-corrected model's features (they are passed through unchanged).
+        ``"pure_float32"`` computes every step of a float32 model in float32
+        (see :func:`~xnn.common.models.base.set_pure_float32`).
         Options of ``cfg.extra`` that the build does not use are ignored with
         an :class:`~xnn.common.config.options.IgnoredOptionWarning`.
 
@@ -116,7 +118,7 @@ def build_model(cfg):
 FINETUNE_KEYS = ("pretrained", "head", "dtype", "heads", "lora")
 #: The keys a config with ``pretrained`` may set besides those (everything else
 #: comes from the checkpoint).
-_PRETRAINED_OVERRIDES = ("heads", "lora", "atomic_energies", "dispersion", "long_range")
+_PRETRAINED_OVERRIDES = ("heads", "lora", "atomic_energies", "dispersion", "long_range", "pure_float32")
 _WRAPPER_KEYS = ("dispersion", "long_range")
 
 
@@ -138,7 +140,7 @@ def prepare_model(cfg):
     ``cfg.cutoff`` must equal the checkpoint's (the data pipeline follows it),
     and the only other keys allowed beside the source are ``heads``,
     ``lora``, ``atomic_energies`` (new reference energies, applied after the
-    weights are loaded) and, when the checkpoint has none, ``dispersion`` /
+    weights are loaded), ``pure_float32`` and, when the checkpoint has none, ``dispersion`` /
     ``long_range``. A reference-energy marker (``atomic_energies:
     estimated`` / ``average``) needs data and is resolved by the
     :class:`~xnn.common.train.Trainer`; here it is an error.
@@ -182,6 +184,7 @@ def prepare_model(cfg):
         # adds on top are built here (_from_pretrained checks the other keys)
         model, cfg, new_wrappers = _from_pretrained(cfg)
         extra = dict(cfg.extra or {})
+        pure = extra.get("pure_float32")
     else:
         key = cfg.name.lower()
         if key not in _MODELS:
@@ -191,6 +194,7 @@ def prepare_model(cfg):
         built = copy.copy(cfg)
         built.extra = tracked
         model = _MODELS[key].from_config(built)
+        pure = tracked.get("pure_float32", False)
         cfg = copy.deepcopy(cfg)
         # the options given and the model's defaults for the others: the config
         # rebuilds this model whatever later versions choose as defaults
@@ -226,6 +230,9 @@ def prepare_model(cfg):
                     "model's electrostatics off to use LES instead.")
             opts = dict(new_wrappers[key]) if isinstance(new_wrappers[key], dict) else {}
             model = LatentEwald(model, **opts)
+    if pure is not None:
+        from .base import set_pure_float32
+        set_pure_float32(model, bool(pure))
     if tracked is not None:
         warn_ignored(f"model '{cfg.name}'", tracked.unread())
     return model, cfg

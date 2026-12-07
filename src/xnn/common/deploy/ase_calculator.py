@@ -14,6 +14,7 @@ import numpy as np
 import torch
 
 from ..data import structure_to_graph
+from ..models.base import is_pure_float32
 from ..models.hub.checkpoint import float_dtype
 
 try:
@@ -200,11 +201,13 @@ class XNNCalculator(Calculator):
         super().calculate(atoms, properties, system_changes)
         # positions and cell in float64 whatever the model's dtype (edge vectors
         # from float32 absolute coordinates lose accuracy with the box size);
-        # the model computes in its own dtype through graph.compute_dtype
+        # the model computes in its own dtype through graph.compute_dtype. A pure
+        # float32 model takes them in float32.
+        geo = self.dtype if is_pure_float32(self.model) else torch.float64
         struct = {
-            "pos": torch.as_tensor(np.asarray(atoms.get_positions()), dtype=torch.float64),
+            "pos": torch.as_tensor(np.asarray(atoms.get_positions()), dtype=geo),
             "atomic_numbers": np.asarray(atoms.get_atomic_numbers()),
-            "cell": (torch.as_tensor(np.asarray(atoms.get_cell()), dtype=torch.float64)
+            "cell": (torch.as_tensor(np.asarray(atoms.get_cell()), dtype=geo)
                      if atoms.pbc.any() else None),
             "pbc": np.asarray(atoms.pbc),
         }

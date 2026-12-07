@@ -530,7 +530,7 @@ def gather_rows(src: Tensor, index: Tensor) -> Tensor:
     return src.index_select(0, index)
 
 
-def structure_sum(src: Tensor, index: Tensor, dim_size: int) -> Tensor:
+def structure_sum(src: Tensor, index: Tensor, dim_size: int, keep_dtype: bool = False) -> Tensor:
     """Sum per-atom values into per-structure totals, accumulated in float64.
 
     A float32 total of tens of thousands of atoms is only good to its own
@@ -546,29 +546,34 @@ def structure_sum(src: Tensor, index: Tensor, dim_size: int) -> Tensor:
         Structure index of every atom, shape ``(N,)``.
     dim_size : int
         Number of structures.
+    keep_dtype : bool, optional
+        Sum in the dtype of ``src`` instead (a pure float32 model), by default
+        ``False``.
 
     Returns
     -------
     torch.Tensor
-        Float64 totals of shape ``(dim_size,)``.
+        Float64 totals of shape ``(dim_size,)``, or in the dtype of ``src``.
     """
+    dtype = src.dtype if keep_dtype else torch.float64
     if dim_size == 1:
         # one structure: a reduction, not every atom's atomic add into one address
-        return src.to(torch.float64).sum(0, keepdim=True)
-    out = torch.zeros(dim_size, dtype=torch.float64, device=src.device)
-    return out.index_add(0, index, src.to(torch.float64))
+        return src.to(dtype).sum(0, keepdim=True)
+    out = torch.zeros(dim_size, dtype=dtype, device=src.device)
+    return out.index_add(0, index, src.to(dtype))
 
 
-def structure_sums(src: Tensor, index: Tensor, dim_size: int) -> Tensor:
+def structure_sums(src: Tensor, index: Tensor, dim_size: int, keep_dtype: bool = False) -> Tensor:
     """:func:`structure_sum` of several per-atom rows at once: ``src`` ``(T, N)``
-    to float64 totals ``(T, dim_size)`` in one scatter (one cast, one zero
-    fill and one index add for every row instead of three launches per row).
+    to float64 totals ``(T, dim_size)`` (in the dtype of ``src`` with ``keep_dtype``) in one scatter
+    (one cast, one zero fill and one index add for every row instead of three launches per row).
     """
+    dtype = src.dtype if keep_dtype else torch.float64
     if dim_size == 1:
         # one structure: a reduction, not every atom's atomic adds into the same few addresses
-        return src.to(torch.float64).sum(1, keepdim=True)
-    out = torch.zeros(int(src.shape[0]), dim_size, dtype=torch.float64, device=src.device)
-    return out.index_add(1, index, src.to(torch.float64))
+        return src.to(dtype).sum(1, keepdim=True)
+    out = torch.zeros(int(src.shape[0]), dim_size, dtype=dtype, device=src.device)
+    return out.index_add(1, index, src.to(dtype))
 
 
 # the hooks of an active domain decomposition (see xnn.common.deploy.DomainParallel), set

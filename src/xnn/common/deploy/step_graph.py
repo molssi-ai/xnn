@@ -67,8 +67,9 @@ class StepGraph:
     an atom will pass half the skin within two more steps like the last; the
     pair list then still holds for the next step, and is built again at that
     step's positions while it replays, on a second stream: in an orthorhombic
-    cell the whole of it (a grid search), otherwise all but vesin's neighbor
-    list, found before the replay starts. A rebuild costs no second replay
+    cell the whole of it (a grid search, or every pair of a cell too small for
+    a grid), otherwise all but vesin's neighbor list, found before the replay
+    starts. A rebuild costs no second replay
     unless an atom moves further than predicted; a step evaluated again first
     takes its dipoles back out of the predictors.
 
@@ -99,8 +100,8 @@ class StepGraph:
     evaluated as without late checks (rebuilt, or with longer solves). A step
     that rebuilds the pair list takes the new list behind its replay and
     leaves its status to the next step too, when the list is found on the
-    device alone: a grid search, or with late checks every pair of a smaller
-    orthorhombic cell (each edge over the list's cutoff). A new list that does
+    device alone: a grid search, or every pair of a smaller orthorhombic cell
+    (each edge over the list's cutoff). A new list that does
     not hold (an atom wrapped back into the cell, more pairs than the plan
     holds) is built again in full by the next step. A step at which an atom
     is wrapped back into the cell is only seen to fail after it returned, so
@@ -421,12 +422,12 @@ class StepGraph:
         return half
 
     def _search(self) -> Optional[tuple]:
-        """The edges and cells per axis of the staged search on the device: :func:`cell_grid`, or with late
-        checks the edges of a smaller cell searched without a grid (no cells, :func:`small_cell`); ``None``
-        when vesin finds the pairs."""
+        """The edges and cells per axis of the staged search on the device: :func:`cell_grid`, or the edges
+        of a smaller cell searched without a grid (no cells, :func:`small_cell`); ``None`` when vesin finds the
+        pairs."""
         cut = self.cutoff + self.skin
         grid = cell_grid(self.pos, cut, *self._box())
-        if grid is None and self.late_checks:
+        if grid is None:
             edges = small_cell(self.pos, cut, *self._box())
             grid = None if edges is None else (edges, None)
         return grid
@@ -578,17 +579,19 @@ class StepGraph:
         return out
 
     def _status(self, jump: Optional[Tensor]) -> Tensor:
-        """The status of the replayed step as one float64 tensor on the device: the rebuild flags, the
-        convergence, the iterations needed, a jump when the pairs were staged, and the cell test."""
+        """The status of the replayed step as one tensor on the device, in the dtype of the iteration counts
+        (float64, or float32 for a pure float32 model; both hold these small integers exactly): the rebuild
+        flags, the convergence, the iterations needed, a jump when the pairs were staged, and the cell test."""
+        dtype = self.plan.needed.dtype
         if self.status is not None:
-            status = self.status if jump is None else torch.cat([self.status, jump.reshape(1).to(torch.float64)])
+            status = self.status if jump is None else torch.cat([self.status, jump.reshape(1).to(dtype)])
         else:
             flags = [self.flag, self.due, self.plan.converged]
-            status = torch.cat([torch.stack(flags).to(torch.float64), self.plan.needed]
-                               + ([] if jump is None else [jump.reshape(1).to(torch.float64)]))
+            status = torch.cat([torch.stack(flags).to(dtype), self.plan.needed]
+                               + ([] if jump is None else [jump.reshape(1).to(dtype)]))
         if self.shift_bound is not None:
             # the cell has changed since the pair list: the test that counts the images' move too
-            status = torch.cat([status, self._cell_outdated().reshape(1).to(torch.float64)])
+            status = torch.cat([status, self._cell_outdated().reshape(1).to(dtype)])
         return status
 
     def _queue(self, status: Tensor, jumps: bool = False) -> None:

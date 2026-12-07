@@ -41,14 +41,14 @@ from .d3_direct import (
 from .d3_direct import dense_applies as _dense_applies
 
 
-def _eeq_solve(lu: Tensor, piv: Tensor, full: Tensor, rhs: Tensor) -> Tensor:
+def _eeq_solve(lu: Tensor, piv: Tensor, full: Tensor, rhs: Tensor, keep_dtype: bool = False) -> Tensor:
     """A solve of the EEQ system ``full`` (factor ``lu, piv``) as the reference makes it: the LU solution in float64,
-    and in float32 the solution refined with float64 residuals (:func:`~xnn.common.models.eeq.lu_solve_implicit`),
-    without which the charges of a few hundred atoms drift by 1e-4 e. The system is symmetric, so the adjoint
-    solves take the same factor."""
+    and in float32 the solution refined with float64 residuals (:func:`~xnn.common.models.eeq.lu_solve_implicit`;
+    float32 residuals with ``keep_dtype``), without which the charges of a few hundred atoms drift by 1e-4 e. The
+    system is symmetric, so the adjoint solves take the same factor."""
     if full.dtype == torch.float32:
         from ..eeq import lu_solve_implicit
-        return lu_solve_implicit(lu, piv, full, rhs, 1)
+        return lu_solve_implicit(lu, piv, full, rhs, 1, keep_dtype)
     return torch.linalg.lu_solve(lu, piv, rhs)
 
 #: Most atoms of a molecule for the dense path (every pair and triangle of atoms in one compiled call).
@@ -143,10 +143,11 @@ def _large_charges(term, z: Tensor, pos: Tensor, vec: Tensor, in_eeq: Tensor, ed
         alpha = ewald_alpha(term.cutoff_eeq / b)
         grid, gvec, gfac = reciprocal_vectors(cell, alpha)
         diag = diag - 2.0 * alpha / math.sqrt(math.pi)
-        system = EEQSystem(diag, rad, pm, local_edges, vec[sel], alpha, gvec, gfac, grid, solver=term.eeq_solver)
+        system = EEQSystem(diag, rad, pm, local_edges, vec[sel], alpha, gvec, gfac, grid, solver=term.eeq_solver,
+                           keep_dtype=term.pure_float32)
     else:
         sel, local_edges = None, None
-        system = EEQSystem(diag, rad, pm, solver=term.eeq_solver)
+        system = EEQSystem(diag, rad, pm, solver=term.eeq_solver, keep_dtype=term.pure_float32)
     xm = x[members]
     q0, mu0 = system.solve_augmented(xm, total, "charges")
     dq, dmu = system.solve_augmented(xm - system.matvec(q0) - mu0, total - q0.sum(), "residual")
@@ -219,7 +220,7 @@ def d4_direct(term, data):
         full[m, :m] = 1.0
         lu, piv = torch.linalg.lu_factor(full)
         rhs = torch.cat([x[members], qtot[g].reshape(1)]).unsqueeze(1)
-        q[members] = _eeq_solve(lu, piv, full, rhs)[:m, 0]
+        q[members] = _eeq_solve(lu, piv, full, rhs, term.pure_float32)[:m, 0]
         systems.append((g, members, periodic, "dense", (lu, piv, full, leaves + (a_graph,) if periodic else None)))
     neutral = float(term.s9) != 0.0
     alpha, dacn, daq, alpha0, dalpha0 = _alpha(term, z, cn, q, neutral)
@@ -294,7 +295,8 @@ def d4_direct(term, data):
                 lam, _ = system.solve_augmented(gq[members], gq.new_zeros(()), "adjoint")
         else:
             lu, piv, full, leaves = payload
-            lam = _eeq_solve(lu, piv, full, torch.cat([gq[members], gq.new_zeros(1)]).unsqueeze(1))[:m, 0]
+            lam = _eeq_solve(lu, piv, full, torch.cat([gq[members], gq.new_zeros(1)]).unsqueeze(1),
+                             term.pure_float32)[:m, 0]
         c = cn_eeq[members]
         sc = torch.sqrt(c + term.eeq_cn_reg)
         graw[members] = lam * term.eeq_kcnchi[z[members]] * (1.0 / sc - c / (2.0 * sc ** 3)) * dcap[members]
@@ -378,12 +380,14 @@ class _Setting(NamedTuple):
     width_pair: float
     cutoff_triple: float
     width_triple: float
+    keep_dtype: bool
 
 
 #: The term's tensors and plain attributes behind the dense path's setting and tables.
 _TENSORS = ("s6", "s8", "s9", "a1", "a2", "rcov", "en", "r4r2", "eeq_chi", "eeq_kcnchi", "eeq_eta", "eeq_rad", "zeff",
             "hardness", "refcn", "refq")
-_PLAIN = ("cutoff_cn", "cutoff_eeq_cn", "cutoff_pair", "switch_width_pair", "cutoff_triple", "switch_width_triple")
+_PLAIN = ("cutoff_cn", "cutoff_eeq_cn", "cutoff_pair", "switch_width_pair", "cutoff_triple", "switch_width_triple",
+          "pure_float32")
 
 
 def _setting(term) -> _Setting:
@@ -392,7 +396,7 @@ def _setting(term) -> _Setting:
                                                         "eeq_cn_max", "eeq_cn_reg", "wf", "ga", "gc")),
                     int(term.max_ngw), float(b), float(term.hartree), term.cutoff_cn / b, term.cutoff_eeq_cn / b,
                     term.cutoff_pair / b, term.switch_width_pair / b, term.cutoff_triple / b,
-                    term.switch_width_triple / b)
+                    term.switch_width_triple / b, bool(term.pure_float32))
 
 
 def _dense_terms(st: _Setting, pos: Tensor, edge_index: Tensor, z: Tensor, upper: Tensor, triples: Optional[Tensor],
@@ -448,7 +452,7 @@ def _dense_terms(st: _Setting, pos: Tensor, edge_index: Tensor, z: Tensor, upper
             .index_put((own, own), eeq_eta[z] + math.sqrt(2.0 / math.pi) / eeq_rad[z])
             .index_put((own, n + batch), torch.ones_like(x)).index_put((n + batch, own), torch.ones_like(x)))
     lu, piv = torch.linalg.lu_factor(full)
-    q = _eeq_solve(lu, piv, full, torch.cat([x, qtot.to(dt)])[:, None])[:n, 0]
+    q = _eeq_solve(lu, piv, full, torch.cat([x, qtot.to(dt)])[:, None], st.keep_dtype)[:n, 0]
     alpha, dacn, daq, alpha0, dalpha0 = _alpha_of(refcn, ngw, nref, zeff, hardness, refq, refalpha, st.wf, st.ga,
                                                   st.gc, st.max_ngw, z, cn, q, st.s9 != 0.0)
     # two-body: the energy, its slope in the distance (h) and in each atom's polarizabilities
@@ -498,7 +502,7 @@ def _dense_terms(st: _Setting, pos: Tensor, edge_index: Tensor, z: Tensor, upper
         p3 = torch.where(in3, 0.5 * tri / torch.where(in3, c6n, torch.ones_like(c6n)), zero)
         gcn = gcn.index_add(0, i, p3 * dc6i).index_add(0, j, p3 * dc6j)
     # the charges: adjoint solve, the EEQ coordination numbers and the Coulomb matrix (dE = -lambda^T dA q)
-    lam = _eeq_solve(lu, piv, full, torch.cat([gq, gq.new_zeros(num_graphs)])[:, None])[:n, 0]
+    lam = _eeq_solve(lu, piv, full, torch.cat([gq, gq.new_zeros(num_graphs)])[:, None], st.keep_dtype)[:n, 0]
     graw = lam * eeq_kcnchi[z] * (1.0 / sc - cn_eeq / (2.0 * sc ** 3)) * dcap
     da = (2.0 * gam / math.sqrt(math.pi) * torch.exp(-gam * gam * r2) - erf_r / r) / r
     h = h - torch.where(same, (lam[i] * q[j] + lam[j] * q[i]) * da, zero)

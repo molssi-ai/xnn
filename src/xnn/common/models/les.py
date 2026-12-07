@@ -57,6 +57,7 @@ from .charge_solve import (
     ion_charge_table,
     solve_charges,
 )
+from .constants import register_constant, restore_exact
 from .dispersion import BOHR, HARTREE
 from .fast import AutoPolicy, FastPathModule
 from .ops import ATOMIC_MASSES, cell_volume, center_of_mass, scatter_sum
@@ -187,6 +188,10 @@ class EwaldSummation(nn.Module, FastPathModule):
     (``sqrt(2 pi * 14.3996) = 9.5118``) for energies in eV and distances in
     Angstrom; see :data:`LATENT_CHARGE_PER_E`.
     """
+
+    #: Compute every step in the input dtype (see :func:`~xnn.common.models.base.set_pure_float32`):
+    #: the fast reciprocal sum then forms its phase factors in the dtype of the positions, not float64.
+    pure_float32 = False
 
     def __init__(self, dl: float = 2.0, sigma: float = 1.0, exponent: int = 1,
                  remove_self_interaction: bool = False, method: str = "kspace",
@@ -374,7 +379,8 @@ class EwaldSummation(nn.Module, FastPathModule):
         over tabulated phase factors (:mod:`~xnn.common.models.reciprocal`)
         instead of ``(n, M)`` sines and cosines, in column blocks that are
         recomputed in the backward pass. Differentiable to every order that
-        :meth:`reciprocal` is.
+        :meth:`reciprocal` is. The phases are formed in float64, or in the
+        dtype of the positions with ``pure_float32``.
         """
         from .reciprocal import PhaseColumns, complex_dtype, structure_factors
         from .recompute import recompute
@@ -383,9 +389,10 @@ class EwaldSummation(nn.Module, FastPathModule):
         columns = PhaseColumns(grid)
         cdtype = complex_dtype(q.dtype)
         weights = self._kfac(k2)
+        keep_dtype = bool(self.pure_float32)
 
         def block(p: Tensor, v: Tensor, lat: Tensor, w: Tensor, c0: int, c1: int) -> Tensor:
-            theta = PhaseColumns.phases(p, lat)
+            theta = PhaseColumns.phases(p, lat, keep_dtype)
             sk = structure_factors(columns, columns.column_table(theta, c0, c1, cdtype),
                                    columns.axis_table(theta, cdtype), v)       # (c, C, n_m3)
             sk_sq = (sk.real.square() + sk.imag.square()).sum(1).to(v.dtype)
@@ -794,8 +801,8 @@ class LatentEwald(InteratomicPotential):
             raise ValueError(
                 f"dipole_origin must be 'com', 'centroid' or 'origin', got {dipole_origin!r}")
         self.dipole_origin = dipole_origin
-        self.register_buffer("masses", torch.tensor(ATOMIC_MASSES, dtype=torch.float64),
-                             persistent=False)
+        # in the dtype of the build (a float64 table would be gathered in float64 at every call)
+        register_constant(self, "masses", ATOMIC_MASSES, persistent=False)
         self.fragments = bool(fragments) and bool(charge_solve)
         self.bond_factor = float(bond_factor)
         if self.fragments:
@@ -813,6 +820,12 @@ class LatentEwald(InteratomicPotential):
         else:
             self.register_buffer("log_dielectric", log_eps)
         self.use_fast = "auto"
+
+    def _apply(self, fn, recurse=True):
+        # the mass table of a float32 build is exact again once the model is float64
+        out = super()._apply(fn, recurse)
+        restore_exact(self.masses, self.__dict__["_exact_constants"]["masses"])
+        return out
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
         # checkpoints written before the dielectric existed carry no
@@ -977,7 +990,10 @@ class LatentEwald(InteratomicPotential):
         One augmented solve per structure (:func:`~xnn.common.models.charge_solve.solve_charges`
         with the Coulomb matrix of its own kernel: the direct sum for a
         cluster, the reciprocal sum for a cell), with one constraint row per
-        structure or, with ``fragments``, per fragment.
+        structure or, with ``fragments``, per fragment. A float32 model
+        refines the solve with float64 residuals, or with ``pure_float32``
+        solves in float32 alone (a direct LU solve: no threshold, relative
+        residual near 1.2e-7).
 
         Returns
         -------
@@ -1014,7 +1030,8 @@ class LatentEwald(InteratomicPotential):
                 label = data.fragment_charges[idx].to(chi.dtype) if labeled else None
                 target = fragment_targets(frag_i, z[idx], self.ion_charges.to(chi.dtype),
                                           label, total) * LATENT_CHARGE_PER_E
-            q_i, mu_i = solve_charges(chi[idx], hardness[idx], gamma, target, frag_i)
+            q_i, mu_i = solve_charges(chi[idx], hardness[idx], gamma, target, frag_i,
+                                      keep_dtype=bool(self.pure_float32))
             solved = solved.index_copy(0, idx, q_i)
             mus.append(mu_i)
         q = q.clone()

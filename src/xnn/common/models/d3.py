@@ -89,6 +89,7 @@ import torch
 from torch import Tensor, nn
 
 from . import cpu_extension
+from .constants import ExactFloat64Constants, register_constant
 from .dispersion import (
     BOHR,
     HARTREE,
@@ -480,7 +481,7 @@ PBE0_D3ZERO = {"s6": 1.0, "s8": 0.928, "rs6": 1.287, "rs8": 1.0, "s9": 0.0, "alp
 _DAMPINGS = ("bj", "zero", "mzero", "op")
 
 
-class DFTD3(nn.Module, FastPathModule):
+class DFTD3(ExactFloat64Constants, nn.Module, FastPathModule):
     """The D3 dispersion model as a TorchScript-compatible energy evaluator.
 
     Holds the damping parameters, the model constants and the reference data
@@ -543,7 +544,15 @@ class DFTD3(nn.Module, FastPathModule):
         ``"node_features"`` (the coordination number and the homoatomic C6).
     references : str
         The selected set of reference systems.
+    pure_float32 : bool
+        Compute every step in the input dtype (see
+        :func:`~xnn.common.models.base.set_pure_float32`): the two- and
+        three-body energies of a float32 term are then summed in float32, and
+        the optional C++ kernels (float64) are left to the float32 paths.
     """
+
+    # the exact float64 values of the constants serve casts of the eager module only
+    __jit_ignored_attributes__ = ["_exact_constants"]
 
     bohr: float
     hartree: float
@@ -564,6 +573,7 @@ class DFTD3(nn.Module, FastPathModule):
     checkpoint_triplets: bool
     triplet_chunk: Optional[int]
     fast_active: bool
+    pure_float32: bool
 
     def __init__(self, damping: str = "bj", s6: float = 1.0, s8: Optional[float] = None,
                  s9: float = 0.0, a1: float = 0.4145, a2: float = 4.8593,
@@ -579,6 +589,7 @@ class DFTD3(nn.Module, FastPathModule):
         # the fast paths (dispersion_fast) are chosen per evaluation by the
         # owning DispersionCorrection; off here, and always under TorchScript
         self.fast_active = False
+        self.pure_float32 = False
         self.checkpoint_triplets = bool(checkpoint_triplets)
         self.triplet_chunk = triplet_chunk
         damping = damping.lower()
@@ -600,14 +611,13 @@ class DFTD3(nn.Module, FastPathModule):
         self.switch_width_triple = float(switch_width_triple)
         self.n_features = 2
 
-        dt = torch.get_default_dtype()
+        # the constants and reference tables stay exact when a float32 build is cast to float64
         for name, value in [("s6", s6), ("s8", s8), ("s9", s9), ("a1", a1), ("a2", a2),
                             ("rs6", rs6), ("rs8", rs8), ("bet", bet)]:
-            t = torch.tensor(float(value), dtype=dt)
             if trainable:
-                setattr(self, name, nn.Parameter(t))
+                setattr(self, name, nn.Parameter(torch.tensor(float(value), dtype=torch.get_default_dtype())))
             else:
-                self.register_buffer(name, t)
+                register_constant(self, name, float(value))
 
         references = str(references)          # YAML may deliver the year as an int
         if references not in REFERENCE_SETS:
@@ -615,18 +625,14 @@ class DFTD3(nn.Module, FastPathModule):
         self.references = references
         ref = _REFERENCE
         tab = reference_tables(references)
-        self.register_buffer("rcov", torch.tensor(
-            4.0 / 3.0 * ref["covalent_radius_aa"] / BOHR, dtype=dt), persistent=False)
+        register_constant(self, "rcov", 4.0 / 3.0 * ref["covalent_radius_aa"] / BOHR, persistent=False)
         zz = np.arange(ref["r4r2_raw"].shape[0], dtype=np.float64)
-        self.register_buffer("r4r2", torch.tensor(
-            np.sqrt(0.5 * ref["r4r2_raw"] * np.sqrt(zz)), dtype=dt), persistent=False)
-        self.register_buffer("rvdw", torch.tensor(ref["rvdw_aa"] / BOHR, dtype=dt),
-                             persistent=False)
+        register_constant(self, "r4r2", np.sqrt(0.5 * ref["r4r2_raw"] * np.sqrt(zz)), persistent=False)
+        register_constant(self, "rvdw", ref["rvdw_aa"] / BOHR, persistent=False)
         self.register_buffer("nref", torch.tensor(tab["nref"], dtype=torch.long),
                              persistent=False)
-        self.register_buffer("refcn", torch.tensor(tab["refcn"], dtype=dt),
-                             persistent=False)
-        self.register_buffer("c6ref", torch.tensor(tab["c6"], dtype=dt), persistent=False)
+        register_constant(self, "refcn", tab["refcn"], persistent=False)
+        register_constant(self, "c6ref", tab["c6"], persistent=False)
 
     # building blocks (atomic units; TorchScript-compatible)
     def coordination_numbers(self, z: Tensor, edge_index: Tensor, r: Tensor,
@@ -745,7 +751,10 @@ class DFTD3(nn.Module, FastPathModule):
     def cpu_kernels_apply(self, n_atoms: int) -> bool:
         """Whether the C++ kernels of :mod:`~xnn.common.models.dispersion_fast.cpu` evaluate
         this term on a CPU: they build, no parameter is trained and, with a three-body term, the
-        structure fits their dense C6 arrays."""
+        structure fits their dense C6 arrays. They compute in float64, so a pure float32 term
+        leaves them out."""
+        if self.pure_float32 and self.rcov.dtype == torch.float32:
+            return False
         if not cpu_extension.enabled():
             return False
         cpu = _d3_cpu()
@@ -762,8 +771,8 @@ class DFTD3(nn.Module, FastPathModule):
         node, e2, e3, features = _d3_cpu().evaluate_d3(self, z, edge_index, edge_vec, batch)
         return {
             "node_energy": node,
-            "energy_2body": structure_sum(e2, batch, num_graphs),
-            "energy_3body": structure_sum(e3, batch, num_graphs),
+            "energy_2body": structure_sum(e2, batch, num_graphs, self.pure_float32),
+            "energy_3body": structure_sum(e3, batch, num_graphs, self.pure_float32),
             "coordination_numbers": features[:, 0],
             "c6_matrix": torch.zeros((0, 0), dtype=edge_vec.dtype, device=edge_vec.device),
             "node_features": features,
@@ -946,8 +955,8 @@ class DFTD3(nn.Module, FastPathModule):
                                    torch.arange(n_atoms, device=z.device))
         return {
             "node_energy": node_energy * self.hartree,
-            "energy_2body": structure_sum(e2, batch, num_graphs) * self.hartree,
-            "energy_3body": structure_sum(e3, batch, num_graphs) * self.hartree,
+            "energy_2body": structure_sum(e2, batch, num_graphs, self.pure_float32) * self.hartree,
+            "energy_3body": structure_sum(e3, batch, num_graphs, self.pure_float32) * self.hartree,
             "coordination_numbers": cn,
             "c6_matrix": c6_mat,
             "node_features": torch.stack([cn, c6_self], dim=1),

@@ -30,7 +30,9 @@ builds is the one the sum needs.
 Every function returns the energy as a per-atom share (half of every pair
 term on each of its atoms, the reciprocal energy as ``q_i phi_i / 2``) so
 the callers' ``node_energy`` stays additive, and accumulates the pair and
-reciprocal sums in float64 whatever the dtype of the charges. Used by
+reciprocal sums in float64 whatever the dtype of the charges; with
+``keep_dtype`` every step runs in the dtype of the charges instead (a pure
+float32 model). Used by
 :class:`~xnn.gnn.models.aimnet2.AIMNet2`; the all-pairs enumeration also by
 :class:`~xnn.hybnn.models.bamboo.BAMBOO`, the reciprocal lattice also by the
 periodic EEQ charges of D4 (:mod:`~xnn.common.models.eeq`).
@@ -99,7 +101,7 @@ def dense_pairs(pos: Tensor, batch: Tensor) -> Tuple[Tensor, Tensor]:
 def coulomb_direct(charges: Tensor, pos: Tensor, batch: Tensor,
                    k_e: float = COULOMB_CONSTANT, num_graphs: int = 0,
                    damping_midpoint: float = 0.0, damping_steepness: float = 0.0,
-                   dense: bool = False) -> Tensor:
+                   dense: bool = False, keep_dtype: bool = False) -> Tensor:
     """Per-atom share of the all-pairs Coulomb energy of molecular structures.
 
     ``E_i = (k_e / 2) sum_{j != i} q_i q_j / r_ij`` over the atoms of the same
@@ -134,12 +136,17 @@ def coulomb_direct(charges: Tensor, pos: Tensor, batch: Tensor,
         Sum several structures over a masked ``(N, N)`` pair matrix
         (:func:`dense_pairs`) instead of a pair list, which reads no count
         back from the device (a captured evaluation), by default ``False``.
+    keep_dtype : bool, optional
+        Accumulate in the dtype of ``charges`` instead of float64, by default
+        ``False``.
 
     Returns
     -------
     Tensor
-        Per-atom energies ``(N,)`` in eV, float64.
+        Per-atom energies ``(N,)`` in eV, float64 (the dtype of ``charges``
+        with ``keep_dtype``).
     """
+    sum_dtype = charges.dtype if keep_dtype else torch.float64
     if num_graphs == 1:
         n = charges.shape[0]
         eye = torch.eye(n, dtype=charges.dtype, device=charges.device)
@@ -150,24 +157,24 @@ def coulomb_direct(charges: Tensor, pos: Tensor, batch: Tensor,
         pair = (0.5 * k_e) * (charges.unsqueeze(1) * charges.unsqueeze(0)) * (1.0 - eye) / r
         if damping_steepness > 0.0:
             pair = pair * torch.sigmoid(damping_steepness * (r - damping_midpoint))
-        return pair.to(torch.float64).sum(1)
+        return pair.to(sum_dtype).sum(1)
     if dense:
         r2, keep = dense_pairs(pos.to(charges.dtype), batch)
         r = torch.sqrt(r2)
         pair = (0.5 * k_e) * (charges.unsqueeze(1) * charges.unsqueeze(0)) / r
         if damping_steepness > 0.0:
             pair = pair * torch.sigmoid(damping_steepness * (r - damping_midpoint))
-        return torch.where(keep, pair, torch.zeros_like(pair)).to(torch.float64).sum(1)
+        return torch.where(keep, pair, torch.zeros_like(pair)).to(sum_dtype).sum(1)
     row, col = all_pairs(batch)
     r = torch.linalg.norm((gather_rows(pos, row) - gather_rows(pos, col)).to(charges.dtype), dim=-1)
     pair = 0.5 * k_e * gather_rows(charges, row) * gather_rows(charges, col) / r
     if damping_steepness > 0.0:
         pair = pair * torch.sigmoid(damping_steepness * (r - damping_midpoint))
-    return scatter_sum(pair.to(torch.float64), row, charges.shape[0])
+    return scatter_sum(pair.to(sum_dtype), row, charges.shape[0])
 
 
 def coulomb_dsf(charges: Tensor, edge_index: Tensor, r: Tensor, alpha: float,
-                cutoff: float, k_e: float = COULOMB_CONSTANT) -> Tensor:
+                cutoff: float, k_e: float = COULOMB_CONSTANT, keep_dtype: bool = False) -> Tensor:
     """Per-atom share of the damped shifted-force Coulomb energy over a neighbor list.
 
     Each pair within ``cutoff`` contributes ``q_i q_j phi(r)`` with the
@@ -196,12 +203,17 @@ def coulomb_dsf(charges: Tensor, edge_index: Tensor, r: Tensor, alpha: float,
         ignored, so the neighbor list may be longer.
     k_e : float, optional
         The Coulomb constant, by default :data:`COULOMB_CONSTANT`.
+    keep_dtype : bool, optional
+        Accumulate in the dtype of ``charges`` instead of float64, by default
+        ``False``.
 
     Returns
     -------
     Tensor
-        Per-atom energies ``(N,)`` in eV, float64.
+        Per-atom energies ``(N,)`` in eV, float64 (the dtype of ``charges``
+        with ``keep_dtype``).
     """
+    sum_dtype = charges.dtype if keep_dtype else torch.float64
     src, dst = edge_index[0], edge_index[1]
     erfc_rc = math.erfc(alpha * cutoff)
     shift = erfc_rc / cutoff
@@ -211,9 +223,9 @@ def coulomb_dsf(charges: Tensor, edge_index: Tensor, r: Tensor, alpha: float,
     phi = torch.erfc(alpha * r) / r - shift + (r - cutoff) * slope
     phi = torch.where(r < cutoff, phi, torch.zeros_like(phi))
     pair = 0.5 * k_e * charges[src] * charges[dst] * phi
-    node = scatter_sum(pair.to(torch.float64), dst, charges.shape[0])
+    node = scatter_sum(pair.to(sum_dtype), dst, charges.shape[0])
     self_coefficient = -(0.5 * shift + alpha / sqrt_pi)
-    return node + k_e * self_coefficient * charges.to(torch.float64) ** 2
+    return node + k_e * self_coefficient * charges.to(sum_dtype) ** 2
 
 
 def ewald_parameters(cutoff: float, accuracy: float) -> Tuple[float, float]:
@@ -277,7 +289,7 @@ def reciprocal_lattice(cell: Tensor, k_cutoff: float) -> Tuple[Tensor, Tensor, T
 
 
 def ewald_real(charges: Tensor, edge_index: Tensor, r: Tensor, alpha: float,
-               cutoff: float) -> Tensor:
+               cutoff: float, keep_dtype: bool = False) -> Tensor:
     """Per-atom share of the screened real-space sum ``sum q_i q_j erfc(alpha r) / r``.
 
     Parameters
@@ -292,42 +304,50 @@ def ewald_real(charges: Tensor, edge_index: Tensor, r: Tensor, alpha: float,
         Splitting parameter.
     cutoff : float
         Pairs at or beyond it are ignored.
+    keep_dtype : bool, optional
+        Accumulate in the dtype of ``charges`` instead of float64, by default
+        ``False``.
 
     Returns
     -------
     Tensor
-        ``(N,)`` in ``e^2 / Angstrom``, float64.
+        ``(N,)`` in ``e^2 / Angstrom``, float64 (the dtype of ``charges`` with
+        ``keep_dtype``).
     """
     src, dst = edge_index[0], edge_index[1]
     phi = torch.erfc(alpha * r) / r
     phi = torch.where(r < cutoff, phi, torch.zeros_like(phi))
     pair = 0.5 * charges[src] * charges[dst] * phi
-    return scatter_sum(pair.to(torch.float64), dst, charges.shape[0])
+    return scatter_sum(pair.to(charges.dtype if keep_dtype else torch.float64), dst, charges.shape[0])
 
 
-def ewald_corrections(charges: Tensor, alpha: float, volume: Tensor) -> Tensor:
-    """Self and neutralizing-background terms per atom, float64.
+def ewald_corrections(charges: Tensor, alpha: float, volume: Tensor,
+                      keep_dtype: bool = False) -> Tensor:
+    """Self and neutralizing-background terms per atom, float64 (the dtype of
+    ``charges`` with ``keep_dtype``).
 
     ``-alpha / sqrt(pi) q_i^2`` removes the interaction of each Gaussian with
     its own point charge, and ``-pi / (2 alpha^2 V) q_i Q`` (``Q`` the net
     charge, summing to ``-pi Q^2 / (2 alpha^2 V)``) the energy of the uniform
     background that neutralizes a charged cell.
     """
-    q = charges.to(torch.float64)
+    dtype = charges.dtype if keep_dtype else torch.float64
+    q = charges.to(dtype)
     total = q.sum()
-    v = volume.to(torch.float64)
+    v = volume.to(dtype)
     return -(alpha / math.sqrt(math.pi)) * q * q - (math.pi / (2.0 * alpha * alpha)) / v * q * total
 
 
 def ewald_reciprocal(charges: Tensor, pos: Tensor, cell: Tensor, alpha: float,
-                     k_cutoff: float, budget: int = RECIPROCAL_BUDGET) -> Tensor:
+                     k_cutoff: float, budget: int = RECIPROCAL_BUDGET,
+                     keep_dtype: bool = False) -> Tensor:
     """Per-atom reciprocal-space energies ``q_i phi_i / 2`` of one periodic structure.
 
     ``phi_i = (4 pi / V) sum_{k != 0} exp(-k^2 / 4 alpha^2) / k^2 [cos(k r_i) Re S(k)
     + sin(k r_i) Im S(k)]`` with the structure factor ``S(k) = sum_j q_j
     exp(i k r_j)``; the sum over the atoms is ``(2 pi / V) sum_k ... |S(k)|^2``.
-    Phases and sums are formed in float64, in blocks of lattice vectors when
-    the phase table exceeds :data:`RECIPROCAL_BUDGET`.
+    Phases and sums are formed in float64 (see ``keep_dtype``), in blocks of
+    lattice vectors when the phase table exceeds :data:`RECIPROCAL_BUDGET`.
 
     Parameters
     ----------
@@ -344,15 +364,20 @@ def ewald_reciprocal(charges: Tensor, pos: Tensor, cell: Tensor, alpha: float,
     budget : int, optional
         Entries of the phase table formed at once, by default
         :data:`RECIPROCAL_BUDGET`.
+    keep_dtype : bool, optional
+        Form the phases and sums in the dtype of ``charges`` instead of
+        float64, by default ``False``.
 
     Returns
     -------
     Tensor
-        ``(N,)`` in ``e^2 / Angstrom``, float64.
+        ``(N,)`` in ``e^2 / Angstrom``, float64 (the dtype of ``charges`` with
+        ``keep_dtype``).
     """
-    q = charges.to(torch.float64)
-    p = pos.to(torch.float64)
-    c = cell.to(torch.float64)
+    dtype = charges.dtype if keep_dtype else torch.float64
+    q = charges.to(dtype)
+    p = pos.to(dtype)
+    c = cell.to(dtype)
     _, kvec, k2 = reciprocal_lattice(c, k_cutoff)
     weight = 4.0 * math.pi / cell_volume(c) * torch.exp(-0.25 * k2 / (alpha * alpha)) / k2
     n_atoms, n_k = p.shape[0], kvec.shape[0]
@@ -374,7 +399,7 @@ def _reciprocal_potential(pos: Tensor, q: Tensor, kvec: Tensor, weight: Tensor) 
 
 def coulomb_ewald(charges: Tensor, pos: Tensor, cell: Tensor, edge_index: Tensor, r: Tensor,
                   alpha: float, cutoff: float, k_cutoff: float,
-                  k_e: float = COULOMB_CONSTANT) -> Tensor:
+                  k_e: float = COULOMB_CONSTANT, keep_dtype: bool = False) -> Tensor:
     """Per-atom Ewald Coulomb energies of one periodic structure, in eV.
 
     The real-space sum over the neighbor list within ``cutoff``, the
@@ -399,21 +424,24 @@ def coulomb_ewald(charges: Tensor, pos: Tensor, cell: Tensor, edge_index: Tensor
         See :func:`ewald_parameters`.
     k_e : float, optional
         The Coulomb constant, by default :data:`COULOMB_CONSTANT`.
+    keep_dtype : bool, optional
+        Compute in the dtype of ``charges`` instead of float64, by default
+        ``False``.
 
     Returns
     -------
     Tensor
-        ``(N,)`` in eV, float64.
+        ``(N,)`` in eV, float64 (the dtype of ``charges`` with ``keep_dtype``).
     """
-    node = (ewald_real(charges, edge_index, r, alpha, cutoff)
-            + ewald_reciprocal(charges, pos, cell, alpha, k_cutoff)
-            + ewald_corrections(charges, alpha, cell_volume(cell)))
+    node = (ewald_real(charges, edge_index, r, alpha, cutoff, keep_dtype)
+            + ewald_reciprocal(charges, pos, cell, alpha, k_cutoff, keep_dtype=keep_dtype)
+            + ewald_corrections(charges, alpha, cell_volume(cell), keep_dtype))
     return k_e * node
 
 
 def coulomb_pme(charges: Tensor, pos: Tensor, cell: Tensor, edge_index: Tensor, r: Tensor,
                 alpha: float, cutoff: float, accuracy: float, order: int,
-                k_e: float = COULOMB_CONSTANT) -> Tensor:
+                k_e: float = COULOMB_CONSTANT, keep_dtype: bool = False) -> Tensor:
     """Per-atom particle-mesh Ewald Coulomb energies of one periodic structure, in eV.
 
     As :func:`coulomb_ewald` with the reciprocal sum on a B-spline charge
@@ -430,18 +458,22 @@ def coulomb_pme(charges: Tensor, pos: Tensor, cell: Tensor, edge_index: Tensor, 
         B-spline order (4: cubic).
     k_e : float, optional
         The Coulomb constant, by default :data:`COULOMB_CONSTANT`.
+    keep_dtype : bool, optional
+        Compute in the dtype of ``charges`` instead of float64, by default
+        ``False``.
 
     Returns
     -------
     Tensor
-        ``(N,)`` in eV, float64.
+        ``(N,)`` in eV, float64 (the dtype of ``charges`` with ``keep_dtype``).
     """
-    q = charges.to(torch.float64)
-    c = cell.to(torch.float64)
+    dtype = charges.dtype if keep_dtype else torch.float64
+    q = charges.to(dtype)
+    c = cell.to(dtype)
     mesh = pme_mesh(c, alpha, accuracy)
-    node = (ewald_real(charges, edge_index, r, alpha, cutoff)
-            + pme_reciprocal(q, pos.to(torch.float64), c, alpha, mesh, order)
-            + ewald_corrections(charges, alpha, cell_volume(c)))
+    node = (ewald_real(charges, edge_index, r, alpha, cutoff, keep_dtype)
+            + pme_reciprocal(q, pos.to(dtype), c, alpha, mesh, order)
+            + ewald_corrections(charges, alpha, cell_volume(c), keep_dtype))
     return k_e * node
 
 

@@ -66,7 +66,7 @@ from torch import Tensor, nn
 from ..data import AtomicGraph
 from ..data.neighborlist import build_neighbor_list
 from ..models import ops
-from ..models.outputs import ForceStressOutput
+from ..models.outputs import ForceStressOutput, dtype_source
 
 #: distance added to the shell and the neighbor list, so that rounding never drops an atom on their edge
 HALO_MARGIN = 1e-6
@@ -243,13 +243,8 @@ def choose_grid(n_domains: int, widths: Sequence[float], halo: float) -> tuple:
 
 
 def _model_dtype(model: nn.Module) -> Optional[torch.dtype]:
-    for t in model.parameters():
-        if t.is_floating_point():
-            return t.dtype
-    for t in model.buffers():
-        if t.is_floating_point():
-            return t.dtype
-    return None
+    found = dtype_source(model)
+    return None if found is None else found[2].dtype
 
 
 def _tie(x: Tensor) -> Tensor:

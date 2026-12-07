@@ -56,6 +56,12 @@ class InteratomicPotential(nn.Module):
     # attribute (no annotation), again for TorchScript. Empty = no head support.
     head_modules = ()
 
+    #: Whether a float32 model computes every step in float32, its structure
+    #: energies included (see :func:`set_pure_float32`). ``False`` (default)
+    #: keeps the float64 sums and sub-steps that hold float32 results at the
+    #: round-off of the float64 ones.
+    pure_float32 = False
+
     # Whether the model calls :func:`~xnn.common.models.ops.refresh_ghosts` on its
     # node features before every layer that reads its neighbors' features, so that
     # :class:`~xnn.common.deploy.DomainParallel` can give each process one cutoff of
@@ -175,6 +181,44 @@ class InteratomicPotential(nn.Module):
         torch.Tensor
             Per-structure total energies of shape ``(B,)``, where
             ``B == data.num_graphs``, in float64 (see
-            :func:`~xnn.common.models.ops.structure_sum`).
+            :func:`~xnn.common.models.ops.structure_sum`), or in the dtype of
+            ``node_energy`` with ``pure_float32``.
         """
+        if not torch.jit.is_scripting() and self._keeps_dtype():
+            return structure_sum(node_energy, data.batch, data.num_graphs, keep_dtype=True)
         return structure_sum(node_energy, data.batch, data.num_graphs)
+
+    @torch.jit.unused
+    def _keeps_dtype(self) -> bool:
+        return bool(self.pure_float32)
+
+
+def set_pure_float32(model: nn.Module, value: bool = True) -> nn.Module:
+    """Turn ``pure_float32`` on or off in every module of ``model`` that has it.
+
+    With it on, a float32 model computes every step in float32: its structure
+    energies, sums, charge solves, lattice sums and kernels, where the default
+    keeps some of them in float64. A float64 model is unchanged. The config
+    key ``pure_float32`` sets it at build time.
+
+    Parameters
+    ----------
+    model : torch.nn.Module
+        The model (any wrapper of it).
+    value : bool, optional
+        On (default) or off.
+
+    Returns
+    -------
+    torch.nn.Module
+        ``model``.
+    """
+    for m in model.modules():
+        if hasattr(m, "pure_float32"):
+            m.pure_float32 = bool(value)
+    return model
+
+
+def is_pure_float32(model: nn.Module) -> bool:
+    """Whether any module of ``model`` has ``pure_float32`` on."""
+    return any(bool(getattr(m, "pure_float32", False)) for m in model.modules())

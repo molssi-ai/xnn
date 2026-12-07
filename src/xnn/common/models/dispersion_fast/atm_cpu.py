@@ -281,7 +281,7 @@ def available() -> bool:
     """``torch.compile`` produces CPU code here (inductor and a C++ compiler); checked once."""
     try:
         f = torch.compile(lambda x: torch.exp(x) * 2.0 + 1.0, dynamic=False)
-        x = torch.linspace(0.0, 1.0, 7, dtype=torch.float64)
+        x = torch.linspace(0.0, 1.0, 7, dtype=torch.float32)
         return bool(torch.allclose(f(x), torch.exp(x) * 2.0 + 1.0))
     except Exception:  # noqa: BLE001  (any compiler failure: the reference runs)
         return False
