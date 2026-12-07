@@ -59,6 +59,7 @@ from xnn.common.models.compiled import run_compiled
 from xnn.common.models.fast import resolve_use_fast
 from xnn.common.models.ops import cell_volume, scatter_sum
 from xnn.ffnn.models.amoeba import (
+    PURE_FLOAT32_POLAR_EPS,
     SOLVE_PHASES,
     DipolePredictor,
     StepPlan,
@@ -141,8 +142,9 @@ def _tail_sums(P: dict, counts: Tensor, cutoff: float, prefactor: float, wall: f
     """
     x, w = np.polynomial.legendre.leggauss(nodes)
     dtype, device = P["eps"].dtype, P["eps"].device
-    x = torch.as_tensor(0.5 * (x + 1.0), dtype=dtype, device=device)
-    w = torch.as_tensor(0.5 * w, dtype=dtype, device=device) * cutoff ** 3 / x ** 4
+    # from host numbers straight to the model's dtype (no float64 tensor on the way)
+    x = torch.tensor((0.5 * (x + 1.0)).tolist(), dtype=dtype, device=device)
+    w = torch.tensor((0.5 * w).tolist(), dtype=dtype, device=device) * cutoff ** 3 / x ** 4
     r = (cutoff / x).view(1, 1, -1)
 
     def pair(k: str, mean: bool = False) -> Tensor:
@@ -1005,7 +1007,7 @@ class _GraphParameterizedFF(InteratomicPotential):
         R = self._rows(self._parameters_cached(), B, data.model_dtype)
 
         def total(v: Tensor) -> Tensor:
-            return v.view(B, -1).to(torch.float64).sum(1)
+            return v.view(B, -1).to(v.dtype if self.pure_float32 else torch.float64).sum(1)
 
         kernel = self._kernel_terms(data, R, B, plan, step)
         if kernel is not None:
@@ -1181,7 +1183,7 @@ class ByteFF(ClassicalFastPath, _GraphParameterizedFF):
             return None            # molecule batches: the compiled terms block instead (launch-bound kernels)
         if not wants_fast(self, self.use_fast, data, R["charge"]):
             return None
-        twice = needs_twice(self, data)
+        twice, keep = needs_twice(self, data), self.pure_float32
         b, a, tp, ti, p14, far = (plan[k] for k in ("bonds", "angles", "propers", "impropers", "pairs14", "far"))
         kinds = [(b, "bond"), (a, "angle"), (tp, "torsion"), (ti, "torsion"), (p14, "bond"), (far, "bond")]
         sh = image_shifts(data, kinds)
@@ -1193,24 +1195,26 @@ class ByteFF(ClassicalFastPath, _GraphParameterizedFF):
             return (owner, k, mult, c, torch.zeros_like(c), torch.zeros_like(k[:, 0])), \
                 dict(FORM=1, S=S, NMAX=max(n))
 
-        node = {"e_bond": fast_bonded(data, b, "bond", (0.5 * R["bond_k"], R["bond_x0"]), sh[0], twice=twice, tiny=0.0),
+        node = {"e_bond": fast_bonded(data, b, "bond", (0.5 * R["bond_k"], R["bond_x0"]), sh[0], twice=twice, tiny=0.0,
+                                      keep_dtype=keep),
                 "e_angle": fast_bonded(data, a, "angle", (torch.zeros_like(a[0], dtype=torch.int32),
                                                           0.5 * R["angle_k"], R["angle_x0"]), sh[1], twice=twice,
-                                       tiny=0.0)}
+                                       tiny=0.0, keep_dtype=keep)}
         prm, opt = series(R["proper_rows"], [1, 2, 3, 4], [1.0, -1.0, 1.0, -1.0], tp[1])
-        node["e_torsion"] = fast_bonded(data, tp, "torsion", prm, sh[2], opt, twice=twice, tiny=0.0)
+        node["e_torsion"] = fast_bonded(data, tp, "torsion", prm, sh[2], opt, twice=twice, tiny=0.0, keep_dtype=keep)
         prm, opt = series(R["improper_rows"], [2], [-1.0], ti[0])
-        node["e_improper"] = fast_bonded(data, ti, "torsion", prm, sh[3], opt, twice=twice, tiny=0.0)
+        node["e_improper"] = fast_bonded(data, ti, "torsion", prm, sh[3], opt, twice=twice, tiny=0.0, keep_dtype=keep)
         compact, q = self._atom_src, R["charge"]
         node["e_vdw14"], node["e_coulomb14"] = fast_pairs14(data, p14, sh[4], compact, B, q, R["lj_table14"],
-                                                            self.coulomb_constant * self.fudge_qq, twice, 0.0)
+                                                            self.coulomb_constant * self.fudge_qq, twice, 0.0,
+                                                            keep_dtype=keep)
         if not self.all_pairs:
             node["e_vdw"], node["e_coulomb"] = fast_nonbonded(
                 data, self.n_atoms, B, compact, q, R["lj_table"], self.coulomb_constant, self._excluded, self.cutoff,
-                self.switch_width, 0, self, twice, 0.0)
+                self.switch_width, 0, self, twice, 0.0, keep_dtype=keep)
         elif far.shape[1] > 0:
             node["e_vdw"], node["e_coulomb"] = fast_pairs14(data, far, sh[5], compact, B, q, R["lj_table"],
-                                                            self.coulomb_constant, twice, 0.0)
+                                                            self.coulomb_constant, twice, 0.0, keep_dtype=keep)
         else:
             node["e_vdw"] = node["e_coulomb"] = torch.zeros_like(node["e_bond"])
         return node, {}
@@ -1418,7 +1422,10 @@ class ByteFFPol(_GraphParameterizedFF):
         B-spline order of the mesh. Default 5.
     polar_eps : float, optional
         Convergence of the iterative dipole solve of cells, the rms change per
-        iteration in Debye. Default ``1e-5``.
+        iteration in Debye. Default ``1e-5``. A float32 model with
+        ``pure_float32`` solves to ``1e-6`` Debye when ``polar_eps`` is
+        tighter: its solve runs in float32 throughout, where a tighter
+        tolerance only adds iterations.
     max_iter : int, optional
         Iterations of that solve at most. Default 100.
     long_range_correction : bool, optional
@@ -1585,7 +1592,10 @@ class ByteFFPol(_GraphParameterizedFF):
             raise ValueError(message)
         cells = data.cell.to(dtype)
         B, n, rc = data.num_graphs, self.n_atoms, self.cutoff
-        host = cells.detach().cpu().double()
+        # the host decisions in float64, or in the model's dtype when it is pure float32
+        host = cells.detach().cpu()
+        if not self.pure_float32:
+            host = host.double()
         volume = torch.abs(torch.linalg.det(host))
         if bool((volume < 1e-8).any()) or (data.pbc is not None and not bool(data.pbc.all())):
             raise ValueError(message + " (periodic along all three axes)")
@@ -1610,6 +1620,14 @@ class ByteFFPol(_GraphParameterizedFF):
                            "normals": None, "influence": None, "whole": len(bs) == B})
             structures += [(b, None, list(mesh), None, None) for b in bs]
         return {"structures": structures, "groups": groups, "alpha": alpha}
+
+    def _solve_tolerance(self, dtype: torch.dtype) -> float:
+        """``polar_eps``, or the float32 level
+        :data:`~xnn.ffnn.models.amoeba.PURE_FLOAT32_POLAR_EPS` when a pure float32 model asks for a
+        tighter solve in ``dtype`` float32."""
+        if self.pure_float32 and dtype == torch.float32:
+            return max(self.polar_eps, PURE_FLOAT32_POLAR_EPS)
+        return self.polar_eps
 
     def _fast(self, data: AtomicGraph, dtype: torch.dtype) -> bool:
         """Whether a periodic evaluation runs on the fused kernels: on CUDA, not training."""
@@ -1646,7 +1664,8 @@ class ByteFFPol(_GraphParameterizedFF):
             self.forward(data, plan)
         plan.recording = False
         plan.converged = torch.ones((), dtype=torch.bool, device=data.pos.device)
-        plan.needed = torch.zeros(len(SOLVE_PHASES), dtype=torch.float64, device=data.pos.device)
+        plan.needed = torch.zeros(len(SOLVE_PHASES), device=data.pos.device,
+                                  dtype=data.model_dtype if self.pure_float32 else torch.float64)
         return plan
 
     def plan_pairs(self, data: AtomicGraph, plan: StepPlan) -> bool:
@@ -1846,7 +1865,8 @@ class ByteFFPol(_GraphParameterizedFF):
             valid, beyond = torch.ones_like(vn[:, 0]), beyond.to(dtype)
         else:
             src, dst, pair_shift = step.pairs
-            vn = _plan_vectors(data, src, dst, pair_shift, step.count, fast, step.rows if fast else None)
+            vn = _plan_vectors(data, src, dst, pair_shift, step.count, fast, step.rows if fast else None,
+                               self.pure_float32)
             valid, beyond = step.valid, step.scales
         q, damp = R["charge"], R["damp"]
         atoms = torch.stack([q, damp] + [R["atom_" + k] for k in ("eps", "lam", "r0", "c6", "ct_eps", "ct_lam")], 1)
@@ -1856,7 +1876,7 @@ class ByteFFPol(_GraphParameterizedFF):
             # the plan's rows
             from .byteff_kernels import pol_real_space
             pairs_node, field, D1u, D2u = pol_real_space(vn, src, dst, beyond, atoms, step.rows, step.count,
-                                                         *constants)
+                                                         *constants, keep_dtype=self.pure_float32)
         else:
             pairs_node, field, D1u, D2u = _pol_real_space(vn, valid, beyond, src, dst, atoms, N, *constants)
         rep, disp = rep + pairs_node[:, 0], disp + pairs_node[:, 1]
@@ -1883,8 +1903,8 @@ class ByteFFPol(_GraphParameterizedFF):
         # the induced dipoles: A mu = E with the real-space ladders, the mesh field and the self field
         alpha = R["alpha"]
         polar = alpha > 0
-        op = _MutualField(src, dst, N, polar, ew, self.polar_eps, self.max_iter, ew["pos"], ew["cells"])
-        op.n_polar, op.kernels, op.coulomb = N, fast, C * KCAL_TO_EV
+        op = _MutualField(src, dst, N, polar, ew, self._solve_tolerance(dtype), self.max_iter, ew["pos"], ew["cells"])
+        op.n_polar, op.kernels, op.coulomb, op.keep_dtype = N, fast, C * KCAL_TO_EV, self.pure_float32
         # one field polarizes and is polarized: the adjoint of the polarization energy is -C/2 times the
         # dipoles themselves, with no second solve (checked on the incoming gradient)
         op.polar_field = (field * polar[:, None].to(dtype)).detach()

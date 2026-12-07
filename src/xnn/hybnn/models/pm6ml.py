@@ -50,8 +50,17 @@ CORRECTION_ARCHITECTURE = {"n_features": 128, "n_interactions": 6, "n_rbf": 64, 
 KJ_MOL_TO_EV = 1.0 / (4.184 * EV_TO_KCAL)
 
 
+def _floating_dtype(module: nn.Module) -> torch.dtype:
+    """The dtype of the first floating parameter or buffer of ``module`` (float64 without one)."""
+    for t in list(module.parameters()) + list(module.buffers()):
+        if t.is_floating_point():
+            return t.dtype
+    return torch.float64
+
+
 class _CorrectedPM6(InteratomicPotential):
-    """PM6 plus the machine-learned correction (times ``scale``, to eV), which sees the edges within its cutoff."""
+    """PM6 plus the machine-learned correction (times ``scale``, to eV), which sees the edges within its cutoff.
+    PM6 computes in float64, or with ``pure_float32`` in the dtype of the correction."""
 
     def __init__(self, pm6: PM6, correction: InteratomicPotential, scale: float = 1.0):
         super().__init__()
@@ -60,9 +69,16 @@ class _CorrectedPM6(InteratomicPotential):
         self.scale = float(scale)
         self.cutoff = float(correction.cutoff)
         self.node_feature_dim = int(getattr(correction, "node_feature_dim", 0))
+        self._pm6()
+
+    def _pm6(self) -> PM6:
+        """PM6, told the dtype of the model (which may keep the tables of PM6 in float64: see
+        :attr:`~xnn.sqmnn.models.nddo.NDDO.model_dtype`)."""
+        self.pm6.model_dtype = _floating_dtype(self.correction)
+        return self.pm6
 
     def forward(self, data: AtomicGraph) -> Dict[str, Tensor]:
-        out = dict(self.pm6(data))
+        out = dict(self._pm6()(data))
         ml = self.correction(data)
         energy_ml = ml["energy"] * self.scale
         out["energy_pm6"] = out["energy"]
@@ -81,17 +97,20 @@ class _CorrectedPM6(InteratomicPotential):
 
 class _CorrectedPM6Export(nn.Module):
     """``node_features_energy_charges`` of PM6 plus the correction for one molecule: the correction's
-    features, the per-atom energies (eV) and PM6's Mulliken charges. PM6 computes in float64, the
-    correction in the exported potential's dtype; the neighbor list reaches the correction's cutoff."""
+    features, the per-atom energies (eV) and PM6's Mulliken charges. PM6 computes in float64 and the energies
+    per atom are float64 (with ``pure_float32`` both in the correction's dtype), the correction in the exported
+    potential's dtype; the neighbor list reaches the correction's cutoff."""
 
     scale: float
     cutoff: float
+    pm6_double: bool
 
     def __init__(self, model: _CorrectedPM6):
         super().__init__()
         # the correction first: the exported potential reads its working dtype from the first parameter
         self.correction = model.correction
-        self.pm6 = model.pm6.export_core()
+        self.pm6 = model._pm6().export_core()
+        self.pm6_double = model.pm6.work_dtype() == torch.float64
         self.scale = float(model.scale)
         self.cutoff = float(model.cutoff)
         species = getattr(model.correction, "species", None) or ELEMENTS
@@ -108,10 +127,11 @@ class _CorrectedPM6Export(nn.Module):
         if bool((z >= n).any()) or bool((~self.covered[z.clamp(max=n - 1)]).any()):
             raise ValueError("the PM6-ML correction does not cover an element of the structure")
         dtype = edge_vec.dtype
+        work = torch.float64 if self.pm6_double else dtype
         _, e_pm6, charges = self.pm6.node_features_energy_charges(
-            z, edge_index, edge_vec.double(), pos.double(), cell.double(), pbc, total_charge, spin_multiplicity)
+            z, edge_index, edge_vec.to(work), pos.to(work), cell.to(work), pbc, total_charge, spin_multiplicity)
         features, e_ml = self.correction.node_features_energy(z, edge_index, edge_vec)
-        return features, e_pm6.to(dtype) + e_ml * self.scale, charges.to(dtype)
+        return features, e_pm6 + (e_ml * self.scale).to(work), charges.to(dtype)
 
 
 @register_model("pm6_ml")
@@ -120,8 +140,13 @@ class PM6ML(DispersionCorrection):
 
     ``energy`` is the PM6-ML heat of formation in eV and ``heat_of_formation`` the same in
     kcal/mol. The parts are returned as ``energy_pm6``, ``energy_disp`` and ``energy_ml`` (eV),
-    beside the outputs of PM6 (charges, dipole, ...) and of the D3 term. PM6 always computes in
-    float64; the dtype of the model is that of the correction and of D3.
+    beside the outputs of PM6 (charges, dipole, ...) and of the D3 term. PM6 computes in
+    float64 whatever the dtype of the model, which is that of the correction and of D3; with
+    ``pure_float32`` (see :func:`~xnn.common.models.base.set_pure_float32`) a float32 model computes
+    PM6 in float32 as well, with the SCF thresholds of :class:`~xnn.sqmnn.models.nddo.NDDO`. A cast made
+    with the option on moves the tables of PM6 to float32 with the model. Set on a model already cast, the
+    option leaves them stored in float64 and casts them for every evaluation (the same numbers); a trained
+    PM6 parameter then has a float64 gradient, like the parameter.
 
     Parameters
     ----------
@@ -180,16 +205,19 @@ class PM6ML(DispersionCorrection):
         return out
 
     def _apply(self, fn, recurse=True):
-        # PM6 computes in float64 whatever the model's dtype: a cast moves its tables, keeping their values
-        kept = [(m, name, t.detach().clone()) for m in self.model.pm6.modules()
-                for store in (m._parameters, m._buffers) for name, t in store.items()
-                if t is not None and t.dtype == torch.float64]
+        # PM6 computes in float64 whatever the model's dtype: a cast moves its tables, keeping their values.
+        # With pure_float32 it computes in the model's dtype, and its tables are cast like the rest
+        kept = [] if self.model.pm6.pure_float32 else [
+            (m, name, t.detach().clone()) for m in self.model.pm6.modules()
+            for store in (m._parameters, m._buffers) for name, t in store.items()
+            if t is not None and t.dtype == torch.float64]
         super()._apply(fn, recurse)
         for m, name, value in kept:
             store = m._parameters if name in m._parameters else m._buffers
             now = store[name]
             if now.dtype != torch.float64:
                 now.data = value.to(now.device)
+        self.model._pm6()
         return self
 
     @classmethod

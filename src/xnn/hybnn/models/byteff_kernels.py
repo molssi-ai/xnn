@@ -29,8 +29,8 @@ from xnn.ffnn.models.amoeba_kernels import _count
 
 # the per-atom table: charge, damping volume, eps, lambda, r0, C6, charge-transfer eps and lambda
 ATOM_COLUMNS = 8
-# the float64 scalars the kernels read: squared cutoff, Ewald coefficient, 1/sqrt(pi), Thole factor,
-# Coulomb constant, Born-Mayer prefactor, wall, dispersion damping, 1/6
+# the scalars the kernels read (a float64 table by default, cast in the kernel): squared cutoff, Ewald
+# coefficient, 1/sqrt(pi), Thole factor, Coulomb constant, Born-Mayer prefactor, wall, dispersion damping, 1/6
 N_SCALARS = 9
 ROWS_CHUNK, ROWS_WARPS = 64, 2
 TILE, WARPS = 128, 4
@@ -38,12 +38,12 @@ TILE, WARPS = 128, 4
 _SCALARS: dict = {}
 
 
-def _scalars(values: tuple, device) -> Tensor:
-    """The scalars of an evaluation as one float64 tensor on the device (cached: no copy from the host
-    per call, which a CUDA-graph capture forbids)."""
-    key = (values, str(device))
+def _scalars(values: tuple, device, dtype: torch.dtype = torch.float64) -> Tensor:
+    """The scalars of an evaluation as one tensor of ``dtype`` (float64 by default) on the device
+    (cached: no copy from the host per call, which a CUDA-graph capture forbids)."""
+    key = (values, str(device), dtype)
     if key not in _SCALARS:
-        _SCALARS[key] = torch.tensor(values, dtype=torch.float64, device=device)
+        _SCALARS[key] = torch.tensor(values, dtype=dtype, device=device)
     return _SCALARS[key]
 
 
@@ -281,7 +281,7 @@ class PolRealSpace(torch.autograd.Function):
 
 def pol_real_space(r: Tensor, i: Tensor, k: Tensor, beyond: Tensor, atoms: Tensor, rows: tuple,
                    count: Optional[Tensor], cutoff2: float, alpha: float, thole: float, ke: float, prefactor: float,
-                   wall: float, damping: float) -> tuple:
+                   wall: float, damping: float, keep_dtype: bool = False) -> tuple:
     """The fused pairs of periodic ByteFF-Pol (see :class:`PolRealSpace`): per-atom energies ``(N, 4)``,
     the field ``(N, 3)`` and the ladders ``D1, D2`` ``(M,)``.
 
@@ -302,6 +302,9 @@ def pol_real_space(r: Tensor, i: Tensor, k: Tensor, beyond: Tensor, atoms: Tenso
     cutoff2, alpha, thole, ke, prefactor, wall, damping : float
         Squared cutoff, Ewald coefficient, Thole factor, Coulomb constant, Born-Mayer prefactor, wall
         and dispersion damping.
+    keep_dtype : bool, optional
+        Hand the kernels their scalars in the dtype of ``r`` instead of float64 (they compute in the
+        dtype of ``r`` either way). Default ``False``.
 
     Returns
     -------
@@ -309,5 +312,5 @@ def pol_real_space(r: Tensor, i: Tensor, k: Tensor, beyond: Tensor, atoms: Tenso
         ``energies``, ``field``, ``D1``, ``D2``.
     """
     scalars = _scalars((cutoff2, alpha, 1.0 / 1.7724538509055159, thole, ke, prefactor, wall, damping, 1.0 / 6.0,
-                        0.6), r.device)
+                        0.6), r.device, r.dtype if keep_dtype else torch.float64)
     return PolRealSpace.apply(r, i.to(torch.int64), k.to(torch.int64), beyond, atoms, rows, count, scalars)
