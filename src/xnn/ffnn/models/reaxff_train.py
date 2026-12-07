@@ -29,7 +29,7 @@ class _KernelGrad(torch.autograd.Function):
         grads = {f"{name}_g": torch.zeros_like(x) for name, x in zip(c["names"], cast)
                  if f"{name}_g" in adjoint.arg_names}
         if c["M"]:
-            out = torch.zeros(c["N"], c["K"], dtype=torch.float64, device=g.device)
+            out = torch.zeros(c["N"], c["K"], dtype=c["acc"], device=g.device)
             _launch(c, adjoint, cast, out, g_ptr=g, **grads)
         ctx.save_for_backward(g, *inputs)
         ctx.c = c
@@ -48,7 +48,7 @@ class _KernelGrad(torch.autograd.Function):
         g_in = [None] * len(inputs)
         if c["M"]:
             if ctx.needs_input_grad[1]:
-                out = torch.zeros(c["N"], c["K"], dtype=torch.float64, device=g.device)
+                out = torch.zeros(c["N"], c["K"], dtype=c["acc"], device=g.device)
                 g_g = torch.zeros_like(out)
                 tangent = getattr(rt, c["kernel"] + "_t")
                 # the output's tangent under the kernel's own name (the nonbonded kernel writes e_ptr)
@@ -61,7 +61,7 @@ class _KernelGrad(torch.autograd.Function):
                 grads = {f"{name}_g": torch.zeros_like(x) for name, x in zip(c["names"], cast)
                          if f"{name}_g" in kernel.arg_names}
                 hvp = {f"{name}_g_t": torch.zeros_like(cast[j]) for j, name in c["diff"]}
-                out = torch.zeros(c["N"], c["K"], dtype=torch.float64, device=g.device)
+                out = torch.zeros(c["N"], c["K"], dtype=c["acc"], device=g.device)
                 _launch(c, kernel, cast, out, g_ptr=g, **grads, **tangents, **hvp)
                 for j, name in wanted:
                     g_in[j] = hvp[f"{name}_g_t"].reshape(inputs[j].shape).to(inputs[j].dtype)
@@ -75,7 +75,7 @@ class KernelTermsTwice(torch.autograd.Function):
     @staticmethod
     def forward(ctx, c, *inputs):
         from . import reaxff_kernels as rk
-        out = torch.zeros(c["N"], c["K"], dtype=torch.float64, device=inputs[0].device)
+        out = torch.zeros(c["N"], c["K"], dtype=c["acc"], device=inputs[0].device)
         if c["M"]:
             _launch(c, getattr(rk, c["kernel"]), c["cast"](inputs), out)
         ctx.save_for_backward(*inputs)

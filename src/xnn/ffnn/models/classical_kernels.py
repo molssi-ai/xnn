@@ -3,7 +3,9 @@ DREIDING).
 
 One program handles a block of pairs of a half neighbor list: the squared distance, the van der Waals
 energy from a table per pair of atom types, the Coulomb energy, the quintic switch, the exclusion weight
-and the cutoff, written as the per-atom halves of both energies with atomic adds into a float64 buffer.
+and the cutoff, written as the per-atom halves of both energies with atomic adds into a float64 buffer
+(every kernel accumulates in the precision of the buffer it adds into: float64 by default, the model's with
+``keep_dtype``).
 The backward kernel forms the gradient with respect to the pair vectors from the incoming per-atom
 gradients (no atomic adds), so forces and stress follow through the pair vectors' own graph. The forms
 are those of the eager functions of the models:
@@ -153,8 +155,8 @@ def _pairs_forward(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_ptr,
     i, k, m, _, _, _, ev, _, ec, _ = _pair(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_ptr, xk_ptr,
                                            t_ptr, q_ptr, tab_ptr, sc_ptr, e, e < n_edges, n_local, n_types, DT,
                                            HAS_CELL, EXCL, MAXE, FORM, SWITCH)
-    hv = (0.5 * ev).to(tl.float64)
-    hc = (0.5 * ec).to(tl.float64)
+    hv = (0.5 * ev).to(e_ptr.dtype.element_ty)
+    hc = (0.5 * ec).to(e_ptr.dtype.element_ty)
     # a list sorted by its first atom: those halves as one add per atom and block (any order stays correct)
     i0, i1, same, tail, rest = _segments(src_ptr, i, m, n_edges, BLOCK)
     _add_sorted(e_ptr, i0 * 2, i1 * 2, i * 2, hv, same, tail, rest, TAIL=1)
@@ -192,8 +194,8 @@ def _pairs_energy_forces(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, x
     i, k, m, x, y, z, ev, dv, ec, dc = _pair(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_ptr, xk_ptr,
                                              t_ptr, q_ptr, tab_ptr, sc_ptr, e, e < n_edges, n_local, n_types, DT,
                                              HAS_CELL, EXCL, MAXE, FORM, SWITCH)
-    tl.atomic_add(e_ptr, tl.sum(tl.where(m, ev.to(tl.float64), 0.0), 0), sem="relaxed")
-    tl.atomic_add(e_ptr + 1, tl.sum(tl.where(m, ec.to(tl.float64), 0.0), 0), sem="relaxed")
+    tl.atomic_add(e_ptr, tl.sum(tl.where(m, ev.to(e_ptr.dtype.element_ty), 0.0), 0), sem="relaxed")
+    tl.atomic_add(e_ptr + 1, tl.sum(tl.where(m, ec.to(e_ptr.dtype.element_ty), 0.0), 0), sem="relaxed")
     d = 2.0 * (dv + dc)
     i0, i1, same, tail, rest = _segments(src_ptr, i, m, n_edges, BLOCK)
     _vec_grad_sorted(gpos_ptr, gcell_ptr, bat_ptr, sh_ptr, i, k, e, m, d * x, d * y, d * z, i0, i1, same, tail, rest,
@@ -261,11 +263,11 @@ def _pairs_rows_energy_forces(beg_ptr, end_ptr, nbr_ptr, sh_ptr, pos_ptr, cell_p
             # no switch: neither a distance nor a factor of one (the same numbers)
             d = 2.0 * (de_v + de_c)
         if ENERGY:
-            tl.atomic_add(e_ptr, tl.sum(tl.where(m, e_v.to(tl.float64), 0.0), 0), sem="relaxed")
-            tl.atomic_add(e_ptr + 1, tl.sum(tl.where(m, e_c.to(tl.float64), 0.0), 0), sem="relaxed")
-        gx = (d * x).to(tl.float64)
-        gy = (d * y).to(tl.float64)
-        gz = (d * z).to(tl.float64)
+            tl.atomic_add(e_ptr, tl.sum(tl.where(m, e_v.to(e_ptr.dtype.element_ty), 0.0), 0), sem="relaxed")
+            tl.atomic_add(e_ptr + 1, tl.sum(tl.where(m, e_c.to(e_ptr.dtype.element_ty), 0.0), 0), sem="relaxed")
+        gx = (d * x).to(gpos_ptr.dtype.element_ty)
+        gy = (d * y).to(gpos_ptr.dtype.element_ty)
+        gz = (d * z).to(gpos_ptr.dtype.element_ty)
         tl.atomic_add(gpos_ptr + k * 3, gx, mask=m, sem="relaxed")
         tl.atomic_add(gpos_ptr + k * 3 + 1, gy, mask=m, sem="relaxed")
         tl.atomic_add(gpos_ptr + k * 3 + 2, gz, mask=m, sem="relaxed")
@@ -321,7 +323,7 @@ def _bonded_energy_forces(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, p0_ptr, p1
         _vec_grad(gpos_ptr, gcell_ptr, bat_ptr, s_ptr, dd, aa, e, m, gax, gay, gaz, HAS_CELL, CELL_GRAD)
         _vec_grad(gpos_ptr, gcell_ptr, bat_ptr, s_ptr + n_terms * 3, hh, dd, e, m, ghx, ghy, ghz, HAS_CELL, CELL_GRAD)
     if ENERGY:
-        tl.atomic_add(e_ptr, tl.sum(tl.where(m, en.to(tl.float64), 0.0), 0), sem="relaxed")
+        tl.atomic_add(e_ptr, tl.sum(tl.where(m, en.to(e_ptr.dtype.element_ty), 0.0), 0), sem="relaxed")
 
 
 _KINDS = {"bond": 0, "morse": 1, "angle": 2, "torsion": 3, "inversion": 4, "hbond": 5}
@@ -339,16 +341,21 @@ def _go(kernel, grid, *args, **meta):
 _SCALARS: dict = {}
 
 
-def _scalars(values: tuple, device: torch.device) -> Tensor:
-    """The kernels' scalars as a float64 tensor on ``device``, made once per set of values."""
-    key = (values, str(device))
+def _scalars(values: tuple, device: torch.device, dtype: torch.dtype = torch.float64) -> Tensor:
+    """The kernels' scalars as a tensor on ``device`` (float64, or ``dtype``), made once per set of values."""
+    key = (values, str(device), dtype)
     if key not in _SCALARS:
-        _SCALARS[key] = torch.tensor(values, dtype=torch.float64, device=device)
+        _SCALARS[key] = torch.tensor(values, dtype=dtype, device=device)
     return _SCALARS[key]
 
 
+def _acc(dtype: torch.dtype, keep_dtype: bool) -> torch.dtype:
+    """The precision the kernels accumulate in: float64, or the model's ``dtype`` with ``keep_dtype``."""
+    return dtype if keep_dtype else torch.float64
+
+
 # bonded terms: positions, image shifts and the cell in, per-atom energies out; the backward kernels add
-# the gradients of the positions and of the cells atomically (float64)
+# the gradients of the positions and of the cells atomically (in the precision of their buffers)
 
 @triton.jit
 def _vec(pos_ptr, cell_ptr, bat_ptr, s_ptr, a, b, e, m, HAS_CELL: tl.constexpr):
@@ -379,7 +386,7 @@ def _vec(pos_ptr, cell_ptr, bat_ptr, s_ptr, a, b, e, m, HAS_CELL: tl.constexpr):
 @triton.jit
 def _cell_grad(gcell_ptr, bat_ptr, s_ptr, a, e, m, gx, gy, gz):
     """Add ``shift (x) g`` of a vector of :func:`_vec` to its cell: the block's share of the cell of its first
-    structure in one add per entry, other lanes one by one (float64 ``g``)."""
+    structure in one add per entry, other lanes one by one (``g`` in the precision of ``gcell``)."""
     c = tl.load(bat_ptr + a, mask=m, other=0).to(tl.int64) * 9
     c0 = tl.min(tl.where(m, c, 2147483647), 0)
     # a block without an active lane has no cell: its sums (zero) must not go to the sentinel address
@@ -387,7 +394,7 @@ def _cell_grad(gcell_ptr, bat_ptr, s_ptr, a, e, m, gx, gy, gz):
     same = m & (c == c0)
     other = m & (c != c0)
     for i in tl.static_range(3):
-        si = tl.load(s_ptr + e * 3 + i, mask=m, other=0.0).to(tl.float64)
+        si = tl.load(s_ptr + e * 3 + i, mask=m, other=0.0).to(gcell_ptr.dtype.element_ty)
         vx = si * gx
         vy = si * gy
         vz = si * gz
@@ -404,9 +411,9 @@ def _vec_grad(gpos_ptr, gcell_ptr, bat_ptr, s_ptr, a, b, e, m, gx, gy, gz, HAS_C
               CELL_GRAD: tl.constexpr):
     """Add the gradient ``g`` of a vector of :func:`_vec` to its two atoms and, with ``CELL_GRAD``, to its
     cell (:func:`_cell_grad`)."""
-    gx = gx.to(tl.float64)
-    gy = gy.to(tl.float64)
-    gz = gz.to(tl.float64)
+    gx = gx.to(gpos_ptr.dtype.element_ty)
+    gy = gy.to(gpos_ptr.dtype.element_ty)
+    gz = gz.to(gpos_ptr.dtype.element_ty)
     tl.atomic_add(gpos_ptr + b * 3, gx, mask=m, sem="relaxed")
     tl.atomic_add(gpos_ptr + b * 3 + 1, gy, mask=m, sem="relaxed")
     tl.atomic_add(gpos_ptr + b * 3 + 2, gz, mask=m, sem="relaxed")
@@ -421,9 +428,9 @@ def _vec_grad(gpos_ptr, gcell_ptr, bat_ptr, s_ptr, a, b, e, m, gx, gy, gz, HAS_C
 def _vec_grad_sorted(gpos_ptr, gcell_ptr, bat_ptr, s_ptr, a, b, e, m, gx, gy, gz, first, last, same, tail, rest,
                      HAS_CELL: tl.constexpr, CELL_GRAD: tl.constexpr):
     """:func:`_vec_grad` for a block sorted by its first atoms ``a``: theirs as segments (:func:`_segments`)."""
-    gx = gx.to(tl.float64)
-    gy = gy.to(tl.float64)
-    gz = gz.to(tl.float64)
+    gx = gx.to(gpos_ptr.dtype.element_ty)
+    gy = gy.to(gpos_ptr.dtype.element_ty)
+    gz = gz.to(gpos_ptr.dtype.element_ty)
     tl.atomic_add(gpos_ptr + b * 3, gx, mask=m, sem="relaxed")
     tl.atomic_add(gpos_ptr + b * 3 + 1, gy, mask=m, sem="relaxed")
     tl.atomic_add(gpos_ptr + b * 3 + 2, gz, mask=m, sem="relaxed")
@@ -457,7 +464,7 @@ def _bonds_forward(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, r0_ptr, sc
     tiny = tl.load(sc_ptr).to(DT)
     a, b, en, _, _, _ = _bond(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, r0_ptr, e, m, n_terms, tiny, DT,
                               HAS_CELL)
-    h = (0.5 * en).to(tl.float64)
+    h = (0.5 * en).to(out_ptr.dtype.element_ty)
     tl.atomic_add(out_ptr + a, h, mask=m, sem="relaxed")
     tl.atomic_add(out_ptr + b, h, mask=m, sem="relaxed")
 
@@ -500,7 +507,7 @@ def _morses_forward(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d_ptr, al_ptr, r
     tiny = tl.load(sc_ptr).to(DT)
     a, b, en, _, _, _ = _morse(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d_ptr, al_ptr, r0_ptr, e, m, n_terms,
                                tiny, DT, HAS_CELL)
-    h = (0.5 * en).to(tl.float64)
+    h = (0.5 * en).to(out_ptr.dtype.element_ty)
     tl.atomic_add(out_ptr + a, h, mask=m, sem="relaxed")
     tl.atomic_add(out_ptr + b, h, mask=m, sem="relaxed")
 
@@ -567,7 +574,7 @@ def _angles_forward(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, st_ptr, k_ptr, x
     bound = tl.load(sc_ptr + 1).to(DT)
     a, c, b, en, _, _, _, _, _, _ = _angle(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, st_ptr, k_ptr, x0_ptr, e, m,
                                            n_terms, tiny, bound, DT, HAS_CELL)
-    tl.atomic_add(out_ptr + c, en.to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + c, en.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 @triton.jit
@@ -816,7 +823,7 @@ def _torsions_forward(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, own_ptr, k_ptr
                                                          cg_ptr, sg_ptr, c0_ptr, e, m, n_terms, tiny, DT, HAS_CELL,
                                                          FORM, S, NMAX)
     own = tl.load(own_ptr + e, mask=m, other=0).to(tl.int64)
-    tl.atomic_add(out_ptr + own, en.to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + own, en.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 @triton.jit
@@ -891,7 +898,7 @@ def _inversions_forward(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, pl_pt
     tiny = tl.load(sc_ptr).to(DT)
     c, _, _, _, en, _, _, _, _, _, _, _, _, _ = _inversion(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, pl_ptr,
                                                            c0_ptr, e, m, n_terms, tiny, DT, HAS_CELL)
-    tl.atomic_add(out_ptr + c, en.to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + c, en.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 @triton.jit
@@ -969,7 +976,7 @@ def _hbonds_forward(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d0_ptr, r0_ptr, 
     cos_max = tl.load(sc_ptr + 3).to(DT)
     _, hh, _, en, _, _, _, _, _, _ = _hbond(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d0_ptr, r0_ptr, e, m, n_terms,
                                            tiny, cut2, cos_max, DT, HAS_CELL)
-    tl.atomic_add(out_ptr + hh, en.to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + hh, en.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 @triton.jit
@@ -1032,13 +1039,16 @@ class BondedTerms(torch.autograd.Function):
     ``"angle"``, ``"torsion"``, ``"inversion"`` or ``"hbond"``) from the positions ``(N, 3)``, the cells
     ``(B, 3, 3)``, the atoms' structures, the term atoms ``idx`` ``(A, M)``, their image shifts
     ``(A - 1, M, 3)`` (or ``None`` without cells) and the term parameters ``params`` (see the kernels); the
-    model's precision ``dtype``. Differentiable once, in the positions and the cells."""
+    model's precision ``dtype``; ``keep_dtype`` the energies and the gradients accumulated in ``dtype`` instead
+    of float64. Differentiable once, in the positions and the cells."""
 
     @staticmethod
-    def forward(ctx, pos, cell, batch, idx, shifts, kind: str, params: tuple, dtype, scalars, options: dict):
+    def forward(ctx, pos, cell, batch, idx, shifts, kind: str, params: tuple, dtype, scalars, options: dict,
+                keep_dtype: bool = False):
         N = int(pos.shape[0])
         M = int(idx.shape[1])
-        out = torch.zeros(N, dtype=torch.float64, device=pos.device)
+        ctx.acc = _acc(dtype, keep_dtype)
+        out = torch.zeros(N, dtype=ctx.acc, device=pos.device)
         cell_t, bat_t, s_t, has = _cell_args(pos, cell, batch, shifts)
         pos_c = pos.detach().contiguous()
         idx = idx.contiguous()
@@ -1061,8 +1071,8 @@ class BondedTerms(torch.autograd.Function):
     def backward(ctx, g):
         pos_c, cell_t, bat_t, s_t, idx, scalars, *params, pos_in, cell_in = ctx.saved_tensors
         N = int(pos_c.shape[0])
-        gpos = torch.zeros(N, 3, dtype=torch.float64, device=pos_c.device)
-        gcell = torch.zeros(cell_t.shape[0], 9, dtype=torch.float64, device=pos_c.device) if ctx.has else gpos
+        gpos = torch.zeros(N, 3, dtype=ctx.acc, device=pos_c.device)
+        gcell = torch.zeros(cell_t.shape[0], 9, dtype=ctx.acc, device=pos_c.device) if ctx.has else gpos
         g = g.contiguous()
         grid = (triton.cdiv(max(ctx.M, 1), BLOCK),)
         if ctx.M:
@@ -1073,17 +1083,18 @@ class BondedTerms(torch.autograd.Function):
         if ctx.cell_shape is not None and ctx.cell_grad:
             g_cell = gcell.reshape(ctx.cell_shape).to(ctx.cell_dtype)
         return _delayed((pos_in, cell_in), gpos.to(pos_c.dtype), g_cell, None, None, None, None, None, None, None,
-                        None)
+                        None, None)
 
 
 def bonded_terms(pos: Tensor, cell: Optional[Tensor], batch: Tensor, idx: Tensor, shifts: Optional[Tensor], kind: str,
                  params: tuple, dtype: torch.dtype, tiny: float, bound: float = 1.0, options: Optional[dict] = None,
-                 extra: tuple = (0.0, 0.0)) -> Tensor:
+                 extra: tuple = (0.0, 0.0), keep_dtype: bool = False) -> Tensor:
     """The per-atom energies ``(N,)`` in ``dtype`` of one class of bonded terms (see :class:`BondedTerms`);
-    ``extra`` the squared cutoff and the cosine bound of the hydrogen bonds."""
-    sc = _scalars((float(tiny), float(bound)) + tuple(float(x) for x in extra), pos.device)
+    ``extra`` the squared cutoff and the cosine bound of the hydrogen bonds; ``keep_dtype`` every sum in
+    ``dtype`` instead of float64."""
+    sc = _scalars((float(tiny), float(bound)) + tuple(float(x) for x in extra), pos.device, _acc(dtype, keep_dtype))
     e = BondedTerms.apply(pos, cell, batch, idx, shifts, kind, tuple(p.detach() for p in params), dtype, sc,
-                          options or {})
+                          options or {}, keep_dtype)
     return e.to(dtype)
 
 
@@ -1092,13 +1103,16 @@ class PairTerms(torch.autograd.Function):
     pair list ``(src, dst)`` with image shifts ``shifts`` ``(E, 3)`` (or ``None``), from the positions and cells,
     without the pairs in the exclusion rows ``(ptr, cols, width)`` of one structure of ``n_local`` atoms (or
     ``None``), with compact atom types ``t``, charges ``q`` and the ``(T, T, 3)`` table of the form;
-    differentiable once, in the positions and the cells."""
+    ``keep_dtype`` the energies and the gradients accumulated in ``dtype`` instead of float64; differentiable
+    once, in the positions and the cells."""
 
     @staticmethod
-    def forward(ctx, pos, cell, batch, src, dst, shifts, exclusions, n_local, t, q, table, dtype, scalars, options):
+    def forward(ctx, pos, cell, batch, src, dst, shifts, exclusions, n_local, t, q, table, dtype, scalars, options,
+                keep_dtype: bool = False):
         N = int(pos.shape[0])
         E = int(src.shape[0])
-        out = torch.zeros(N, 2, dtype=torch.float64, device=pos.device)
+        ctx.acc = _acc(dtype, keep_dtype)
+        out = torch.zeros(N, 2, dtype=ctx.acc, device=pos.device)
         cell_t, bat_t, s_t, has = _cell_args(pos, cell, batch, shifts)
         pos_c = pos.detach().contiguous()
         xp, xk, width = exclusions if exclusions is not None else (pos_c, pos_c, 0)
@@ -1120,26 +1134,27 @@ class PairTerms(torch.autograd.Function):
     def backward(ctx, g):
         *args, pos_in, cell_in = ctx.saved_tensors
         pos_c, cell_t = args[3], args[4]
-        gpos = torch.zeros(pos_c.shape[0], 3, dtype=torch.float64, device=pos_c.device)
-        gcell = torch.zeros(cell_t.shape[0], 9, dtype=torch.float64, device=pos_c.device) if ctx.has else gpos
+        gpos = torch.zeros(pos_c.shape[0], 3, dtype=ctx.acc, device=pos_c.device)
+        gcell = torch.zeros(cell_t.shape[0], 9, dtype=ctx.acc, device=pos_c.device) if ctx.has else gpos
         if ctx.E:
             _go(_pairs_backward, (triton.cdiv(ctx.E, BLOCK),), *args, g.contiguous(), gpos, gcell, ctx.E, ctx.n_local,
                                                           ctx.T, **ctx.flags, CELL_GRAD=ctx.cell_grad, BLOCK=BLOCK,
                                                           num_warps=WARPS)
         g_cell = gcell.reshape(ctx.cell_shape).to(ctx.cell_dtype) if ctx.cell_shape is not None and ctx.cell_grad \
             else None
-        return _delayed((pos_in, cell_in), gpos.to(pos_c.dtype), g_cell, *((None,) * 12))
+        return _delayed((pos_in, cell_in), gpos.to(pos_c.dtype), g_cell, *((None,) * 13))
 
 
 def pair_terms(pos: Tensor, cell: Optional[Tensor], batch: Tensor, src: Tensor, dst: Tensor,
                shifts: Optional[Tensor], exclusions: Optional[tuple], n_local: int, t: Tensor, q: Tensor,
                table: Tensor, dtype: torch.dtype, ke: float, tiny: float, cutoff: float, width: float,
-               form: int) -> tuple:
-    """The per-atom van der Waals and Coulomb energies ``(N,)`` each in ``dtype`` of :class:`PairTerms`."""
+               form: int, keep_dtype: bool = False) -> tuple:
+    """The per-atom van der Waals and Coulomb energies ``(N,)`` each in ``dtype`` of :class:`PairTerms`;
+    ``keep_dtype`` every sum in ``dtype`` instead of float64."""
     sc = _scalars((float(ke), float(tiny), float(cutoff) ** 2, float(cutoff - width),
-                   1.0 / width if width > 0 else 0.0), pos.device)
+                   1.0 / width if width > 0 else 0.0), pos.device, _acc(dtype, keep_dtype))
     e = PairTerms.apply(pos, cell, batch, src, dst, shifts, exclusions, n_local, t, q.detach(), table.detach(),
-                        dtype, sc, dict(FORM=int(form), SWITCH=width > 0))
+                        dtype, sc, dict(FORM=int(form), SWITCH=width > 0), keep_dtype)
     return e[:, 0].to(dtype), e[:, 1].to(dtype)
 
 

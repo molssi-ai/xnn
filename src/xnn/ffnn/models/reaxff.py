@@ -1178,7 +1178,7 @@ class ReaxFF(ClassicalFastPath, InteratomicPotential):
         h_src, h_dst = src.index_select(0, once), dst.index_select(0, once)
         h_r, h_tap, h_rth = r.index_select(0, once), tap.index_select(0, once), rth.index_select(0, once)
         h_si, h_sj = si.index_select(0, once), sj.index_select(0, once)
-        weight = torch.where(h_src == h_dst, 0.5, 1.0).to(h_r.dtype)
+        weight = 1.0 - 0.5 * (h_src == h_dst).to(h_r.dtype)
         rvdw2 = 2.0 * self._pair("rvdw")[h_si, h_sj]
         if lammps and self.vdw_type == 2:
             f13 = h_r
@@ -1260,7 +1260,8 @@ class ReaxFF(ClassicalFastPath, InteratomicPotential):
                              pr("Desi"), pr("Depi"), pr("Depp"), pr("be1"), pr("be2")], -1)
         return bond_corrections(b_src, b_dst, bop_si, bop_pi, bop_pp, deltap, s,
                                 torch.stack([P["val"], P["valboc"]], -1), table,
-                                torch.stack([P["boc1"].reshape(()), P["boc2"].reshape(())]), dtype, act)
+                                torch.stack([P["boc1"].reshape(()), P["boc2"].reshape(())]), dtype, act,
+                                keep_dtype=self.pure_float32)
 
     def _fast_pairs(self, pos, cell, batch, src, dst, shifts, s, q, dtype, vdw1: Optional[float] = None,
                     forces: bool = False) -> tuple:
@@ -1280,7 +1281,7 @@ class ReaxFF(ClassicalFastPath, InteratomicPotential):
         ke = LAMMPS_C_ELE * KCAL_TO_EV if lammps else KE
         return nonbonded(pos, cell, batch, src, dst, shifts, s, q, table, dtype, ke, self.cutoff,
                          float(P["vdw1"]) if vdw1 is None else vdw1, SAFETY, not (lammps and self.vdw_type == 2),
-                         wall, twice=self._twice() and not forces, forces=forces)
+                         wall, twice=self._twice() and not forces, forces=forces, keep_dtype=self.pure_float32)
 
     def _fast_terms(self, data: AtomicGraph) -> bool:
         """Whether the terms with kernels run on them: ``use_fast`` on, a CUDA device with Triton, no
@@ -1760,7 +1761,7 @@ class ReaxFF(ClassicalFastPath, InteratomicPotential):
             gen = torch.stack([P[n].reshape(()) for n in ("tor2", "tor3", "tor4", "cot2")] + [exptol.reshape(())])
             e = kernel_terms("_torsions_nn_forward", (e_i, e_c, e_l, ti, tj, tk, tl),
                              (b_vec, b_r, bo, bopi, fbo, s, delta - P["valang"][s], tor, gen), N, 2,
-                             (len(self.species),), b_r.dtype, twice=self._twice())
+                             (len(self.species),), b_r.dtype, twice=self._twice(), keep_dtype=self.pure_float32)
             return e[:, 0], e[:, 1]
 
         v_ij = -b_vec[e_i]                              # x_i - x_j
@@ -1891,7 +1892,7 @@ class ReaxFF(ClassicalFastPath, InteratomicPotential):
             # only the acceptor edges in use (their gradient stays small)
             e = kernel_terms("_hbonds_nn_forward", (d_e, torch.arange(a_e.shape[0], device=a_e.device), hi, hj, hk),
                              (b_vec, b_r, bo0, fhb, vec[a_e], r[a_e], s, hb, gen), N, 1, (len(self.species),),
-                             r.dtype, twice=self._twice())
+                             r.dtype, twice=self._twice(), keep_dtype=self.pure_float32)
             return e[:, 0]
         rij = b_r[d_e]
         rjk = r[a_e]
@@ -2209,10 +2210,11 @@ class ReaxFF(ClassicalFastPath, InteratomicPotential):
         consts = [SAFETY, 57.29577951] if nn else [LAMMPS_THB_CUT, LAMMPS_PI]
         from .classical_kernels import _scalars
         gen = torch.cat([torch.stack([P[n].reshape(()) for n in ("val6", "val10", "pen2", "coa3", "coa4")]),
-                         _scalars(tuple(consts + [bound]), b_r.device).to(b_r.dtype)])
+                         _scalars(tuple(consts + [bound]), b_r.device, b_r.dtype)])
         e = kernel_terms("_angles_forward", (e1, e2, center, ai, ak),
                          (b_vec, b_r, bo, bo if fbo is None else fbo, s, sbo2, dang, f9, sig, delta, ang, sp, gen),
-                         N, 3, (len(self.species),), b_r.dtype, {"NN": nn}, twice=self._twice(), act=act)
+                         N, 3, (len(self.species),), b_r.dtype, {"NN": nn}, twice=self._twice(), act=act,
+                         keep_dtype=self.pure_float32)
         return e[:, 0], e[:, 1], e[:, 2]
 
     def _fast_torsions(self, s, N, b_vec, b_r, bo0, bopi, delta, index: tuple, act: Optional[Tensor] = None,
@@ -2226,10 +2228,11 @@ class ReaxFF(ClassicalFastPath, InteratomicPotential):
         tor = torch.stack([self._tor(n) for n in ("tor1", "V1", "V2", "V3", "cot1")], -1)
         from .classical_kernels import _scalars
         gen = torch.cat([torch.stack([P[n].reshape(()) for n in ("tor2", "tor3", "tor4", "cot2")]),
-                         _scalars((LAMMPS_THB_CUT,), b_r.device).to(b_r.dtype)])
+                         _scalars((LAMMPS_THB_CUT,), b_r.device, b_r.dtype)])
         consts = None if gate is None else {"ACT": 2, "THB": float(gate)}
         e = kernel_terms("_torsions_forward", index, (b_vec, b_r, bo0, bopi, s, delta - P["valang"][s], tor, gen),
-                         N, 2, (len(self.species),), b_r.dtype, consts, twice=self._twice(), act=act)
+                         N, 2, (len(self.species),), b_r.dtype, consts, twice=self._twice(), act=act,
+                         keep_dtype=self.pure_float32)
         return e[:, 0], e[:, 1]
 
     def _fast_hbonds(self, s, N, b_vec, b_r, bo0, a_vec, a_r, index: tuple, act: Optional[Tensor] = None,
@@ -2250,7 +2253,7 @@ class ReaxFF(ClassicalFastPath, InteratomicPotential):
             consts.update(ACT=2, HBT=float(gate[0]), HBL2=float(gate[1]), SAFE=SAFETY)
         e = kernel_terms("_hbonds_forward", index, (b_vec, b_r, bo0, a_vec, a_r, s, hb, a_vec if off is None else off),
                          N, 1, (len(self.species),), b_r.dtype, consts, twice=self._twice(), act=act,
-                         keep=("ev_ptr", "off_ptr") if pos else ())
+                         keep=("ev_ptr", "off_ptr") if pos else (), keep_dtype=self.pure_float32)
         return e[:, 0]
 
     def _lammps_torsion_terms(self, s, N, b_src, b_dst, b_vec, b_r, b_shift,

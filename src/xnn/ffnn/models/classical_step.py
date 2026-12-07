@@ -18,7 +18,7 @@ from xnn.common.data import structure_to_graph
 from xnn.common.data.neighborlist import cell_grid, unique_pairs
 from xnn.common.models.fast import graph_capture
 
-from .classical_fast import exclusion_rows, image_shifts
+from .classical_fast import exclusion_rows, image_shifts, keeps_dtype
 from .geometry import TINY, pair_image_shifts
 
 
@@ -41,12 +41,12 @@ def _spec(model, B: int, n: int, q: Tensor) -> dict:
     return model._fast_spec(B, n, q)
 
 
-def _shortest_width(g) -> float:
+def _shortest_width(g, keep_dtype: bool = False) -> float:
     """The smallest distance between opposite faces of the cell over its periodic axes (``inf`` without
-    one): no lattice vector is shorter."""
+    one): no lattice vector is shorter; in float64, or with ``keep_dtype`` in the cell's precision."""
     if g.cell is None or g.pbc is None or not bool(g.pbc.any()):
         return float("inf")
-    h = g.cell[0].double()
+    h = g.cell[0] if keep_dtype else g.cell[0].double()
     volume = torch.det(h).abs()
     widths = [float(volume / torch.linalg.norm(torch.cross(h[(a + 1) % 3], h[(a + 2) % 3], dim=0)))
               for a in range(3) if bool(g.pbc[0, a])]
@@ -106,6 +106,11 @@ class ClassicalStepper:
         self.ptr = None
         self.work = {}
 
+    @property
+    def keep_dtype(self) -> bool:
+        """Whether the steps sum in the model's precision (its ``pure_float32`` option) instead of float64."""
+        return keeps_dtype(self.model)
+
     def _graph(self, struct: dict, device: torch.device, dtype: torch.dtype, rows: Optional[tuple] = None):
         """The structure with the pairs within ``cutoff + skin`` once each, ``i < k``, sorted by ``i``
         (:func:`~xnn.common.data.neighborlist.unique_pairs`: an atom's own images left out), and whether the
@@ -117,7 +122,7 @@ class ClassicalStepper:
         if self.base is None:
             self.base = structure_to_graph(struct, rc, device=device)
             pos = self.base.pos
-            width = _shortest_width(self.base)
+            width = _shortest_width(self.base, self.keep_dtype)
             if width <= rc:
                 raise ValueError(f"the stepper's list has no periodic images of an atom itself: the cell's "
                                  f"width {width:.3f} A must exceed cutoff + skin = {rc:.3f} A (evaluate the "
@@ -349,7 +354,7 @@ class ClassicalStepper:
             k, img = self.staged
             return hbond_triplets(self.rows, k, img, g.pos.detach(), torch.diagonal(g.cell[0]), hyd,
                                   model.hbond_acceptor, model.hbond_cutoff + self.skin,
-                                  None if kept is None else (kept[0], kept[3]))
+                                  None if kept is None else (kept[0], kept[3]), keep_dtype=self.keep_dtype)
         E = int(i.shape[0])
         donor, acceptor = hyd[:, 0] >= 0, model.hbond_acceptor
         fwd, bwd = donor[i] & acceptor[k], donor[k] & acceptor[i]
@@ -407,23 +412,26 @@ class ClassicalStepper:
         dtype = self.dtype
         bound = min(0.9999999999, 1.0 - 4.0 * torch.finfo(dtype).eps)
         pos, cell, batch = self.pos, self.cell, self.batch
-        total = torch.zeros((), dtype=torch.float64, device=pos.device)
+        # the totals in float64, or in the model's precision (its pure_float32 option)
+        keep = self.keep_dtype
+        acc = dtype if keep else torch.float64
+        total = torch.zeros((), dtype=acc, device=pos.device)
         for idx, kind, params, options, shifts in self.bonded:
             total = total + kk.bonded_terms(pos, cell, batch, idx, shifts, kind, params, dtype, TINY, bound,
-                                            options).double().sum()
+                                            options, keep_dtype=keep).to(acc).sum()
         if self.p14 is not None:
             pairs, shifts, compact, q, table, ke = self.p14
             e_v, e_c = kk.pair_terms(pos, cell, batch, pairs[0], pairs[1], shifts, None, 1, compact, q, table, dtype,
-                                     ke, TINY, 1.0e15, 0.0, 0)
-            total = total + e_v.double().sum() + e_c.double().sum()
+                                     ke, TINY, 1.0e15, 0.0, 0, keep_dtype=keep)
+            total = total + e_v.to(acc).sum() + e_c.to(acc).sum()
         if self.hb is not None:
             idx, d0, r0, sh, extra = self.hb
             total = total + kk.bonded_terms(pos, cell, batch, idx, sh, "hbond", (d0, r0), dtype, TINY, bound, {},
-                                            extra).double().sum()
+                                            extra, keep_dtype=keep).to(acc).sum()
         n_local, compact, q, table, ke, cutoff, width, form = self.nb
         e_v, e_c = kk.pair_terms(pos, cell, batch, self.src, self.dst, self.shifts, None, n_local, compact, q, table,
-                                 dtype, ke, TINY, cutoff, width, form)
-        total = total + e_v.double().sum() + e_c.double().sum()
+                                 dtype, ke, TINY, cutoff, width, form, keep_dtype=keep)
+        total = total + e_v.to(acc).sum() + e_c.to(acc).sum()
         forces = -torch.autograd.grad(total, pos)[0]
         return total + self.const, forces
 
@@ -432,7 +440,7 @@ class ClassicalStepper:
         from .classical_cpu import Plan
         dtype = self.dtype
         bound = min(0.9999999999, 1.0 - 4.0 * torch.finfo(dtype).eps)
-        plan = Plan(self.pos.detach(), self.cell, self.batch, dtype)
+        plan = Plan(self.pos.detach(), self.cell, self.batch, dtype, keep_dtype=self.keep_dtype)
         for idx, kind, params, options, shifts in self.bonded:
             plan.bonded(idx, shifts, kind, params, TINY, bound, options)
         if self.p14 is not None:
@@ -452,7 +460,7 @@ class ClassicalStepper:
         from .classical_cpu import Moves
         new = pos.to(dtype=self.pos.dtype).contiguous()
         if self.moves is None:
-            self.moves = Moves(new, self.pos.detach(), self.reference, 0.5 * self.skin)
+            self.moves = Moves(new, self.pos.detach(), self.reference, 0.5 * self.skin, keep_dtype=self.keep_dtype)
         if self.moves(new):
             self._build(struct)
             with torch.no_grad():
@@ -470,7 +478,8 @@ class ClassicalStepper:
         return bool((step * step).sum(-1).max() > (0.5 * self.skin) ** 2)
 
     def __call__(self, struct: dict, energy: bool = True) -> dict:
-        """The energy ``(1,)`` (float64) and forces ``(N, 3)`` at the positions of ``struct``.
+        """The energy ``(1,)`` (float64; the model's precision with its ``pure_float32`` option) and forces
+        ``(N, 3)`` at the positions of ``struct``.
 
         Parameters
         ----------

@@ -9,6 +9,8 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from xnn.common.models.ops import cell_volume
+
 from . import gfnfflib as lib
 
 BOHR = lib.BOHR
@@ -20,6 +22,7 @@ HB_LIST2 = 450.0
 _CUBE2 = np.array(list(itertools.product(range(-2, 3), repeat=3)), dtype=float)
 _CUBE1 = np.array(list(itertools.product(range(-1, 2), repeat=3)), dtype=float)
 _SHORT = np.array([v for v in itertools.product(range(-3, 4), repeat=3) if any(v)], dtype=float)
+_NUMPY = {torch.float64: np.float64, torch.float32: np.float32}
 #: images of a pair within this distance (Bohr) of its minimum image are all centres of the real-space sum
 NEAR_IMAGE = 0.01
 
@@ -59,10 +62,28 @@ def ewald_eta(cellb: np.ndarray, gamma: float = math.inf) -> float:
     return 0.5 * (lo + hi)
 
 
-def mean_gamma(model) -> float:
-    """Gaussian-charge exponent ``1/sqrt(2 <alpha^2>)`` of the mean squared charge width of the atoms (1/Bohr)."""
-    g = torch.diagonal(model.e_g).detach().double()
+def mean_gamma(model, keep_dtype: bool = False) -> float:
+    """Gaussian-charge exponent ``1/sqrt(2 <alpha^2>)`` of the mean squared charge width of the atoms (1/Bohr),
+    formed in float64 or with ``keep_dtype`` in the precision of the model."""
+    g = torch.diagonal(model.e_g).detach()
+    if not keep_dtype:
+        g = g.double()
     return float(1.0 / torch.sqrt((1.0 / g ** 2).mean()))
+
+
+def _host(values, like: Tensor) -> Tensor:
+    """A host array as a tensor of the precision and on the device of ``like``, cast on the host."""
+    return torch.as_tensor(np.asarray(values, dtype=_NUMPY[like.dtype]), device=like.device)
+
+
+def scale_weights(g: Tensor) -> Tensor:
+    """The reference weights ``g`` ``(N, R)`` times an exact power of two that brings each row's sum near one.
+
+    The normalized weights and their gradient keep every bit, and the second derivatives of the normalization stay
+    in range in single precision for a count far from every reference.
+    """
+    norm = g.detach().sum(1, keepdim=True)
+    return g * (torch.frexp(norm).mantissa / norm)
 
 
 def counts(model, x: Tensor, cellb: Tensor) -> Tensor:
@@ -86,16 +107,16 @@ def _ewald_matrix(x: Tensor, cellb: Tensor, gam: Tensor, eta: float) -> Tensor:
     ``NEAR_IMAGE`` of the shortest),
     reciprocal space (the fixed +-2 cube) and the self term, without the hardness."""
     n = x.shape[0]
-    vol = torch.abs(torch.det(cellb))
+    vol = cell_volume(cellb)
     # minimum images among the raw difference of the wrapped coordinates and its +-1 neighbours
     f = (x[None, :, :] - x[:, None, :]) @ torch.linalg.inv(cellb)
-    cand = torch.as_tensor(_CUBE1, dtype=x.dtype, device=x.device)
+    cand = _host(_CUBE1, x)
     v = (f[:, :, None, :] + cand[None, None]) @ cellb
     l2 = (v.detach() ** 2).sum(-1)
     ln = torch.sqrt(l2)
     tied = ln <= ln.min(-1, keepdim=True).values + NEAR_IMAGE
     i, j, k = torch.nonzero(tied, as_tuple=True)
-    tr = torch.as_tensor(_CUBE2, dtype=x.dtype, device=x.device) @ cellb
+    tr = _host(_CUBE2, x) @ cellb
     d = v[i, j, k][:, None, :] + tr[None]
     r2 = (d ** 2).sum(-1)
     small = r2.detach() < 1e-20
@@ -105,7 +126,7 @@ def _ewald_matrix(x: Tensor, cellb: Tensor, gam: Tensor, eta: float) -> Tensor:
     real = torch.zeros((n, n), dtype=x.dtype, device=x.device).index_put((i, j), per, accumulate=True)
     real = real / tied.sum(-1).to(x.dtype)
     rec_vec = 2.0 * math.pi * torch.linalg.inv(cellb).T
-    g = torch.as_tensor(_CUBE2[np.any(_CUBE2 != 0, axis=1)], dtype=x.dtype, device=x.device) @ rec_vec
+    g = _host(_CUBE2[np.any(_CUBE2 != 0, axis=1)], x) @ rec_vec
     k2 = (g ** 2).sum(-1)
     w = 4.0 * math.pi / vol * torch.exp(-k2 / (4.0 * eta ** 2)) / k2
     ph = x @ g.T
@@ -130,7 +151,7 @@ def _constraints(model, dtype, device):
 def electrostatics(model, x: Tensor, cellb: Tensor, logcn: Tensor) -> Tensor:
     """EEQ charges and their energy over the images (Hartree); ``x`` and ``cellb`` in Bohr."""
     n = x.shape[0]
-    eta = ewald_eta(cellb.detach().cpu().double().numpy(), mean_gamma(model))
+    eta = ewald_eta(cellb.detach().cpu().numpy(), mean_gamma(model, model.pure_float32))
     a = _ewald_matrix(x, cellb, model.e_g.to(x.dtype), eta) + torch.diag(model.e_diag.to(x.dtype))
     pos = logcn > 0
     xx = model.e_x0.to(x.dtype) + model.e_kappa.to(x.dtype) * torch.where(
@@ -149,13 +170,12 @@ def dispersion(model, x: Tensor, cellb: Tensor, logcn: Tensor) -> Tensor:
     """Dispersion energy over the capped translation list (Hartree); an atom and its own images at full weight."""
     n = x.shape[0]
     g = torch.exp(-4.0 * (logcn[:, None] - model.d_ref.to(x.dtype)) ** 2)
-    g = torch.where(model.d_valid, g, torch.zeros_like(g))
+    g = scale_weights(torch.where(model.d_valid, g, torch.zeros_like(g)))
     alpha = torch.einsum("nr,krn->nk", g / g.sum(1, keepdim=True), model.d_alpha.to(x.dtype))
     c6 = (3.0 / math.pi) * (alpha * model.d_w.to(x.dtype)) @ alpha.T
-    cell = cellb.detach().cpu().double().numpy() * BOHR
+    cell = np.asarray(cellb.detach().cpu().numpy(), dtype=float) * BOHR
     # every translation of the capped list; the cutoff applies to the pair distances only
-    sh = np.asarray(lib.translation_list(cell, DISP_LIST2, cap=True), dtype=float)
-    tr = torch.as_tensor(sh, dtype=x.dtype, device=x.device) @ cellb
+    tr = _host(lib.translation_list(cell, DISP_LIST2, cap=True), x) @ cellb
     d = x[None, :, None, :] - x[:, None, None, :] + tr[None, None, :, :]
     r2 = (d ** 2).sum(-1)
     ok = (r2.detach() > 1e-20) & (r2.detach() < DISP_CUT ** 2)
@@ -508,7 +528,7 @@ def hb_xb(rows: dict, x: Tensor, cellb: Tensor) -> dict:
     dt, dev = x.dtype, x.device
 
     def tt(v):
-        return torch.as_tensor(v, dtype=dt, device=dev)
+        return _host(v, x)
 
     def ti(v):
         return torch.as_tensor(v, dtype=torch.long, device=dev)
@@ -619,10 +639,10 @@ def _extended(model, idx, sh):
 
 
 @_plain_pages
-def kernel_tables(model) -> dict:
+def kernel_tables(model, dtype: torch.dtype = torch.float64) -> dict:
     """The hydrogen- and halogen-bond rows of the bound lists in the layout of the molecular kernels, every atom an
     index of the atoms of the cell followed by the images the rows reach (images new to the model are added to its
-    extended atoms)."""
+    extended atoms); the parameters of the rows in ``dtype``."""
     rows = model._hbxb_rows
     dev = model.rcov.device
 
@@ -630,7 +650,7 @@ def kernel_tables(model) -> dict:
         return torch.as_tensor(np.asarray(v, dtype=np.int64).reshape(-1, w), dtype=torch.long, device=dev)
 
     def lf(*cols):
-        return torch.as_tensor(np.stack([np.asarray(c, dtype=float).reshape(-1) for c in cols], 1), dtype=torch.float64,
+        return torch.as_tensor(np.stack([np.asarray(c, dtype=_NUMPY[dtype]).reshape(-1) for c in cols], 1),
                                device=dev).contiguous()
 
     def ext3(idx, sh):

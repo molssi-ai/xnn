@@ -160,10 +160,10 @@ def _pairs_forward_t(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_pt
     """Tangent of the kernel ``_pairs_forward``: tangents read and written through ``pos_ptr_t``, ``e_ptr_t``."""
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
     (i, k, m, _, _, _, ev, _, ec, _, __t, __t, __t, ev_t, __t, ec_t, __t) = _pair_t_0002000000000000000000(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_ptr, xk_ptr, t_ptr, q_ptr, tab_ptr, sc_ptr, e, e < n_edges, n_local, n_types, DT, HAS_CELL, EXCL, MAXE, FORM, SWITCH, pos_ptr_t)
-    hv = (0.5 * ev).to(tl.float64)
-    hv_t = (0.5 * ev_t).to(tl.float64)
-    hc = (0.5 * ec).to(tl.float64)
-    hc_t = (0.5 * ec_t).to(tl.float64)
+    hv = (0.5 * ev).to(e_ptr.dtype.element_ty)
+    hv_t = (0.5 * ev_t).to(e_ptr.dtype.element_ty)
+    hc = (0.5 * ec).to(e_ptr.dtype.element_ty)
+    hc_t = (0.5 * ec_t).to(e_ptr.dtype.element_ty)
     (i0, i1, same, tail, rest) = _segments(src_ptr, i, m, n_edges, BLOCK)
     _add_sorted(e_ptr, i0 * 2, i1 * 2, i * 2, hv, same, tail, rest, TAIL=1)
     _add_sorted(e_ptr_t, i0 * 2, i1 * 2, i * 2, hv_t, same, tail, rest, TAIL=1)
@@ -204,8 +204,8 @@ def _bonds_forward_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, r0_ptr, 
     m = e < n_terms
     tiny = tl.load(sc_ptr).to(DT)
     (a, b, en, _, _, _, en_t, __t, __t, __t) = _bond_t_2000000000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, r0_ptr, e, m, n_terms, tiny, DT, HAS_CELL, pos_ptr_t)
-    h = (0.5 * en).to(tl.float64)
-    h_t = (0.5 * en_t).to(tl.float64)
+    h = (0.5 * en).to(out_ptr.dtype.element_ty)
+    h_t = (0.5 * en_t).to(out_ptr.dtype.element_ty)
     tl.atomic_add(out_ptr + a, h, mask=m, sem='relaxed')
     tl.atomic_add(out_ptr_t + a, h_t, mask=m, sem='relaxed')
     tl.atomic_add(out_ptr + b, h, mask=m, sem='relaxed')
@@ -244,8 +244,8 @@ def _morses_forward_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d_ptr, al_ptr,
     m = e < n_terms
     tiny = tl.load(sc_ptr).to(DT)
     (a, b, en, _, _, _, en_t, __t, __t, __t) = _morse_t_20000000000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d_ptr, al_ptr, r0_ptr, e, m, n_terms, tiny, DT, HAS_CELL, pos_ptr_t)
-    h = (0.5 * en).to(tl.float64)
-    h_t = (0.5 * en_t).to(tl.float64)
+    h = (0.5 * en).to(out_ptr.dtype.element_ty)
+    h_t = (0.5 * en_t).to(out_ptr.dtype.element_ty)
     tl.atomic_add(out_ptr + a, h, mask=m, sem='relaxed')
     tl.atomic_add(out_ptr_t + a, h_t, mask=m, sem='relaxed')
     tl.atomic_add(out_ptr + b, h, mask=m, sem='relaxed')
@@ -327,8 +327,8 @@ def _angles_forward_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, st_ptr, k_ptr,
     tiny = tl.load(sc_ptr).to(DT)
     bound = tl.load(sc_ptr + 1).to(DT)
     (a, c, b, en, _, _, _, _, _, _, en_t, __t, __t, __t, __t, __t, __t) = _angle_t_200000000000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, st_ptr, k_ptr, x0_ptr, e, m, n_terms, tiny, bound, DT, HAS_CELL, pos_ptr_t)
-    tl.atomic_add(out_ptr + c, en.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + c, en_t.to(tl.float64), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + c, en.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + c, en_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
 
 
 @triton.jit
@@ -2775,8 +2775,8 @@ def _torsions_forward_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, own_ptr, k_p
     tiny = tl.load(sc_ptr).to(DT)
     (_, _, _, _, en, _, _, _, _, _, _, _, _, _, en_t, __t, __t, __t, __t, __t, __t, __t, __t, __t) = _torsion_t_2000000000000000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, n_ptr, cg_ptr, sg_ptr, c0_ptr, e, m, n_terms, tiny, DT, HAS_CELL, FORM, S, NMAX, pos_ptr_t)
     own = tl.load(own_ptr + e, mask=m, other=0).to(tl.int64)
-    tl.atomic_add(out_ptr + own, en.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + own, en_t.to(tl.float64), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + own, en.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + own, en_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
 
 
 @triton.jit
@@ -2863,8 +2863,8 @@ def _inversions_forward_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, pl_
     m = e < n_terms
     tiny = tl.load(sc_ptr).to(DT)
     (c, _, _, _, en, _, _, _, _, _, _, _, _, _, en_t, __t, __t, __t, __t, __t, __t, __t, __t, __t) = _inversion_t_20000000000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, pl_ptr, c0_ptr, e, m, n_terms, tiny, DT, HAS_CELL, pos_ptr_t)
-    tl.atomic_add(out_ptr + c, en.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + c, en_t.to(tl.float64), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + c, en.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + c, en_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
 
 
 @triton.jit
@@ -2956,8 +2956,8 @@ def _hbonds_forward_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d0_ptr, r0_ptr
     cut2 = tl.load(sc_ptr + 2).to(DT)
     cos_max = tl.load(sc_ptr + 3).to(DT)
     (_, hh, _, en, _, _, _, _, _, _, en_t, __t, __t, __t, __t, __t, __t) = _hbond_t_200000000000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d0_ptr, r0_ptr, e, m, n_terms, tiny, cut2, cos_max, DT, HAS_CELL, pos_ptr_t)
-    tl.atomic_add(out_ptr + hh, en.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + hh, en_t.to(tl.float64), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + hh, en.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + hh, en_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
 
 
 @triton.jit
@@ -2968,7 +2968,7 @@ def _cell_grad_t_000000111(gcell_ptr, bat_ptr, s_ptr, a, e, m, gx, gy, gz, gx_t,
     live = c0 != 2147483647
     same = m & (c == c0)
     other = m & (c != c0)
-    si = tl.load(s_ptr + e * 3 + 0, mask=m, other=0.0).to(tl.float64)
+    si = tl.load(s_ptr + e * 3 + 0, mask=m, other=0.0).to(gcell_ptr.dtype.element_ty)
     vx = si * gx
     vx_t = si * gx_t
     vy = si * gy
@@ -2981,7 +2981,7 @@ def _cell_grad_t_000000111(gcell_ptr, bat_ptr, s_ptr, a, e, m, gx, gy, gz, gx_t,
     tl.atomic_add(gcell_ptr + c + 3 * 0, vx, mask=other, sem='relaxed')
     tl.atomic_add(gcell_ptr + c + 3 * 0 + 1, vy, mask=other, sem='relaxed')
     tl.atomic_add(gcell_ptr + c + 3 * 0 + 2, vz, mask=other, sem='relaxed')
-    si = tl.load(s_ptr + e * 3 + 1, mask=m, other=0.0).to(tl.float64)
+    si = tl.load(s_ptr + e * 3 + 1, mask=m, other=0.0).to(gcell_ptr.dtype.element_ty)
     vx = si * gx
     vx_t = si * gx_t
     vy = si * gy
@@ -2994,7 +2994,7 @@ def _cell_grad_t_000000111(gcell_ptr, bat_ptr, s_ptr, a, e, m, gx, gy, gz, gx_t,
     tl.atomic_add(gcell_ptr + c + 3 * 1, vx, mask=other, sem='relaxed')
     tl.atomic_add(gcell_ptr + c + 3 * 1 + 1, vy, mask=other, sem='relaxed')
     tl.atomic_add(gcell_ptr + c + 3 * 1 + 2, vz, mask=other, sem='relaxed')
-    si = tl.load(s_ptr + e * 3 + 2, mask=m, other=0.0).to(tl.float64)
+    si = tl.load(s_ptr + e * 3 + 2, mask=m, other=0.0).to(gcell_ptr.dtype.element_ty)
     vx = si * gx
     vx_t = si * gx_t
     vy = si * gy
@@ -3012,12 +3012,12 @@ def _cell_grad_t_000000111(gcell_ptr, bat_ptr, s_ptr, a, e, m, gx, gy, gz, gx_t,
 @triton.jit
 def _vec_grad_sorted_t_200000001110000000(gpos_ptr, gcell_ptr, bat_ptr, s_ptr, a, b, e, m, gx, gy, gz, first, last, same, tail, rest, HAS_CELL: tl.constexpr, CELL_GRAD: tl.constexpr, gpos_ptr_t, gx_t, gy_t, gz_t):
     """Tangent of ``_vec_grad_sorted`` along the arguments gpos_ptr, gx, gy, gz."""
-    gx = gx.to(tl.float64)
-    gx_t = gx_t.to(tl.float64)
-    gy = gy.to(tl.float64)
-    gy_t = gy_t.to(tl.float64)
-    gz = gz.to(tl.float64)
-    gz_t = gz_t.to(tl.float64)
+    gx = gx.to(gpos_ptr.dtype.element_ty)
+    gx_t = gx_t.to(gpos_ptr.dtype.element_ty)
+    gy = gy.to(gpos_ptr.dtype.element_ty)
+    gy_t = gy_t.to(gpos_ptr.dtype.element_ty)
+    gz = gz.to(gpos_ptr.dtype.element_ty)
+    gz_t = gz_t.to(gpos_ptr.dtype.element_ty)
     tl.atomic_add(gpos_ptr + b * 3, gx, mask=m, sem='relaxed')
     tl.atomic_add(gpos_ptr_t + b * 3, gx_t, mask=m, sem='relaxed')
     tl.atomic_add(gpos_ptr + b * 3 + 1, gy, mask=m, sem='relaxed')
@@ -3050,12 +3050,12 @@ def _pairs_backward_t(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_p
 @triton.jit
 def _vec_grad_t_2000000011100(gpos_ptr, gcell_ptr, bat_ptr, s_ptr, a, b, e, m, gx, gy, gz, HAS_CELL: tl.constexpr, CELL_GRAD: tl.constexpr, gpos_ptr_t, gx_t, gy_t, gz_t):
     """Tangent of ``_vec_grad`` along the arguments gpos_ptr, gx, gy, gz."""
-    gx = gx.to(tl.float64)
-    gx_t = gx_t.to(tl.float64)
-    gy = gy.to(tl.float64)
-    gy_t = gy_t.to(tl.float64)
-    gz = gz.to(tl.float64)
-    gz_t = gz_t.to(tl.float64)
+    gx = gx.to(gpos_ptr.dtype.element_ty)
+    gx_t = gx_t.to(gpos_ptr.dtype.element_ty)
+    gy = gy.to(gpos_ptr.dtype.element_ty)
+    gy_t = gy_t.to(gpos_ptr.dtype.element_ty)
+    gz = gz.to(gpos_ptr.dtype.element_ty)
+    gz_t = gz_t.to(gpos_ptr.dtype.element_ty)
     tl.atomic_add(gpos_ptr + b * 3, gx, mask=m, sem='relaxed')
     tl.atomic_add(gpos_ptr_t + b * 3, gx_t, mask=m, sem='relaxed')
     tl.atomic_add(gpos_ptr + b * 3 + 1, gy, mask=m, sem='relaxed')
@@ -3329,9 +3329,9 @@ def _pairs_forward_r(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_pt
     ___9_b = ___9 * 0.0
     ec__10_b = ec__10 * 0.0
     ___11_b = ___11 * 0.0
-    hv__12 = (0.5 * ev__8).to(tl.float64)
+    hv__12 = (0.5 * ev__8).to(e_ptr.dtype.element_ty)
     hv__12_b = hv__12 * 0.0
-    hc__13 = (0.5 * ec__10).to(tl.float64)
+    hc__13 = (0.5 * ec__10).to(e_ptr.dtype.element_ty)
     hc__13_b = hc__13 * 0.0
     (i0__14, i1__15, same__16, tail__17, rest__18) = _segments(src_ptr, i__2, m__4, n_edges, BLOCK)
     i0__14_b = i0__14 * 0.0
@@ -3354,8 +3354,8 @@ def _pairs_forward_r(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_pt
     (_adj__23, _adj__24) = _segments_r_01100(src_ptr, i__2, m__4, n_edges, BLOCK, i0__14_b, i1__15_b, same__16_b, tail__17_b, rest__18_b)
     i__2_b = i__2_b + _adj__23.to(i__2.dtype)
     m__4_b = m__4_b + _adj__24.to(m__4.dtype)
-    ec__10_b = ec__10_b + (0.5 * hc__13_b).to(tl.float64).to(ec__10.dtype)
-    ev__8_b = ev__8_b + (0.5 * hv__12_b).to(tl.float64).to(ev__8.dtype)
+    ec__10_b = ec__10_b + (0.5 * hc__13_b).to(e_ptr.dtype.element_ty).to(ec__10.dtype)
+    ev__8_b = ev__8_b + (0.5 * hv__12_b).to(e_ptr.dtype.element_ty).to(ev__8.dtype)
     _pair_r_0000000002200000000000(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_ptr, xk_ptr, t_ptr, q_ptr, tab_ptr, sc_ptr, e__1, e__1 < n_edges, n_local, n_types, DT, HAS_CELL, EXCL, MAXE, FORM, SWITCH, q_ptr_g, tab_ptr_g, i__2_b, k__3_b, m__4_b, ___5_b, ___6_b, ___7_b, ev__8_b, ___9_b, ec__10_b, ___11_b)
 
 
@@ -3403,7 +3403,7 @@ def _bonds_forward_r(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, r0_ptr, 
     ___7_b = ___7 * 0.0
     ___8_b = ___8 * 0.0
     ___9_b = ___9 * 0.0
-    h__10 = (0.5 * en__6).to(tl.float64)
+    h__10 = (0.5 * en__6).to(out_ptr.dtype.element_ty)
     h__10_b = h__10 * 0.0
     pass
     pass
@@ -3411,7 +3411,7 @@ def _bonds_forward_r(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, r0_ptr, 
     h__10_b = h__10_b + _cot__11.to(h__10.dtype)
     _cot__12 = tl.load(g_ptr + a__4, mask=m__2, other=0.0)
     h__10_b = h__10_b + _cot__12.to(h__10.dtype)
-    en__6_b = en__6_b + (0.5 * h__10_b).to(tl.float64).to(en__6.dtype)
+    en__6_b = en__6_b + (0.5 * h__10_b).to(out_ptr.dtype.element_ty).to(en__6.dtype)
     _bond_r_0000022000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, r0_ptr, e__1, m__2, n_terms, tiny__3, DT, HAS_CELL, k_ptr_g, r0_ptr_g, a__4_b, b__5_b, en__6_b, ___7_b, ___8_b, ___9_b)
 
 
@@ -3468,7 +3468,7 @@ def _morses_forward_r(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d_ptr, al_ptr,
     ___7_b = ___7 * 0.0
     ___8_b = ___8 * 0.0
     ___9_b = ___9 * 0.0
-    h__10 = (0.5 * en__6).to(tl.float64)
+    h__10 = (0.5 * en__6).to(out_ptr.dtype.element_ty)
     h__10_b = h__10 * 0.0
     pass
     pass
@@ -3476,7 +3476,7 @@ def _morses_forward_r(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d_ptr, al_ptr,
     h__10_b = h__10_b + _cot__11.to(h__10.dtype)
     _cot__12 = tl.load(g_ptr + a__4, mask=m__2, other=0.0)
     h__10_b = h__10_b + _cot__12.to(h__10.dtype)
-    en__6_b = en__6_b + (0.5 * h__10_b).to(tl.float64).to(en__6.dtype)
+    en__6_b = en__6_b + (0.5 * h__10_b).to(out_ptr.dtype.element_ty).to(en__6.dtype)
     _morse_r_00000222000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d_ptr, al_ptr, r0_ptr, e__1, m__2, n_terms, tiny__3, DT, HAS_CELL, d_ptr_g, al_ptr_g, r0_ptr_g, a__4_b, b__5_b, en__6_b, ___7_b, ___8_b, ___9_b)
 
 
@@ -3584,7 +3584,7 @@ def _angles_forward_r(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, st_ptr, k_ptr,
     ___14_b = ___14 * 0.0
     pass
     _cot__15 = tl.load(g_ptr + c__6, mask=m__2, other=0.0)
-    en__8_b = en__8_b + _cot__15.to(tl.float64).to(en__8.dtype)
+    en__8_b = en__8_b + _cot__15.to(out_ptr.dtype.element_ty).to(en__8.dtype)
     _angle_r_000000220000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, st_ptr, k_ptr, x0_ptr, e__1, m__2, n_terms, tiny__3, bound__4, DT, HAS_CELL, k_ptr_g, x0_ptr_g, a__5_b, c__6_b, b__7_b, en__8_b, ___9_b, ___10_b, ___11_b, ___12_b, ___13_b, ___14_b)
 
 
@@ -7067,7 +7067,7 @@ def _torsions_forward_r(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, own_ptr, k_p
     own__18 = tl.load(own_ptr + e__1, mask=m__2, other=0).to(tl.int64)
     pass
     _cot__19 = tl.load(g_ptr + own__18, mask=m__2, other=0.0)
-    en__8_b = en__8_b + _cot__19.to(tl.float64).to(en__8.dtype)
+    en__8_b = en__8_b + _cot__19.to(out_ptr.dtype.element_ty).to(en__8.dtype)
     _torsion_r_0000020222000000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, n_ptr, cg_ptr, sg_ptr, c0_ptr, e__1, m__2, n_terms, tiny__3, DT, HAS_CELL, FORM, S, NMAX, k_ptr_g, cg_ptr_g, sg_ptr_g, c0_ptr_g, ___4_b, ___5_b, ___6_b, ___7_b, en__8_b, ___9_b, ___10_b, ___11_b, ___12_b, ___13_b, ___14_b, ___15_b, ___16_b, ___17_b)
 
 
@@ -7190,7 +7190,7 @@ def _inversions_forward_r(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, pl_
     ___17_b = ___17 * 0.0
     pass
     _cot__18 = tl.load(g_ptr + c__4, mask=m__2, other=0.0)
-    en__8_b = en__8_b + _cot__18.to(tl.float64).to(en__8.dtype)
+    en__8_b = en__8_b + _cot__18.to(out_ptr.dtype.element_ty).to(en__8.dtype)
     _inversion_r_00000202000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, pl_ptr, c0_ptr, e__1, m__2, n_terms, tiny__3, DT, HAS_CELL, k_ptr_g, c0_ptr_g, c__4_b, ___5_b, ___6_b, ___7_b, en__8_b, ___9_b, ___10_b, ___11_b, ___12_b, ___13_b, ___14_b, ___15_b, ___16_b, ___17_b)
 
 
@@ -7315,7 +7315,7 @@ def _hbonds_forward_r(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d0_ptr, r0_ptr
     ___15_b = ___15 * 0.0
     pass
     _cot__16 = tl.load(g_ptr + hh__7, mask=m__2, other=0.0)
-    en__9_b = en__9_b + _cot__16.to(tl.float64).to(en__9.dtype)
+    en__9_b = en__9_b + _cot__16.to(out_ptr.dtype.element_ty).to(en__9.dtype)
     _hbond_r_000002200000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d0_ptr, r0_ptr, e__1, m__2, n_terms, tiny__3, cut2__4, cos_max__5, DT, HAS_CELL, d0_ptr_g, r0_ptr_g, ___6_b, hh__7_b, ___8_b, en__9_b, ___10_b, ___11_b, ___12_b, ___13_b, ___14_b, ___15_b)
 
 
@@ -7574,11 +7574,11 @@ def _pairs_forward_r_t(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_
     ___9_b = ___9 * 0.0
     ec__10_b = ec__10 * 0.0
     ___11_b = ___11 * 0.0
-    hv__12 = (0.5 * ev__8).to(tl.float64)
-    hv__12_t = (0.5 * ev__8_t).to(tl.float64)
+    hv__12 = (0.5 * ev__8).to(e_ptr.dtype.element_ty)
+    hv__12_t = (0.5 * ev__8_t).to(e_ptr.dtype.element_ty)
     hv__12_b = hv__12 * 0.0
-    hc__13 = (0.5 * ec__10).to(tl.float64)
-    hc__13_t = (0.5 * ec__10_t).to(tl.float64)
+    hc__13 = (0.5 * ec__10).to(e_ptr.dtype.element_ty)
+    hc__13_t = (0.5 * ec__10_t).to(e_ptr.dtype.element_ty)
     hc__13_b = hc__13 * 0.0
     (i0__14, i1__15, same__16, tail__17, rest__18) = _segments(src_ptr, i__2, m__4, n_edges, BLOCK)
     i0__14_b = i0__14 * 0.0
@@ -7601,8 +7601,8 @@ def _pairs_forward_r_t(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_
     (_adj__23, _adj__24) = _segments_r_01100(src_ptr, i__2, m__4, n_edges, BLOCK, i0__14_b, i1__15_b, same__16_b, tail__17_b, rest__18_b)
     i__2_b = i__2_b + _adj__23.to(i__2.dtype)
     m__4_b = m__4_b + _adj__24.to(m__4.dtype)
-    ec__10_b = ec__10_b + (0.5 * hc__13_b).to(tl.float64).to(ec__10.dtype)
-    ev__8_b = ev__8_b + (0.5 * hv__12_b).to(tl.float64).to(ev__8.dtype)
+    ec__10_b = ec__10_b + (0.5 * hc__13_b).to(e_ptr.dtype.element_ty).to(ec__10.dtype)
+    ev__8_b = ev__8_b + (0.5 * hv__12_b).to(e_ptr.dtype.element_ty).to(ev__8.dtype)
     _pair_r_0000000002200000000000_t_0002000000000000000000220000000000(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, xp_ptr, xk_ptr, t_ptr, q_ptr, tab_ptr, sc_ptr, e__1, e__1 < n_edges, n_local, n_types, DT, HAS_CELL, EXCL, MAXE, FORM, SWITCH, q_ptr_g, tab_ptr_g, i__2_b, k__3_b, m__4_b, ___5_b, ___6_b, ___7_b, ev__8_b, ___9_b, ec__10_b, ___11_b, pos_ptr_t, q_ptr_g_t, tab_ptr_g_t)
 
 
@@ -7670,8 +7670,8 @@ def _bonds_forward_r_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, r0_ptr
     ___7_b = ___7 * 0.0
     ___8_b = ___8 * 0.0
     ___9_b = ___9 * 0.0
-    h__10 = (0.5 * en__6).to(tl.float64)
-    h__10_t = (0.5 * en__6_t).to(tl.float64)
+    h__10 = (0.5 * en__6).to(out_ptr.dtype.element_ty)
+    h__10_t = (0.5 * en__6_t).to(out_ptr.dtype.element_ty)
     h__10_b = h__10 * 0.0
     pass
     pass
@@ -7679,7 +7679,7 @@ def _bonds_forward_r_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, r0_ptr
     h__10_b = h__10_b + _cot__11.to(h__10.dtype)
     _cot__12 = tl.load(g_ptr + a__4, mask=m__2, other=0.0)
     h__10_b = h__10_b + _cot__12.to(h__10.dtype)
-    en__6_b = en__6_b + (0.5 * h__10_b).to(tl.float64).to(en__6.dtype)
+    en__6_b = en__6_b + (0.5 * h__10_b).to(out_ptr.dtype.element_ty).to(en__6.dtype)
     _bond_r_0000022000000_t_200000000000022000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, r0_ptr, e__1, m__2, n_terms, tiny__3, DT, HAS_CELL, k_ptr_g, r0_ptr_g, a__4_b, b__5_b, en__6_b, ___7_b, ___8_b, ___9_b, pos_ptr_t, k_ptr_g_t, r0_ptr_g_t)
 
 
@@ -7764,8 +7764,8 @@ def _morses_forward_r_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d_ptr, al_pt
     ___7_b = ___7 * 0.0
     ___8_b = ___8 * 0.0
     ___9_b = ___9 * 0.0
-    h__10 = (0.5 * en__6).to(tl.float64)
-    h__10_t = (0.5 * en__6_t).to(tl.float64)
+    h__10 = (0.5 * en__6).to(out_ptr.dtype.element_ty)
+    h__10_t = (0.5 * en__6_t).to(out_ptr.dtype.element_ty)
     h__10_b = h__10 * 0.0
     pass
     pass
@@ -7773,7 +7773,7 @@ def _morses_forward_r_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d_ptr, al_pt
     h__10_b = h__10_b + _cot__11.to(h__10.dtype)
     _cot__12 = tl.load(g_ptr + a__4, mask=m__2, other=0.0)
     h__10_b = h__10_b + _cot__12.to(h__10.dtype)
-    en__6_b = en__6_b + (0.5 * h__10_b).to(tl.float64).to(en__6.dtype)
+    en__6_b = en__6_b + (0.5 * h__10_b).to(out_ptr.dtype.element_ty).to(en__6.dtype)
     _morse_r_00000222000000_t_20000000000000222000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d_ptr, al_ptr, r0_ptr, e__1, m__2, n_terms, tiny__3, DT, HAS_CELL, d_ptr_g, al_ptr_g, r0_ptr_g, a__4_b, b__5_b, en__6_b, ___7_b, ___8_b, ___9_b, pos_ptr_t, d_ptr_g_t, al_ptr_g_t, r0_ptr_g_t)
 
 
@@ -7932,7 +7932,7 @@ def _angles_forward_r_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, st_ptr, k_pt
     ___14_b = ___14 * 0.0
     pass
     _cot__15 = tl.load(g_ptr + c__6, mask=m__2, other=0.0)
-    en__8_b = en__8_b + _cot__15.to(tl.float64).to(en__8.dtype)
+    en__8_b = en__8_b + _cot__15.to(out_ptr.dtype.element_ty).to(en__8.dtype)
     _angle_r_000000220000000_t_200000000000000220000000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, st_ptr, k_ptr, x0_ptr, e__1, m__2, n_terms, tiny__3, bound__4, DT, HAS_CELL, k_ptr_g, x0_ptr_g, a__5_b, c__6_b, b__7_b, en__8_b, ___9_b, ___10_b, ___11_b, ___12_b, ___13_b, ___14_b, pos_ptr_t, k_ptr_g_t, x0_ptr_g_t)
 
 
@@ -14181,7 +14181,7 @@ def _torsions_forward_r_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, own_ptr, k
     own__18 = tl.load(own_ptr + e__1, mask=m__2, other=0).to(tl.int64)
     pass
     _cot__19 = tl.load(g_ptr + own__18, mask=m__2, other=0.0)
-    en__8_b = en__8_b + _cot__19.to(tl.float64).to(en__8.dtype)
+    en__8_b = en__8_b + _cot__19.to(out_ptr.dtype.element_ty).to(en__8.dtype)
     _torsion_r_0000020222000000000_t_2000000000000000000222200000000000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, n_ptr, cg_ptr, sg_ptr, c0_ptr, e__1, m__2, n_terms, tiny__3, DT, HAS_CELL, FORM, S, NMAX, k_ptr_g, cg_ptr_g, sg_ptr_g, c0_ptr_g, ___4_b, ___5_b, ___6_b, ___7_b, en__8_b, ___9_b, ___10_b, ___11_b, ___12_b, ___13_b, ___14_b, ___15_b, ___16_b, ___17_b, pos_ptr_t, k_ptr_g_t, cg_ptr_g_t, sg_ptr_g_t, c0_ptr_g_t)
 
 
@@ -14359,7 +14359,7 @@ def _inversions_forward_r_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, p
     ___17_b = ___17 * 0.0
     pass
     _cot__18 = tl.load(g_ptr + c__4, mask=m__2, other=0.0)
-    en__8_b = en__8_b + _cot__18.to(tl.float64).to(en__8.dtype)
+    en__8_b = en__8_b + _cot__18.to(out_ptr.dtype.element_ty).to(en__8.dtype)
     _inversion_r_00000202000000_t_200000000000002200000000000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, k_ptr, pl_ptr, c0_ptr, e__1, m__2, n_terms, tiny__3, DT, HAS_CELL, k_ptr_g, c0_ptr_g, c__4_b, ___5_b, ___6_b, ___7_b, en__8_b, ___9_b, ___10_b, ___11_b, ___12_b, ___13_b, ___14_b, ___15_b, ___16_b, ___17_b, pos_ptr_t, k_ptr_g_t, c0_ptr_g_t)
 
 
@@ -14546,5 +14546,5 @@ def _hbonds_forward_r_t(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d0_ptr, r0_p
     ___15_b = ___15 * 0.0
     pass
     _cot__16 = tl.load(g_ptr + hh__7, mask=m__2, other=0.0)
-    en__9_b = en__9_b + _cot__16.to(tl.float64).to(en__9.dtype)
+    en__9_b = en__9_b + _cot__16.to(out_ptr.dtype.element_ty).to(en__9.dtype)
     _hbond_r_000002200000000_t_200000000000000220000000000(pos_ptr, cell_ptr, bat_ptr, s_ptr, idx_ptr, d0_ptr, r0_ptr, e__1, m__2, n_terms, tiny__3, cut2__4, cos_max__5, DT, HAS_CELL, d0_ptr_g, r0_ptr_g, ___6_b, hh__7_b, ___8_b, en__9_b, ___10_b, ___11_b, ___12_b, ___13_b, ___14_b, ___15_b, pos_ptr_t, d0_ptr_g_t, r0_ptr_g_t)

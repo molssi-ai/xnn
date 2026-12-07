@@ -157,7 +157,7 @@ def _nb_force_terms(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t_ptr,
 def _nonbonded_forces(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t_ptr, q_ptr, tab_ptr, sc_ptr, g_ptr,
                       gpos_ptr, n_edges, n_types, DT: tl.constexpr, HAS_CELL: tl.constexpr, SHIELD: tl.constexpr,
                       WALL: tl.constexpr, BLOCK: tl.constexpr):
-    """The position gradient (into ``gpos``, float64) of the pair energies of :func:`_nonbonded_forward` from
+    """The position gradient (into ``gpos``) of the pair energies of :func:`_nonbonded_forward` from
     the incoming gradients ``g`` ``(N, 2)`` of the per-atom halves, the charges and the table held fixed: each
     pair's ``dE/dr`` along its vector, in one pass."""
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
@@ -176,13 +176,14 @@ def _nonbonded_energy_forces(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_pt
                              e_ptr, gpos_ptr, n_edges, n_types, DT: tl.constexpr, HAS_CELL: tl.constexpr,
                              SHIELD: tl.constexpr, WALL: tl.constexpr, BLOCK: tl.constexpr):
     """A step's pairs in one pass: the total van der Waals and Coulomb energies added into ``e`` ``(2,)`` and
-    their position gradient into ``gpos`` (float64), the charges and the table held fixed."""
+    their position gradient into ``gpos``, the charges and the table held fixed (both in the precision of their
+    buffers)."""
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
     i, k, m, x, y, z, w, tap, dtap, ev, dev, ec, dec, r = _nb_force_terms(
         src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t_ptr, q_ptr, tab_ptr, sc_ptr, e, e < n_edges, n_types,
         DT, HAS_CELL, SHIELD, WALL)
-    tl.atomic_add(e_ptr, tl.sum(tl.where(m, (w * tap * ev).to(tl.float64), 0.0), 0), sem="relaxed")
-    tl.atomic_add(e_ptr + 1, tl.sum(tl.where(m, (w * tap * ec).to(tl.float64), 0.0), 0), sem="relaxed")
+    tl.atomic_add(e_ptr, tl.sum(tl.where(m, (w * tap * ev).to(e_ptr.dtype.element_ty), 0.0), 0), sem="relaxed")
+    tl.atomic_add(e_ptr + 1, tl.sum(tl.where(m, (w * tap * ec).to(e_ptr.dtype.element_ty), 0.0), 0), sem="relaxed")
     coef = w * ((dtap * ev + tap * dev) + (dtap * ec + tap * dec)) / r
     _vec_grad(gpos_ptr, gpos_ptr, bat_ptr, sh_ptr, i, k, e, m, coef * x, coef * y, coef * z, HAS_CELL, False)
 
@@ -195,8 +196,8 @@ def _nonbonded_forward(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t_p
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
     i, k, m, ev, ec = _nb_pair(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t_ptr, q_ptr, tab_ptr, sc_ptr,
                                e, e < n_edges, n_types, DT, HAS_CELL, SHIELD, WALL)
-    hv = (0.5 * ev).to(tl.float64)
-    hc = (0.5 * ec).to(tl.float64)
+    hv = (0.5 * ev).to(e_ptr.dtype.element_ty)
+    hc = (0.5 * ec).to(e_ptr.dtype.element_ty)
     tl.atomic_add(e_ptr + i * 2, hv, mask=m, sem="relaxed")
     tl.atomic_add(e_ptr + i * 2 + 1, hc, mask=m, sem="relaxed")
     tl.atomic_add(e_ptr + k * 2, hv, mask=m, sem="relaxed")
@@ -286,7 +287,7 @@ def _bond_corrections_forward(src_ptr, dst_ptr, bop_ptr, bpi_ptr, bpp_ptr, dp_pt
     tl.store(bosi_ptr + e, bosi, mask=m)
     tl.store(bopi_ptr + e, bopi, mask=m)
     tl.store(bopp_ptr + e, bopp, mask=m)
-    tl.atomic_add(e_ptr + a, (-0.5 * esi).to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(e_ptr + a, (-0.5 * esi).to(e_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 # the bond-order stage of a stepper (LAMMPS conventions, constant parameters): the per-species-pair table of the
@@ -404,7 +405,7 @@ def _bond_atom_sums_forward(src_ptr, dst_ptr, bo0_ptr, bpi_ptr, bpp_ptr, del_ptr
     exphub = _gexp(-trip4 * (db - bo0))
     exphuov = _gexp(trip3 * (dva + dvb))
     e_t = tl.where(on_t, trip1 * exphu / (1.0 + 25.0 * exphuov) * (exphua + exphub), 0.0)
-    tl.atomic_add(e_ptr + a, (e_c2 + 0.5 * e_t).to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(e_ptr + a, (e_c2 + 0.5 * e_t).to(e_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 @triton.jit
@@ -438,7 +439,7 @@ def _atom_terms_forward(del_ptr, so_ptr, dpil_ptr, t_ptr, at_ptr, gen_ptr, nlp_p
     eu2 = 1.0 / (1.0 + ovun7 * _gexp(ovun8 * dpil))
     e_under = -ovun5 * (1.0 - _gexp(ovun6 * dlc)) * _sigm(ovun2 * dlc) * eu2
     tl.store(nlp_ptr + i, nlp, mask=m)
-    tl.atomic_add(e_ptr + i, (e_lone + e_over + e_under).to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(e_ptr + i, (e_lone + e_over + e_under).to(e_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 # the per-angle-type table (i, j, k species) of the angle kernel: val1, theta0, val4, val7, val2, pen1, coa1
@@ -547,9 +548,9 @@ def _angles_forward(e1_ptr, e2_ptr, c_ptr, i_ptr, k_ptr, bv_ptr, br_ptr, bo_ptr,
         m = m & (tl.load(act_ptr + e, mask=m, other=0) != 0)
     c, eang, epen, etcon = _angle(e1_ptr, e2_ptr, c_ptr, i_ptr, k_ptr, bv_ptr, br_ptr, bo_ptr, fbo_ptr, t_ptr, sbo_ptr,
                                   dang_ptr, f9_ptr, sig_ptr, del_ptr, ang_ptr, sp_ptr, gen_ptr, e, m, n_types, DT, NN)
-    tl.atomic_add(out_ptr + c * 3, eang.to(tl.float64), mask=m, sem="relaxed")
-    tl.atomic_add(out_ptr + c * 3 + 1, epen.to(tl.float64), mask=m, sem="relaxed")
-    tl.atomic_add(out_ptr + c * 3 + 2, etcon.to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + c * 3, eang.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + c * 3 + 1, epen.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + c * 3 + 2, etcon.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 # the per-torsion-type table (i, j, k, l species) of the torsion kernel: tor1, V1, V2, V3, cot1
@@ -662,8 +663,8 @@ def _torsions_forward(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, bv
                  & (vx * vx + vy * vy + vz * vz > 1.0e-10))
     aj, etor, efcon = _torsion(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, bv_ptr, br_ptr, bo_ptr,
                                bpi_ptr, t_ptr, dang_ptr, tor_ptr, gen_ptr, e, m, n_types, DT)
-    tl.atomic_add(out_ptr + aj * 2, etor.to(tl.float64), mask=m, sem="relaxed")
-    tl.atomic_add(out_ptr + aj * 2 + 1, efcon.to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + aj * 2, etor.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + aj * 2 + 1, efcon.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 @triton.jit
@@ -768,8 +769,8 @@ def _torsions_nn_forward(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr,
     m = e < n_torsions
     aj, etor, efcon = _torsion_nn(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, bv_ptr, br_ptr, bo_ptr,
                                   bpi_ptr, fbo_ptr, t_ptr, dang_ptr, tor_ptr, gen_ptr, e, m, n_types, DT)
-    tl.atomic_add(out_ptr + aj * 2, etor.to(tl.float64), mask=m, sem="relaxed")
-    tl.atomic_add(out_ptr + aj * 2 + 1, efcon.to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + aj * 2, etor.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + aj * 2 + 1, efcon.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 # the per-(X, H, Z)-species table of the hydrogen-bond kernel: rohb (1 where none), on (1 / 0), Dehb, hb1, hb2
@@ -848,7 +849,7 @@ def _hbonds_forward(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr, e
                  & ((vx * vx + vy * vy + vz * vz).to(DT) + SAFE <= HBL2))
     hh, ehb = _hbond(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr, ev_ptr, er_ptr, t_ptr, hb_ptr,
                      off_ptr, e, m, n_types, DT, POS)
-    tl.atomic_add(out_ptr + hh, ehb.to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + hh, ehb.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 # the per-(X, H, Z)-species table of the ReaxFF-nn hydrogen-bond kernel: rohb, Dehb, hb1, hb2
@@ -912,7 +913,7 @@ def _hbonds_nn_forward(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr
     m = e < n_hbonds
     hh, ehb = _hbond_nn(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr, fhb_ptr, ev_ptr, er_ptr, t_ptr,
                         hb_ptr, gen_ptr, e, m, n_types, DT)
-    tl.atomic_add(out_ptr + hh, ehb.to(tl.float64), mask=m, sem="relaxed")
+    tl.atomic_add(out_ptr + hh, ehb.to(out_ptr.dtype.element_ty), mask=m, sem="relaxed")
 
 
 @triton.jit
@@ -978,14 +979,18 @@ def _eem_rows(ptr_ptr, col_ptr, idx_ptr, g_ptr, x_ptr, y_ptr, DT: tl.constexpr, 
 
 @triton.jit
 def _pair_geometry(i_ptr, k_ptr, sh_ptr, pos_ptr, cell_ptr, r_ptr, off_ptr, n, HAS_CELL: tl.constexpr,
-                   BLOCK: tl.constexpr):
+                   BLOCK: tl.constexpr, KEEP: tl.constexpr = False):
     """The distances ``r`` and Cartesian image offsets ``off = sh @ cell`` ``(n, 3)`` of the pairs ``(i, k)`` with
-    integer shifts ``sh`` (one cell ``(3, 3)``)."""
+    integer shifts ``sh`` (one cell ``(3, 3)``); the squared distances summed in float64, or with ``KEEP`` in the
+    precision of ``r``."""
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
     m = e < n
     i = tl.load(i_ptr + e, mask=m, other=0).to(tl.int64)
     k = tl.load(k_ptr + e, mask=m, other=0).to(tl.int64)
-    r2 = tl.zeros([BLOCK], dtype=tl.float64)
+    if KEEP:
+        r2 = tl.zeros([BLOCK], dtype=r_ptr.dtype.element_ty)
+    else:
+        r2 = tl.zeros([BLOCK], dtype=tl.float64)
     for c in tl.static_range(3):
         d = tl.load(pos_ptr + k * 3 + c, mask=m, other=0.0) - tl.load(pos_ptr + i * 3 + c, mask=m, other=0.0)
         if HAS_CELL:
@@ -994,13 +999,15 @@ def _pair_geometry(i_ptr, k_ptr, sh_ptr, pos_ptr, cell_ptr, r_ptr, off_ptr, n, H
                  + tl.load(sh_ptr + e * 3 + 2, mask=m, other=0.0) * tl.load(cell_ptr + 6 + c))
             tl.store(off_ptr + e * 3 + c, o, mask=m)
             d = d + o
-        r2 += (d * d).to(tl.float64)
+        r2 += (d * d).to(r2.dtype)
     tl.store(r_ptr + e, tl.sqrt(r2), mask=m)
 
 
-def pair_geometry(i: Tensor, k: Tensor, shifts: Optional[Tensor], pos: Tensor, cell: Optional[Tensor]) -> tuple:
+def pair_geometry(i: Tensor, k: Tensor, shifts: Optional[Tensor], pos: Tensor, cell: Optional[Tensor],
+                  keep_dtype: bool = False) -> tuple:
     """The distances ``(E,)`` and Cartesian image offsets ``(E, 3)`` (zero without a cell) of a pair list in the
-    positions' precision (:func:`_pair_geometry`)."""
+    positions' precision (:func:`_pair_geometry`); ``keep_dtype`` the squared distances summed in that precision
+    instead of float64."""
     E = int(i.shape[0])
     r = torch.empty(E, dtype=pos.dtype, device=pos.device)
     off = torch.zeros(E, 3, dtype=pos.dtype, device=pos.device)
@@ -1009,7 +1016,7 @@ def pair_geometry(i: Tensor, k: Tensor, shifts: Optional[Tensor], pos: Tensor, c
     c = cell.reshape(9).to(pos.dtype).contiguous() if has else pos
     if E:
         _go(_pair_geometry, (triton.cdiv(E, 1024),), i.contiguous(), k.contiguous(), sh, pos.detach().contiguous(),
-            c, r, off, E, HAS_CELL=has, BLOCK=1024)
+            c, r, off, E, HAS_CELL=has, BLOCK=1024, KEEP=bool(keep_dtype))
     return r, off
 
 
@@ -1046,7 +1053,7 @@ def _cg_dot(p_ptr, ap_ptr, dot_ptr, n, BLOCK: tl.constexpr):
     m = e < n
     for c in tl.static_range(2):
         v = tl.load(p_ptr + e * 2 + c, mask=m, other=0.0) * tl.load(ap_ptr + e * 2 + c, mask=m, other=0.0)
-        tl.atomic_add(dot_ptr + c, tl.sum(tl.where(m, v.to(tl.float64), 0.0), 0), sem="relaxed")
+        tl.atomic_add(dot_ptr + c, tl.sum(tl.where(m, v.to(dot_ptr.dtype.element_ty), 0.0), 0), sem="relaxed")
 
 
 @triton.jit
@@ -1067,8 +1074,9 @@ def _cg_update(x_ptr, res_ptr, z_ptr, p_ptr, ap_ptr, inv_ptr, rz_ptr, dot_ptr, a
         tl.store(res_ptr + e * 2 + c, res, mask=m)
         z = res * inv
         tl.store(z_ptr + e * 2 + c, z, mask=m)
-        tl.atomic_add(acc_ptr + c, tl.sum(tl.where(m, (res * z).to(tl.float64), 0.0), 0), sem="relaxed")
-        tl.atomic_add(acc_ptr + 2 + c, tl.sum(tl.where(m, (res * res).to(tl.float64), 0.0), 0), sem="relaxed")
+        tl.atomic_add(acc_ptr + c, tl.sum(tl.where(m, (res * z).to(acc_ptr.dtype.element_ty), 0.0), 0), sem="relaxed")
+        tl.atomic_add(acc_ptr + 2 + c, tl.sum(tl.where(m, (res * res).to(acc_ptr.dtype.element_ty), 0.0), 0),
+                      sem="relaxed")
 
 
 @triton.jit
@@ -1216,9 +1224,10 @@ class CGSolver:
     """Jacobi-preconditioned conjugate gradients for the two right-hand sides of the EEM system on the CPU, from
     the half list's matrix values (each pair once, its rows ``ptr``, ``nbr``): an iteration is two runs of prepared
     kernel launches (the product, its dot and the update in one parallel region; the new direction in another)
-    with the scalars in small tensors."""
+    with the scalars in small tensors; ``keep_dtype`` the dot products summed in the precision of ``b`` instead of
+    float64."""
 
-    def __init__(self, ptr: Tensor, nbr: Tensor, g: Tensor, diag: Tensor, b: Tensor):
+    def __init__(self, ptr: Tensor, nbr: Tensor, g: Tensor, diag: Tensor, b: Tensor, keep_dtype: bool = False):
         from xnn.common import cpu_kernels
         n = int(diag.shape[0])
         dtype = b.dtype
@@ -1229,8 +1238,9 @@ class CGSolver:
         self.p, self.ap = torch.zeros_like(self.x), torch.zeros_like(self.x)
         self.inv = (1.0 / diag).contiguous()
         self.rz = torch.zeros(2, dtype=dtype)
-        self.dot = torch.zeros(2, dtype=torch.float64)
-        self.acc = torch.zeros(4, dtype=torch.float64)
+        wide = dtype if keep_dtype else torch.float64
+        self.dot = torch.zeros(2, dtype=wide)
+        self.acc = torch.zeros(4, dtype=wide)
         self.sc = torch.zeros(4, dtype=dtype)
         ptr = ptr.to(torch.int64).contiguous()
         grid = (triton.cdiv(n, 512),)
@@ -1281,7 +1291,7 @@ def _eem_matrix(src_ptr, dst_ptr, off_ptr, valid_ptr, gm3_ptr, pos_ptr, sc_ptr, 
                 BLOCK: tl.constexpr):
     """The off-diagonal coefficient ``ke Tap(r) / (r^3 + gm3)^(1/3)`` of each pair within the cutoff (0 beyond it
     and for invalid entries), ``r`` from the positions and the Cartesian image offset, ``r = sqrt(r^2 + tiny)``;
-    ``sc`` the float64 (ke, cutoff, tiny, 1/3)."""
+    ``sc`` the scalars (ke, cutoff, tiny, 1/3)."""
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
     m = e < n_pairs
     i = tl.load(src_ptr + e, mask=m, other=0).to(tl.int64)
@@ -1305,14 +1315,16 @@ def _eem_matrix(src_ptr, dst_ptr, off_ptr, valid_ptr, gm3_ptr, pos_ptr, sc_ptr, 
 
 
 def eem_matrix(src: Tensor, dst: Tensor, off: Tensor, valid: Tensor, gm3: Tensor, pos: Tensor, out: Tensor,
-               ke: float, cutoff: float, tiny: float) -> None:
-    """The pair coefficients of :func:`_eem_matrix` into ``out`` (the model's precision)."""
+               ke: float, cutoff: float, tiny: float, keep_dtype: bool = False) -> None:
+    """The pair coefficients of :func:`_eem_matrix` into ``out`` (the model's precision); ``keep_dtype`` the
+    kernel's scalars in that precision instead of float64."""
     from .classical_kernels import _scalars
     n = int(src.shape[0])
     dt = tl.float64 if out.dtype == torch.float64 else tl.float32
     if n:
         _go(_eem_matrix, (triton.cdiv(n, 512),), src, dst, off, valid, gm3, pos.detach(), _scalars((float(ke),
-            float(cutoff), float(tiny), 1.0 / 3.0), pos.device), out, n, DT=dt, BLOCK=512, num_warps=4)
+            float(cutoff), float(tiny), 1.0 / 3.0), pos.device, out.dtype if keep_dtype else torch.float64), out, n,
+            DT=dt, BLOCK=512, num_warps=4)
 
 
 def eem_rows(ptr: Tensor, col: Tensor, g: Tensor, idx: Optional[Tensor] = None):

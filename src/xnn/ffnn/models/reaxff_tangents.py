@@ -143,10 +143,10 @@ def _nonbonded_forward_t(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t
     """Tangent of the kernel ``_nonbonded_forward``: tangents read and written through ``pos_ptr_t``, ``q_ptr_t``, ``tab_ptr_t``, ``e_ptr_t``."""
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
     (i, k, m, ev, ec, ev_t, ec_t) = _nb_pair_t_00020002200000000(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t_ptr, q_ptr, tab_ptr, sc_ptr, e, e < n_edges, n_types, DT, HAS_CELL, SHIELD, WALL, pos_ptr_t, q_ptr_t, tab_ptr_t)
-    hv = (0.5 * ev).to(tl.float64)
-    hv_t = (0.5 * ev_t).to(tl.float64)
-    hc = (0.5 * ec).to(tl.float64)
-    hc_t = (0.5 * ec_t).to(tl.float64)
+    hv = (0.5 * ev).to(e_ptr.dtype.element_ty)
+    hv_t = (0.5 * ev_t).to(e_ptr.dtype.element_ty)
+    hc = (0.5 * ec).to(e_ptr.dtype.element_ty)
+    hc_t = (0.5 * ec_t).to(e_ptr.dtype.element_ty)
     tl.atomic_add(e_ptr + i * 2, hv, mask=m, sem='relaxed')
     tl.atomic_add(e_ptr_t + i * 2, hv_t, mask=m, sem='relaxed')
     tl.atomic_add(e_ptr + i * 2 + 1, hc, mask=m, sem='relaxed')
@@ -324,12 +324,12 @@ def _angles_forward_t(e1_ptr, e2_ptr, c_ptr, i_ptr, k_ptr, bv_ptr, br_ptr, bo_pt
     if ACT:
         m = m & (tl.load(act_ptr + e, mask=m, other=0) != 0)
     (c, eang, epen, etcon, eang_t, epen_t, etcon_t) = _angle_t_00000222202222222200000(e1_ptr, e2_ptr, c_ptr, i_ptr, k_ptr, bv_ptr, br_ptr, bo_ptr, fbo_ptr, t_ptr, sbo_ptr, dang_ptr, f9_ptr, sig_ptr, del_ptr, ang_ptr, sp_ptr, gen_ptr, e, m, n_types, DT, NN, bv_ptr_t, br_ptr_t, bo_ptr_t, fbo_ptr_t, sbo_ptr_t, dang_ptr_t, f9_ptr_t, sig_ptr_t, del_ptr_t, ang_ptr_t, sp_ptr_t, gen_ptr_t)
-    tl.atomic_add(out_ptr + c * 3, eang.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + c * 3, eang_t.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr + c * 3 + 1, epen.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + c * 3 + 1, epen_t.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr + c * 3 + 2, etcon.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + c * 3 + 2, etcon_t.to(tl.float64), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + c * 3, eang.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + c * 3, eang_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + c * 3 + 1, epen.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + c * 3 + 1, epen_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + c * 3 + 2, etcon.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + c * 3 + 2, etcon_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
 
 
 @triton.jit
@@ -490,10 +490,10 @@ def _torsions_forward_t(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, 
             vz_t = tl.load(bv_ptr_t + ei * 3 + 2, mask=m, other=0.0) - tl.load(bv_ptr_t + ec * 3 + 2, mask=m, other=0.0) - tl.load(bv_ptr_t + el * 3 + 2, mask=m, other=0.0)
             m = m & (bi > THB) & (bc > THB) & (bl > THB) & (bi * bc * bl > THB) & (vx * vx + vy * vy + vz * vz > 1e-10)
     (aj, etor, efcon, etor_t, efcon_t) = _torsion_t_0000000222202220000(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, bv_ptr, br_ptr, bo_ptr, bpi_ptr, t_ptr, dang_ptr, tor_ptr, gen_ptr, e, m, n_types, DT, bv_ptr_t, br_ptr_t, bo_ptr_t, bpi_ptr_t, dang_ptr_t, tor_ptr_t, gen_ptr_t)
-    tl.atomic_add(out_ptr + aj * 2, etor.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + aj * 2, etor_t.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr + aj * 2 + 1, efcon.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + aj * 2 + 1, efcon_t.to(tl.float64), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + aj * 2, etor.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + aj * 2, etor_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + aj * 2 + 1, efcon.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + aj * 2 + 1, efcon_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
 
 
 @triton.jit
@@ -577,8 +577,8 @@ def _hbonds_forward_t(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr,
             vz_t = tl.load(ev_ptr_t + ih * 3 + 2, mask=m, other=0.0) - tl.load(ev_ptr_t + iz * 3 + 2, mask=m, other=0.0)
             m = m & (tl.load(bo_ptr + dd, mask=m, other=0.0) >= HBT) & ((vx * vx + vy * vy + vz * vz).to(DT) + SAFE <= HBL2)
     (hh, ehb, ehb_t) = _hbond_t_000002222202000000(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr, ev_ptr, er_ptr, t_ptr, hb_ptr, off_ptr, e, m, n_types, DT, POS, bv_ptr_t, br_ptr_t, bo_ptr_t, ev_ptr_t, er_ptr_t, hb_ptr_t)
-    tl.atomic_add(out_ptr + hh, ehb.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + hh, ehb_t.to(tl.float64), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + hh, ehb.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + hh, ehb_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
 
 
 @triton.jit
@@ -663,8 +663,8 @@ def _hbonds_nn_forward_t(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_p
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
     m = e < n_hbonds
     (hh, ehb, ehb_t) = _hbond_nn_t_000002222220220000(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr, fhb_ptr, ev_ptr, er_ptr, t_ptr, hb_ptr, gen_ptr, e, m, n_types, DT, bv_ptr_t, br_ptr_t, bo_ptr_t, fhb_ptr_t, ev_ptr_t, er_ptr_t, hb_ptr_t, gen_ptr_t)
-    tl.atomic_add(out_ptr + hh, ehb.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + hh, ehb_t.to(tl.float64), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + hh, ehb.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + hh, ehb_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
 
 
 @triton.jit
@@ -828,10 +828,10 @@ def _torsions_nn_forward_t(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_pt
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
     m = e < n_torsions
     (aj, etor, efcon, etor_t, efcon_t) = _torsion_nn_t_00000002222202220000(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, bv_ptr, br_ptr, bo_ptr, bpi_ptr, fbo_ptr, t_ptr, dang_ptr, tor_ptr, gen_ptr, e, m, n_types, DT, bv_ptr_t, br_ptr_t, bo_ptr_t, bpi_ptr_t, fbo_ptr_t, dang_ptr_t, tor_ptr_t, gen_ptr_t)
-    tl.atomic_add(out_ptr + aj * 2, etor.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + aj * 2, etor_t.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr + aj * 2 + 1, efcon.to(tl.float64), mask=m, sem='relaxed')
-    tl.atomic_add(out_ptr_t + aj * 2 + 1, efcon_t.to(tl.float64), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + aj * 2, etor.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + aj * 2, etor_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr + aj * 2 + 1, efcon.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
+    tl.atomic_add(out_ptr_t + aj * 2 + 1, efcon_t.to(out_ptr.dtype.element_ty), mask=m, sem='relaxed')
 
 
 @triton.jit
@@ -1186,9 +1186,9 @@ def _nonbonded_forward_r(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t
     m__4_b = m__4 * 0.0
     ev__5_b = ev__5 * 0.0
     ec__6_b = ec__6 * 0.0
-    hv__7 = (0.5 * ev__5).to(tl.float64)
+    hv__7 = (0.5 * ev__5).to(e_ptr.dtype.element_ty)
     hv__7_b = hv__7 * 0.0
-    hc__8 = (0.5 * ec__6).to(tl.float64)
+    hc__8 = (0.5 * ec__6).to(e_ptr.dtype.element_ty)
     hc__8_b = hc__8 * 0.0
     pass
     pass
@@ -1202,8 +1202,8 @@ def _nonbonded_forward_r(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t
     hc__8_b = hc__8_b + _cot__11.to(hc__8.dtype)
     _cot__12 = tl.load(g_ptr + i__2 * 2, mask=m__4, other=0.0)
     hv__7_b = hv__7_b + _cot__12.to(hv__7.dtype)
-    ec__6_b = ec__6_b + (0.5 * hc__8_b).to(tl.float64).to(ec__6.dtype)
-    ev__5_b = ev__5_b + (0.5 * hv__7_b).to(tl.float64).to(ev__5.dtype)
+    ec__6_b = ec__6_b + (0.5 * hc__8_b).to(e_ptr.dtype.element_ty).to(ec__6.dtype)
+    ev__5_b = ev__5_b + (0.5 * hv__7_b).to(e_ptr.dtype.element_ty).to(ev__5.dtype)
     _nb_pair_r_00022002200000000(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t_ptr, q_ptr, tab_ptr, sc_ptr, e__1, e__1 < n_edges, n_types, DT, HAS_CELL, SHIELD, WALL, pos_ptr_g, cell_ptr_g, q_ptr_g, tab_ptr_g, i__2_b, k__3_b, m__4_b, ev__5_b, ec__6_b)
 
 
@@ -1508,7 +1508,7 @@ def _bond_corrections_forward_r(src_ptr, dst_ptr, bop_ptr, bpi_ptr, bpp_ptr, dp_
     pass
     pass
     _cot__11 = tl.load(g_ptr + a__5, mask=m__4, other=0.0)
-    esi__10_b = esi__10_b + (-0.5 * _cot__11).to(tl.float64).to(esi__10.dtype)
+    esi__10_b = esi__10_b + (-0.5 * _cot__11).to(e_ptr.dtype.element_ty).to(esi__10.dtype)
     _cot__12 = tl.load(g_bopp_ptr + e__1, mask=m__4, other=0.0)
     bopp__9_b = bopp__9_b + _cot__12.to(bopp__9.dtype)
     _cot__13 = tl.load(g_bopi_ptr + e__1, mask=m__4, other=0.0)
@@ -1987,11 +1987,11 @@ def _angles_forward_r(e1_ptr, e2_ptr, c_ptr, i_ptr, k_ptr, bv_ptr, br_ptr, bo_pt
     pass
     pass
     _cot__9 = tl.load(g_ptr + c__5 * 3 + 2, mask=m__4, other=0.0)
-    etcon__8_b = etcon__8_b + _cot__9.to(tl.float64).to(etcon__8.dtype)
+    etcon__8_b = etcon__8_b + _cot__9.to(out_ptr.dtype.element_ty).to(etcon__8.dtype)
     _cot__10 = tl.load(g_ptr + c__5 * 3 + 1, mask=m__4, other=0.0)
-    epen__7_b = epen__7_b + _cot__10.to(tl.float64).to(epen__7.dtype)
+    epen__7_b = epen__7_b + _cot__10.to(out_ptr.dtype.element_ty).to(epen__7.dtype)
     _cot__11 = tl.load(g_ptr + c__5 * 3, mask=m__4, other=0.0)
-    eang__6_b = eang__6_b + _cot__11.to(tl.float64).to(eang__6.dtype)
+    eang__6_b = eang__6_b + _cot__11.to(out_ptr.dtype.element_ty).to(eang__6.dtype)
     _angle_r_00000222202222222200000(e1_ptr, e2_ptr, c_ptr, i_ptr, k_ptr, bv_ptr, br_ptr, bo_ptr, fbo_ptr, t_ptr, sbo_ptr, dang_ptr, f9_ptr, sig_ptr, del_ptr, ang_ptr, sp_ptr, gen_ptr, e__1, m__4, n_types, DT, NN, bv_ptr_g, br_ptr_g, bo_ptr_g, fbo_ptr_g, sbo_ptr_g, dang_ptr_g, f9_ptr_g, sig_ptr_g, del_ptr_g, ang_ptr_g, sp_ptr_g, gen_ptr_g, c__5_b, eang__6_b, epen__7_b, etcon__8_b)
 
 
@@ -2403,9 +2403,9 @@ def _torsions_forward_r(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, 
     pass
     pass
     _cot__28 = tl.load(g_ptr + aj__25 * 2 + 1, mask=m__24, other=0.0)
-    efcon__27_b = efcon__27_b + _cot__28.to(tl.float64).to(efcon__27.dtype)
+    efcon__27_b = efcon__27_b + _cot__28.to(out_ptr.dtype.element_ty).to(efcon__27.dtype)
     _cot__29 = tl.load(g_ptr + aj__25 * 2, mask=m__24, other=0.0)
-    etor__26_b = etor__26_b + _cot__29.to(tl.float64).to(etor__26.dtype)
+    etor__26_b = etor__26_b + _cot__29.to(out_ptr.dtype.element_ty).to(etor__26.dtype)
     _torsion_r_0000000222202220000(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, bv_ptr, br_ptr, bo_ptr, bpi_ptr, t_ptr, dang_ptr, tor_ptr, gen_ptr, e__1, m__24, n_types, DT, bv_ptr_g, br_ptr_g, bo_ptr_g, bpi_ptr_g, dang_ptr_g, tor_ptr_g, gen_ptr_g, aj__25_b, etor__26_b, efcon__27_b)
     if ACT:
         if ACT == 2:
@@ -2662,7 +2662,7 @@ def _hbonds_forward_r(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr,
     ehb__21_b = ehb__21 * 0.0
     pass
     _cot__22 = tl.load(g_ptr + hh__20, mask=m__19, other=0.0)
-    ehb__21_b = ehb__21_b + _cot__22.to(tl.float64).to(ehb__21.dtype)
+    ehb__21_b = ehb__21_b + _cot__22.to(out_ptr.dtype.element_ty).to(ehb__21.dtype)
     _hbond_r_000002222202000000(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr, ev_ptr, er_ptr, t_ptr, hb_ptr, off_ptr, e__1, m__19, n_types, DT, POS, bv_ptr_g, br_ptr_g, bo_ptr_g, ev_ptr_g, er_ptr_g, hb_ptr_g, hh__20_b, ehb__21_b)
     if ACT:
         if ACT == 2:
@@ -2871,7 +2871,7 @@ def _hbonds_nn_forward_r(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_p
     ehb__4_b = ehb__4 * 0.0
     pass
     _cot__5 = tl.load(g_ptr + hh__3, mask=m__2, other=0.0)
-    ehb__4_b = ehb__4_b + _cot__5.to(tl.float64).to(ehb__4.dtype)
+    ehb__4_b = ehb__4_b + _cot__5.to(out_ptr.dtype.element_ty).to(ehb__4.dtype)
     _hbond_nn_r_000002222220220000(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr, fhb_ptr, ev_ptr, er_ptr, t_ptr, hb_ptr, gen_ptr, e__1, m__2, n_types, DT, bv_ptr_g, br_ptr_g, bo_ptr_g, fhb_ptr_g, ev_ptr_g, er_ptr_g, hb_ptr_g, gen_ptr_g, hh__3_b, ehb__4_b)
 
 
@@ -3278,9 +3278,9 @@ def _torsions_nn_forward_r(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_pt
     pass
     pass
     _cot__6 = tl.load(g_ptr + aj__3 * 2 + 1, mask=m__2, other=0.0)
-    efcon__5_b = efcon__5_b + _cot__6.to(tl.float64).to(efcon__5.dtype)
+    efcon__5_b = efcon__5_b + _cot__6.to(out_ptr.dtype.element_ty).to(efcon__5.dtype)
     _cot__7 = tl.load(g_ptr + aj__3 * 2, mask=m__2, other=0.0)
-    etor__4_b = etor__4_b + _cot__7.to(tl.float64).to(etor__4.dtype)
+    etor__4_b = etor__4_b + _cot__7.to(out_ptr.dtype.element_ty).to(etor__4.dtype)
     _torsion_nn_r_00000002222202220000(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, bv_ptr, br_ptr, bo_ptr, bpi_ptr, fbo_ptr, t_ptr, dang_ptr, tor_ptr, gen_ptr, e__1, m__2, n_types, DT, bv_ptr_g, br_ptr_g, bo_ptr_g, bpi_ptr_g, fbo_ptr_g, dang_ptr_g, tor_ptr_g, gen_ptr_g, aj__3_b, etor__4_b, efcon__5_b)
 
 
@@ -3512,9 +3512,9 @@ def _nonbonded_forward_rx(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, 
     m__4_b = m__4 * 0.0
     ev__5_b = ev__5 * 0.0
     ec__6_b = ec__6 * 0.0
-    hv__7 = (0.5 * ev__5).to(tl.float64)
+    hv__7 = (0.5 * ev__5).to(e_ptr.dtype.element_ty)
     hv__7_b = hv__7 * 0.0
-    hc__8 = (0.5 * ec__6).to(tl.float64)
+    hc__8 = (0.5 * ec__6).to(e_ptr.dtype.element_ty)
     hc__8_b = hc__8 * 0.0
     pass
     pass
@@ -3528,8 +3528,8 @@ def _nonbonded_forward_rx(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, 
     hc__8_b = hc__8_b + _cot__11.to(hc__8.dtype)
     _cot__12 = tl.load(g_ptr + i__2 * 2, mask=m__4, other=0.0)
     hv__7_b = hv__7_b + _cot__12.to(hv__7.dtype)
-    ec__6_b = ec__6_b + (0.5 * hc__8_b).to(tl.float64).to(ec__6.dtype)
-    ev__5_b = ev__5_b + (0.5 * hv__7_b).to(tl.float64).to(ev__5.dtype)
+    ec__6_b = ec__6_b + (0.5 * hc__8_b).to(e_ptr.dtype.element_ty).to(ec__6.dtype)
+    ev__5_b = ev__5_b + (0.5 * hv__7_b).to(e_ptr.dtype.element_ty).to(ev__5.dtype)
     _nb_pair_r_00020002000000000(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t_ptr, q_ptr, tab_ptr, sc_ptr, e__1, e__1 < n_edges, n_types, DT, HAS_CELL, SHIELD, WALL, pos_ptr_g, q_ptr_g, i__2_b, k__3_b, m__4_b, ev__5_b, ec__6_b)
 
 
@@ -3718,7 +3718,7 @@ def _bond_corrections_forward_rx(src_ptr, dst_ptr, bop_ptr, bpi_ptr, bpp_ptr, dp
     pass
     pass
     _cot__11 = tl.load(g_ptr + a__5, mask=m__4, other=0.0)
-    esi__10_b = esi__10_b + (-0.5 * _cot__11).to(tl.float64).to(esi__10.dtype)
+    esi__10_b = esi__10_b + (-0.5 * _cot__11).to(e_ptr.dtype.element_ty).to(esi__10.dtype)
     _cot__12 = tl.load(g_bopp_ptr + e__1, mask=m__4, other=0.0)
     bopp__9_b = bopp__9_b + _cot__12.to(bopp__9.dtype)
     _cot__13 = tl.load(g_bopi_ptr + e__1, mask=m__4, other=0.0)
@@ -4084,11 +4084,11 @@ def _angles_forward_rx(e1_ptr, e2_ptr, c_ptr, i_ptr, k_ptr, bv_ptr, br_ptr, bo_p
     pass
     pass
     _cot__9 = tl.load(g_ptr + c__5 * 3 + 2, mask=m__4, other=0.0)
-    etcon__8_b = etcon__8_b + _cot__9.to(tl.float64).to(etcon__8.dtype)
+    etcon__8_b = etcon__8_b + _cot__9.to(out_ptr.dtype.element_ty).to(etcon__8.dtype)
     _cot__10 = tl.load(g_ptr + c__5 * 3 + 1, mask=m__4, other=0.0)
-    epen__7_b = epen__7_b + _cot__10.to(tl.float64).to(epen__7.dtype)
+    epen__7_b = epen__7_b + _cot__10.to(out_ptr.dtype.element_ty).to(epen__7.dtype)
     _cot__11 = tl.load(g_ptr + c__5 * 3, mask=m__4, other=0.0)
-    eang__6_b = eang__6_b + _cot__11.to(tl.float64).to(eang__6.dtype)
+    eang__6_b = eang__6_b + _cot__11.to(out_ptr.dtype.element_ty).to(eang__6.dtype)
     _angle_r_00000222202222200000000(e1_ptr, e2_ptr, c_ptr, i_ptr, k_ptr, bv_ptr, br_ptr, bo_ptr, fbo_ptr, t_ptr, sbo_ptr, dang_ptr, f9_ptr, sig_ptr, del_ptr, ang_ptr, sp_ptr, gen_ptr, e__1, m__4, n_types, DT, NN, bv_ptr_g, br_ptr_g, bo_ptr_g, fbo_ptr_g, sbo_ptr_g, dang_ptr_g, f9_ptr_g, sig_ptr_g, del_ptr_g, c__5_b, eang__6_b, epen__7_b, etcon__8_b)
 
 
@@ -4438,9 +4438,9 @@ def _torsions_forward_rx(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr,
     pass
     pass
     _cot__28 = tl.load(g_ptr + aj__25 * 2 + 1, mask=m__24, other=0.0)
-    efcon__27_b = efcon__27_b + _cot__28.to(tl.float64).to(efcon__27.dtype)
+    efcon__27_b = efcon__27_b + _cot__28.to(out_ptr.dtype.element_ty).to(efcon__27.dtype)
     _cot__29 = tl.load(g_ptr + aj__25 * 2, mask=m__24, other=0.0)
-    etor__26_b = etor__26_b + _cot__29.to(tl.float64).to(etor__26.dtype)
+    etor__26_b = etor__26_b + _cot__29.to(out_ptr.dtype.element_ty).to(etor__26.dtype)
     _torsion_r_0000000222202000000(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, bv_ptr, br_ptr, bo_ptr, bpi_ptr, t_ptr, dang_ptr, tor_ptr, gen_ptr, e__1, m__24, n_types, DT, bv_ptr_g, br_ptr_g, bo_ptr_g, bpi_ptr_g, dang_ptr_g, aj__25_b, etor__26_b, efcon__27_b)
     if ACT:
         if ACT == 2:
@@ -4671,7 +4671,7 @@ def _hbonds_forward_rx(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr
     ehb__21_b = ehb__21 * 0.0
     pass
     _cot__22 = tl.load(g_ptr + hh__20, mask=m__19, other=0.0)
-    ehb__21_b = ehb__21_b + _cot__22.to(tl.float64).to(ehb__21.dtype)
+    ehb__21_b = ehb__21_b + _cot__22.to(out_ptr.dtype.element_ty).to(ehb__21.dtype)
     _hbond_r_000002222200000000(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr, ev_ptr, er_ptr, t_ptr, hb_ptr, off_ptr, e__1, m__19, n_types, DT, POS, bv_ptr_g, br_ptr_g, bo_ptr_g, ev_ptr_g, er_ptr_g, hh__20_b, ehb__21_b)
     if ACT:
         if ACT == 2:
@@ -4835,7 +4835,7 @@ def _hbonds_nn_forward_rx(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_
     ehb__4_b = ehb__4 * 0.0
     pass
     _cot__5 = tl.load(g_ptr + hh__3, mask=m__2, other=0.0)
-    ehb__4_b = ehb__4_b + _cot__5.to(tl.float64).to(ehb__4.dtype)
+    ehb__4_b = ehb__4_b + _cot__5.to(out_ptr.dtype.element_ty).to(ehb__4.dtype)
     _hbond_nn_r_000002222220000000(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr, fhb_ptr, ev_ptr, er_ptr, t_ptr, hb_ptr, gen_ptr, e__1, m__2, n_types, DT, bv_ptr_g, br_ptr_g, bo_ptr_g, fhb_ptr_g, ev_ptr_g, er_ptr_g, hh__3_b, ehb__4_b)
 
 
@@ -5182,9 +5182,9 @@ def _torsions_nn_forward_rx(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_p
     pass
     pass
     _cot__6 = tl.load(g_ptr + aj__3 * 2 + 1, mask=m__2, other=0.0)
-    efcon__5_b = efcon__5_b + _cot__6.to(tl.float64).to(efcon__5.dtype)
+    efcon__5_b = efcon__5_b + _cot__6.to(out_ptr.dtype.element_ty).to(efcon__5.dtype)
     _cot__7 = tl.load(g_ptr + aj__3 * 2, mask=m__2, other=0.0)
-    etor__4_b = etor__4_b + _cot__7.to(tl.float64).to(etor__4.dtype)
+    etor__4_b = etor__4_b + _cot__7.to(out_ptr.dtype.element_ty).to(etor__4.dtype)
     _torsion_nn_r_00000002222202000000(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, bv_ptr, br_ptr, bo_ptr, bpi_ptr, fbo_ptr, t_ptr, dang_ptr, tor_ptr, gen_ptr, e__1, m__2, n_types, DT, bv_ptr_g, br_ptr_g, bo_ptr_g, bpi_ptr_g, fbo_ptr_g, dang_ptr_g, aj__3_b, etor__4_b, efcon__5_b)
 
 
@@ -5355,8 +5355,8 @@ def _bond_atom_sums_forward_rx(src_ptr, dst_ptr, bo0_ptr, bpi_ptr, bpp_ptr, del_
     e_t__41_b = e_t__41 * 0.0
     pass
     _cot__42 = tl.load(g_ptr + a__3, mask=m__2, other=0.0)
-    e_c2__31_b = e_c2__31_b + _cot__42.to(tl.float64).to(e_c2__31.dtype)
-    e_t__41_b = e_t__41_b + (0.5 * _cot__42).to(tl.float64).to(e_t__41.dtype)
+    e_c2__31_b = e_c2__31_b + _cot__42.to(e_ptr.dtype.element_ty).to(e_c2__31.dtype)
+    e_t__41_b = e_t__41_b + (0.5 * _cot__42).to(e_ptr.dtype.element_ty).to(e_t__41.dtype)
     exphu__37_b = exphu__37_b + tl.where(on_t__36, trip1__32 * e_t__41_b / (1.0 + 25.0 * exphuov__40) * (exphua__38 + exphub__39), 0.0).to(exphu__37.dtype)
     exphua__38_b = exphua__38_b + tl.where(on_t__36, trip1__32 * exphu__37 / (1.0 + 25.0 * exphuov__40) * e_t__41_b, 0.0).to(exphua__38.dtype)
     exphub__39_b = exphub__39_b + tl.where(on_t__36, trip1__32 * exphu__37 / (1.0 + 25.0 * exphuov__40) * e_t__41_b, 0.0).to(exphub__39.dtype)
@@ -5468,9 +5468,9 @@ def _atom_terms_forward_rx(del_ptr, so_ptr, dpil_ptr, t_ptr, at_ptr, gen_ptr, nl
     pass
     pass
     _cot__36 = tl.load(g_ptr + i__1, mask=m__2, other=0.0)
-    e_lone__25_b = e_lone__25_b + _cot__36.to(tl.float64).to(e_lone__25.dtype)
-    e_over__30_b = e_over__30_b + _cot__36.to(tl.float64).to(e_over__30.dtype)
-    e_under__35_b = e_under__35_b + _cot__36.to(tl.float64).to(e_under__35.dtype)
+    e_lone__25_b = e_lone__25_b + _cot__36.to(e_ptr.dtype.element_ty).to(e_lone__25.dtype)
+    e_over__30_b = e_over__30_b + _cot__36.to(e_ptr.dtype.element_ty).to(e_over__30.dtype)
+    e_under__35_b = e_under__35_b + _cot__36.to(e_ptr.dtype.element_ty).to(e_under__35.dtype)
     _cot__37 = tl.load(g_nlp_ptr + i__1, mask=m__2, other=0.0)
     nlp__22_b = nlp__22_b + _cot__37.to(nlp__22.dtype)
     _h__33_b = _h__33_b + (-ovun5__15 * -e_under__35_b * _h__34 * eu2__32).to(_h__33.dtype)
@@ -6097,11 +6097,11 @@ def _nonbonded_forward_r_t(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr,
     m__4_b = m__4 * 0.0
     ev__5_b = ev__5 * 0.0
     ec__6_b = ec__6 * 0.0
-    hv__7 = (0.5 * ev__5).to(tl.float64)
-    hv__7_t = (0.5 * ev__5_t).to(tl.float64)
+    hv__7 = (0.5 * ev__5).to(e_ptr.dtype.element_ty)
+    hv__7_t = (0.5 * ev__5_t).to(e_ptr.dtype.element_ty)
     hv__7_b = hv__7 * 0.0
-    hc__8 = (0.5 * ec__6).to(tl.float64)
-    hc__8_t = (0.5 * ec__6_t).to(tl.float64)
+    hc__8 = (0.5 * ec__6).to(e_ptr.dtype.element_ty)
+    hc__8_t = (0.5 * ec__6_t).to(e_ptr.dtype.element_ty)
     hc__8_b = hc__8 * 0.0
     pass
     pass
@@ -6115,8 +6115,8 @@ def _nonbonded_forward_r_t(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr,
     hc__8_b = hc__8_b + _cot__11.to(hc__8.dtype)
     _cot__12 = tl.load(g_ptr + i__2 * 2, mask=m__4, other=0.0)
     hv__7_b = hv__7_b + _cot__12.to(hv__7.dtype)
-    ec__6_b = ec__6_b + (0.5 * hc__8_b).to(tl.float64).to(ec__6.dtype)
-    ev__5_b = ev__5_b + (0.5 * hv__7_b).to(tl.float64).to(ev__5.dtype)
+    ec__6_b = ec__6_b + (0.5 * hc__8_b).to(e_ptr.dtype.element_ty).to(ec__6.dtype)
+    ev__5_b = ev__5_b + (0.5 * hv__7_b).to(e_ptr.dtype.element_ty).to(ev__5.dtype)
     _nb_pair_r_00022002200000000_t_00020002200000000202200000(src_ptr, dst_ptr, sh_ptr, pos_ptr, cell_ptr, bat_ptr, t_ptr, q_ptr, tab_ptr, sc_ptr, e__1, e__1 < n_edges, n_types, DT, HAS_CELL, SHIELD, WALL, pos_ptr_g, cell_ptr_g, q_ptr_g, tab_ptr_g, i__2_b, k__3_b, m__4_b, ev__5_b, ec__6_b, pos_ptr_t, q_ptr_t, tab_ptr_t, pos_ptr_g_t, q_ptr_g_t, tab_ptr_g_t)
 
 
@@ -7010,11 +7010,11 @@ def _angles_forward_r_t(e1_ptr, e2_ptr, c_ptr, i_ptr, k_ptr, bv_ptr, br_ptr, bo_
     pass
     pass
     _cot__9 = tl.load(g_ptr + c__5 * 3 + 2, mask=m__4, other=0.0)
-    etcon__8_b = etcon__8_b + _cot__9.to(tl.float64).to(etcon__8.dtype)
+    etcon__8_b = etcon__8_b + _cot__9.to(out_ptr.dtype.element_ty).to(etcon__8.dtype)
     _cot__10 = tl.load(g_ptr + c__5 * 3 + 1, mask=m__4, other=0.0)
-    epen__7_b = epen__7_b + _cot__10.to(tl.float64).to(epen__7.dtype)
+    epen__7_b = epen__7_b + _cot__10.to(out_ptr.dtype.element_ty).to(epen__7.dtype)
     _cot__11 = tl.load(g_ptr + c__5 * 3, mask=m__4, other=0.0)
-    eang__6_b = eang__6_b + _cot__11.to(tl.float64).to(eang__6.dtype)
+    eang__6_b = eang__6_b + _cot__11.to(out_ptr.dtype.element_ty).to(eang__6.dtype)
     _angle_r_00000222202222222200000_t_000002222022222222000002222222222220000(e1_ptr, e2_ptr, c_ptr, i_ptr, k_ptr, bv_ptr, br_ptr, bo_ptr, fbo_ptr, t_ptr, sbo_ptr, dang_ptr, f9_ptr, sig_ptr, del_ptr, ang_ptr, sp_ptr, gen_ptr, e__1, m__4, n_types, DT, NN, bv_ptr_g, br_ptr_g, bo_ptr_g, fbo_ptr_g, sbo_ptr_g, dang_ptr_g, f9_ptr_g, sig_ptr_g, del_ptr_g, ang_ptr_g, sp_ptr_g, gen_ptr_g, c__5_b, eang__6_b, epen__7_b, etcon__8_b, bv_ptr_t, br_ptr_t, bo_ptr_t, fbo_ptr_t, sbo_ptr_t, dang_ptr_t, f9_ptr_t, sig_ptr_t, del_ptr_t, ang_ptr_t, sp_ptr_t, gen_ptr_t, bv_ptr_g_t, br_ptr_g_t, bo_ptr_g_t, fbo_ptr_g_t, sbo_ptr_g_t, dang_ptr_g_t, f9_ptr_g_t, sig_ptr_g_t, del_ptr_g_t, ang_ptr_g_t, sp_ptr_g_t, gen_ptr_g_t)
 
 
@@ -7769,9 +7769,9 @@ def _torsions_forward_r_t(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr
     pass
     pass
     _cot__28 = tl.load(g_ptr + aj__25 * 2 + 1, mask=m__24, other=0.0)
-    efcon__27_b = efcon__27_b + _cot__28.to(tl.float64).to(efcon__27.dtype)
+    efcon__27_b = efcon__27_b + _cot__28.to(out_ptr.dtype.element_ty).to(efcon__27.dtype)
     _cot__29 = tl.load(g_ptr + aj__25 * 2, mask=m__24, other=0.0)
-    etor__26_b = etor__26_b + _cot__29.to(tl.float64).to(etor__26.dtype)
+    etor__26_b = etor__26_b + _cot__29.to(out_ptr.dtype.element_ty).to(etor__26.dtype)
     _torsion_r_0000000222202220000_t_00000002222022200002222222000(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, bv_ptr, br_ptr, bo_ptr, bpi_ptr, t_ptr, dang_ptr, tor_ptr, gen_ptr, e__1, m__24, n_types, DT, bv_ptr_g, br_ptr_g, bo_ptr_g, bpi_ptr_g, dang_ptr_g, tor_ptr_g, gen_ptr_g, aj__25_b, etor__26_b, efcon__27_b, bv_ptr_t, br_ptr_t, bo_ptr_t, bpi_ptr_t, dang_ptr_t, tor_ptr_t, gen_ptr_t, bv_ptr_g_t, br_ptr_g_t, bo_ptr_g_t, bpi_ptr_g_t, dang_ptr_g_t, tor_ptr_g_t, gen_ptr_g_t)
     if ACT:
         if ACT == 2:
@@ -8203,7 +8203,7 @@ def _hbonds_forward_r_t(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_pt
     ehb__21_b = ehb__21 * 0.0
     pass
     _cot__22 = tl.load(g_ptr + hh__20, mask=m__19, other=0.0)
-    ehb__21_b = ehb__21_b + _cot__22.to(tl.float64).to(ehb__21.dtype)
+    ehb__21_b = ehb__21_b + _cot__22.to(out_ptr.dtype.element_ty).to(ehb__21.dtype)
     _hbond_r_000002222202000000_t_00000222220200000022222200(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr, ev_ptr, er_ptr, t_ptr, hb_ptr, off_ptr, e__1, m__19, n_types, DT, POS, bv_ptr_g, br_ptr_g, bo_ptr_g, ev_ptr_g, er_ptr_g, hb_ptr_g, hh__20_b, ehb__21_b, bv_ptr_t, br_ptr_t, bo_ptr_t, ev_ptr_t, er_ptr_t, hb_ptr_t, bv_ptr_g_t, br_ptr_g_t, bo_ptr_g_t, ev_ptr_g_t, er_ptr_g_t, hb_ptr_g_t)
     if ACT:
         if ACT == 2:
@@ -8574,7 +8574,7 @@ def _hbonds_nn_forward_r_t(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo
     ehb__4_b = ehb__4 * 0.0
     pass
     _cot__5 = tl.load(g_ptr + hh__3, mask=m__2, other=0.0)
-    ehb__4_b = ehb__4_b + _cot__5.to(tl.float64).to(ehb__4.dtype)
+    ehb__4_b = ehb__4_b + _cot__5.to(out_ptr.dtype.element_ty).to(ehb__4.dtype)
     _hbond_nn_r_000002222220220000_t_0000022222202200002222222200(d_ptr, a_ptr, x_ptr, h_ptr, z_ptr, bv_ptr, br_ptr, bo_ptr, fhb_ptr, ev_ptr, er_ptr, t_ptr, hb_ptr, gen_ptr, e__1, m__2, n_types, DT, bv_ptr_g, br_ptr_g, bo_ptr_g, fhb_ptr_g, ev_ptr_g, er_ptr_g, hb_ptr_g, gen_ptr_g, hh__3_b, ehb__4_b, bv_ptr_t, br_ptr_t, bo_ptr_t, fhb_ptr_t, ev_ptr_t, er_ptr_t, hb_ptr_t, gen_ptr_t, bv_ptr_g_t, br_ptr_g_t, bo_ptr_g_t, fhb_ptr_g_t, ev_ptr_g_t, er_ptr_g_t, hb_ptr_g_t, gen_ptr_g_t)
 
 
@@ -9347,7 +9347,7 @@ def _torsions_nn_forward_r_t(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_
     pass
     pass
     _cot__6 = tl.load(g_ptr + aj__3 * 2 + 1, mask=m__2, other=0.0)
-    efcon__5_b = efcon__5_b + _cot__6.to(tl.float64).to(efcon__5.dtype)
+    efcon__5_b = efcon__5_b + _cot__6.to(out_ptr.dtype.element_ty).to(efcon__5.dtype)
     _cot__7 = tl.load(g_ptr + aj__3 * 2, mask=m__2, other=0.0)
-    etor__4_b = etor__4_b + _cot__7.to(tl.float64).to(etor__4.dtype)
+    etor__4_b = etor__4_b + _cot__7.to(out_ptr.dtype.element_ty).to(etor__4.dtype)
     _torsion_nn_r_00000002222202220000_t_0000000222220222000022222222000(ei_ptr, ec_ptr, el_ptr, ai_ptr, aj_ptr, ak_ptr, al_ptr, bv_ptr, br_ptr, bo_ptr, bpi_ptr, fbo_ptr, t_ptr, dang_ptr, tor_ptr, gen_ptr, e__1, m__2, n_types, DT, bv_ptr_g, br_ptr_g, bo_ptr_g, bpi_ptr_g, fbo_ptr_g, dang_ptr_g, tor_ptr_g, gen_ptr_g, aj__3_b, etor__4_b, efcon__5_b, bv_ptr_t, br_ptr_t, bo_ptr_t, bpi_ptr_t, fbo_ptr_t, dang_ptr_t, tor_ptr_t, gen_ptr_t, bv_ptr_g_t, br_ptr_g_t, bo_ptr_g_t, bpi_ptr_g_t, fbo_ptr_g_t, dang_ptr_g_t, tor_ptr_g_t, gen_ptr_g_t)

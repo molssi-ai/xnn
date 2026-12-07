@@ -906,7 +906,8 @@ class Dreiding(ClassicalFastPath, InteratomicPotential):
         if fast:
             names, compact, qq, table, ke, excl, n_local, cutoff, width, form = spec["nonbonded"]
             e_vdw_node, e_coul_node = fast_nonbonded(data, n_local, B, compact, qq, table, ke, excl, cutoff, width,
-                                                     form, self, needs_twice(self, data))
+                                                     form, self, needs_twice(self, data),
+                                                     keep_dtype=self.pure_float32)
         else:
             e_vdw_node, e_coul_node, edges = self._eager_nonbonded(data, N, B, t, q, P, expand, inter)
 
@@ -939,7 +940,7 @@ class Dreiding(ClassicalFastPath, InteratomicPotential):
             shifts = None if s_hd is None else torch.stack([s_da.to(s_hd.dtype), s_hd])
             e_hb_node = fast_bonded(data, hb, "hbond", (P["hbond_d0"].expand(M), P["hbond_r0"].expand(M)),
                                     shifts, None, (self.hbond_cutoff ** 2, self.hbond_cos),
-                                    twice=needs_twice(self, data))
+                                    twice=needs_twice(self, data), keep_dtype=self.pure_float32)
         elif self.use_hbond and self.hbond_hydrogens.shape[1] > 0:
             vec_da = torch.cat([vec[fwd], -vec[rev]])[e_da]
             r_da = torch.cat([r[fwd], r[rev]])[e_da]

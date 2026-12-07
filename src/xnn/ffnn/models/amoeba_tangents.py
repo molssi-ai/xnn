@@ -503,8 +503,8 @@ def overlap_deficit5_t_01100(c_ptr, R, inv, zi, zk, R_t, inv_t):
     near = tl.abs(zi - zk) * R < 2.0
     zk_series = tl.where(near, zk, zi)
     zk_closed = tl.where(near, 1.5 * zi + 1.0, zk)
-    (s0, s1, s2, s3, s4, s5, s0_t, s1_t, s2_t, s3_t, s4_t, s5_t) = overlap_deficit_series5_t_01100(c_ptr, R, inv, zi, zk_series, R_t, inv_t)
-    (c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t) = overlap_deficit_closed5_t_01100(c_ptr, R, inv, zi, zk_closed, R_t, inv_t)
+    s0, s1, s2, s3, s4, s5, s0_t, s1_t, s2_t, s3_t, s4_t, s5_t = overlap_deficit_series5_t_01100(c_ptr, R, inv, zi, zk_series, R_t, inv_t)
+    c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t = overlap_deficit_closed5_t_01100(c_ptr, R, inv, zi, zk_closed, R_t, inv_t)
     d0 = tl.where(near, s0, c0)
     d0_t = tl.where(near, s0_t, c0_t)
     d1 = tl.where(near, s1, c1)
@@ -802,8 +802,8 @@ def overlap_deficit3_t_01100(c_ptr, R, inv, zi, zk, R_t, inv_t):
     near = tl.abs(zi - zk) * R < 2.0
     zk_series = tl.where(near, zk, zi)
     zk_closed = tl.where(near, 1.5 * zi + 1.0, zk)
-    (s0, s1, s2, s3, s0_t, s1_t, s2_t, s3_t) = overlap_deficit_series3_t_01100(c_ptr, R, inv, zi, zk_series, R_t, inv_t)
-    (c0, c1, c2, c3, c0_t, c1_t, c2_t, c3_t) = overlap_deficit_closed3_t_01100(c_ptr, R, inv, zi, zk_closed, R_t, inv_t)
+    s0, s1, s2, s3, s0_t, s1_t, s2_t, s3_t = overlap_deficit_series3_t_01100(c_ptr, R, inv, zi, zk_series, R_t, inv_t)
+    c0, c1, c2, c3, c0_t, c1_t, c2_t, c3_t = overlap_deficit_closed3_t_01100(c_ptr, R, inv, zi, zk_closed, R_t, inv_t)
     d0 = tl.where(near, s0, c0)
     d0_t = tl.where(near, s0_t, c0_t)
     d1 = tl.where(near, s1, c1)
@@ -1295,8 +1295,8 @@ def squared_overlap5_t_01100(c_ptr, R, inv, zi, zk, R_t, inv_t):
     near = tl.abs(zi - zk) * R < 2.0
     zk_series = tl.where(near, zk, zi)
     zk_closed = tl.where(near, 1.5 * zi + 1.0, zk)
-    (s0, s1, s2, s3, s4, s5, s0_t, s1_t, s2_t, s3_t, s4_t, s5_t) = squared_overlap_series5_t_01100(c_ptr, R, inv, zi, zk_series, R_t, inv_t)
-    (c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t) = squared_overlap_closed5_t_01100(c_ptr, R, inv, zi, zk_closed, R_t, inv_t)
+    s0, s1, s2, s3, s4, s5, s0_t, s1_t, s2_t, s3_t, s4_t, s5_t = squared_overlap_series5_t_01100(c_ptr, R, inv, zi, zk_series, R_t, inv_t)
+    c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t = squared_overlap_closed5_t_01100(c_ptr, R, inv, zi, zk_closed, R_t, inv_t)
     d0 = tl.where(near, s0, c0)
     d0_t = tl.where(near, s0_t, c0_t)
     d1 = tl.where(near, s1, c1)
@@ -1388,6 +1388,7 @@ def _field_t_11111111111111110(C1, dx, dy, dz, qxx, qxy, qxz, qyy, qyz, qzz, rx,
 @triton.jit
 def _pairs_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_ptr, d_ptr, Q_ptr, par_ptr, c_ptr, sc_ptr, enode_ptr, epair_ptr, fd_ptr, fp_ptr, du_ptr, xp_ptr, n_ptr, sel_ptr, r_ptr_t, q_ptr_t, d_ptr_t, Q_ptr_t, enode_ptr_t, epair_ptr_t, fd_ptr_t, fp_ptr_t, du_ptr_t, xp_ptr_t, SELECT: tl.constexpr, KEEP_R: tl.constexpr, POLAR: tl.constexpr, EXPOL: tl.constexpr, WRITE_PAIRS: tl.constexpr, SW_REP: tl.constexpr, SW_CT: tl.constexpr, SW_DISP: tl.constexpr, NP: tl.constexpr, GROUP: tl.constexpr, MIXED: tl.constexpr, BLOCK: tl.constexpr):
     """Tangent of the kernel ``_pairs_forward``: tangents read and written through ``r_ptr_t``, ``q_ptr_t``, ``d_ptr_t``, ``Q_ptr_t``, ``enode_ptr_t``, ``epair_ptr_t``, ``fd_ptr_t``, ``fp_ptr_t``, ``du_ptr_t``, ``xp_ptr_t``."""
+    wide = sc_ptr.dtype.element_ty
     acc = enode_ptr.dtype.element_ty
     start = tl.program_id(0) * BLOCK
     n = tl.load(n_ptr)
@@ -1478,10 +1479,10 @@ def _pairs_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
     core_k = tl.load(pk, mask=m, other=0.0)
     zi = tl.load(pi + 1, mask=m, other=1.0)
     zk = tl.load(pk + 1, mask=m, other=2.0)
-    R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64)).to(rx.dtype)
-    R_t = (0.5 * (rx_t * rx + rx * rx_t + (ry_t * ry + ry * ry_t) + (rz_t * rz + rz * rz_t)).to(tl.float64) / tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64))).to(rx.dtype)
-    inv = (1.0 / R.to(tl.float64)).to(rx.dtype)
-    inv_t = (-(1.0 / R.to(tl.float64) * R_t.to(tl.float64) / R.to(tl.float64))).to(rx.dtype)
+    R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide)).to(rx.dtype)
+    R_t = (0.5 * (rx_t * rx + rx * rx_t + (ry_t * ry + ry * ry_t) + (rz_t * rz + rz * rz_t)).to(wide) / tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide))).to(rx.dtype)
+    inv = (1.0 / R.to(wide)).to(rx.dtype)
+    inv_t = (-(1.0 / R.to(wide) * R_t.to(wide) / R.to(wide))).to(rx.dtype)
     if KEEP_R:
         keep = tl.where(per > 0.0, tl.where(R < tl.load(sc_ptr + 12).to(R.dtype), 1.0, 0.0), 1.0).to(R.dtype)
         keep_d = tl.where(per > 0.0, tl.where(R < tl.load(sc_ptr + 13).to(R.dtype), 1.0, 0.0), 1.0).to(R.dtype)
@@ -1493,12 +1494,12 @@ def _pairs_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
         zi64 = zi
         zk64 = zk
     else:
-        R64 = R.to(tl.float64)
-        R64_t = R_t.to(tl.float64)
+        R64 = R.to(wide)
+        R64_t = R_t.to(wide)
         inv64 = 1.0 / R64
         inv64_t = -(1.0 / R64 * R64_t / R64)
-        zi64 = zi.to(tl.float64)
-        zk64 = zk.to(tl.float64)
+        zi64 = zi.to(wide)
+        zk64 = zk.to(wide)
     dtype = rx.dtype
     zero = rx * 0.0
     val_i = qi - core_i
@@ -1512,12 +1513,12 @@ def _pairs_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
     vk64 = val_k.to(R64.dtype)
     vk64_t = val_k_t.to(R64.dtype)
     if GROUP != 2:
-        (c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t) = _coulomb6_t_1(inv, inv_t)
-        ae = (alpha_e * per.to(tl.float64)).to(dtype)
-        (e0, e1, e2, e3, e4, e5, e0_t, e1_t, e2_t, e3_t, e4_t, e5_t) = _ewald6_t_1100(R, inv, ae, inv_sqrt_pi.to(dtype), R_t, inv_t)
-        (ki0, ki1, ki2, ki3, ki4, ki0_t, ki1_t, ki2_t, ki3_t, ki4_t) = core_valence_deficit4_t_01100(c_ptr, R64, inv64, zk64, zi64, R64_t, inv64_t)
-        (ik0, ik1, ik2, ik3, ik4, ik0_t, ik1_t, ik2_t, ik3_t, ik4_t) = core_valence_deficit4_t_01100(c_ptr, R64, inv64, zi64, zk64, R64_t, inv64_t)
-        (ov0, ov1, ov2, ov3, ov4, ov5, ov0_t, ov1_t, ov2_t, ov3_t, ov4_t, ov5_t) = overlap_deficit5_t_01100(c_ptr, R64, inv64, zi64, zk64, R64_t, inv64_t)
+        c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t = _coulomb6_t_1(inv, inv_t)
+        ae = (alpha_e * per.to(wide)).to(dtype)
+        e0, e1, e2, e3, e4, e5, e0_t, e1_t, e2_t, e3_t, e4_t, e5_t = _ewald6_t_1100(R, inv, ae, inv_sqrt_pi.to(dtype), R_t, inv_t)
+        ki0, ki1, ki2, ki3, ki4, ki0_t, ki1_t, ki2_t, ki3_t, ki4_t = core_valence_deficit4_t_01100(c_ptr, R64, inv64, zk64, zi64, R64_t, inv64_t)
+        ik0, ik1, ik2, ik3, ik4, ik0_t, ik1_t, ik2_t, ik3_t, ik4_t = core_valence_deficit4_t_01100(c_ptr, R64, inv64, zi64, zk64, R64_t, inv64_t)
+        ov0, ov1, ov2, ov3, ov4, ov5, ov0_t, ov1_t, ov2_t, ov3_t, ov4_t, ov5_t = overlap_deficit5_t_01100(c_ptr, R64, inv64, zi64, zk64, R64_t, inv64_t)
         D0 = (vi64 * ck * ki0 + ci * vk64 * ik0 + vi64 * vk64 * ov0).to(dtype)
         D0_t = (vi64_t * ck * ki0 + vi64 * ck * ki0_t + (ci * vk64_t * ik0 + ci * vk64 * ik0_t) + ((vi64_t * vk64 + vi64 * vk64_t) * ov0 + vi64 * vk64 * ov0_t)).to(dtype)
         Di1 = (ck * ki1 + vk64 * ov1).to(dtype)
@@ -1564,7 +1565,7 @@ def _pairs_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
         L3_t = u3_t - s1 * ov3_t
         L4 = u4 - s1 * ov4
         L4_t = u4_t - s1 * ov4_t
-        (_h1, _h1_t) = _energy_t_111111111111111111111111111111(A, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, Li1, Li2, Lk1, Lk2, L1, L2, L3, L4, A_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, Li1_t, Li2_t, Lk1_t, Lk2_t, L1_t, L2_t, L3_t, L4_t)
+        _h1, _h1_t = _energy_t_111111111111111111111111111111(A, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, Li1, Li2, Lk1, Lk2, L1, L2, L3, L4, A_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, Li1_t, Li2_t, Lk1_t, Lk2_t, L1_t, L2_t, L3_t, L4_t)
         e_mp = _h1 * keep * coulomb.to(dtype)
         e_mp_t = _h1_t * keep * coulomb.to(dtype)
     if GROUP != 1:
@@ -1574,7 +1575,7 @@ def _pairs_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
         rep_a_k = tl.load(pk + 3, mask=m, other=2.0)
         rep_v_i = tl.load(pi + 4, mask=m, other=0.0)
         rep_v_k = tl.load(pk + 4, mask=m, other=0.0)
-        (sq0, sq1, sq2, sq3, sq4, sq5, sq0_t, sq1_t, sq2_t, sq3_t, sq4_t, sq5_t) = squared_overlap5_t_01100(c_ptr, R64, inv64, rep_a_i.to(R64.dtype), rep_a_k.to(R64.dtype), R64_t, inv64_t)
+        sq0, sq1, sq2, sq3, sq4, sq5, sq0_t, sq1_t, sq2_t, sq3_t, sq4_t, sq5_t = squared_overlap5_t_01100(c_ptr, R64, inv64, rep_a_i.to(R64.dtype), rep_a_k.to(R64.dtype), R64_t, inv64_t)
         sq0 = sq0.to(dtype)
         sq0_t = sq0_t.to(dtype)
         sq1 = sq1.to(dtype)
@@ -1585,11 +1586,11 @@ def _pairs_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
         sq3_t = sq3_t.to(dtype)
         sq4 = sq4.to(dtype)
         sq4_t = sq4_t.to(dtype)
-        (_h2, _h2_t) = _energy_t_111111111111111111111111111111(rep_v_i * rep_v_k * sq0, -dix, -diy, -diz, -qixx, -qixy, -qixz, -qiyy, -qiyz, -qizz, -dkx, -dky, -dkz, -qkxx, -qkxy, -qkxz, -qkyy, -qkyz, -qkzz, rx, ry, rz, rep_v_k * sq1, rep_v_k * sq2, rep_v_i * sq1, rep_v_i * sq2, sq1, sq2, sq3, sq4, rep_v_i * rep_v_k * sq0_t, -dix_t, -diy_t, -diz_t, -qixx_t, -qixy_t, -qixz_t, -qiyy_t, -qiyz_t, -qizz_t, -dkx_t, -dky_t, -dkz_t, -qkxx_t, -qkxy_t, -qkxz_t, -qkyy_t, -qkyz_t, -qkzz_t, rx_t, ry_t, rz_t, rep_v_k * sq1_t, rep_v_k * sq2_t, rep_v_i * sq1_t, rep_v_i * sq2_t, sq1_t, sq2_t, sq3_t, sq4_t)
+        _h2, _h2_t = _energy_t_111111111111111111111111111111(rep_v_i * rep_v_k * sq0, -dix, -diy, -diz, -qixx, -qixy, -qixz, -qiyy, -qiyz, -qizz, -dkx, -dky, -dkz, -qkxx, -qkxy, -qkxz, -qkyy, -qkyz, -qkzz, rx, ry, rz, rep_v_k * sq1, rep_v_k * sq2, rep_v_i * sq1, rep_v_i * sq2, sq1, sq2, sq3, sq4, rep_v_i * rep_v_k * sq0_t, -dix_t, -diy_t, -diz_t, -qixx_t, -qixy_t, -qixz_t, -qiyy_t, -qiyz_t, -qizz_t, -dkx_t, -dky_t, -dkz_t, -qkxx_t, -qkxy_t, -qkxz_t, -qkyy_t, -qkyz_t, -qkzz_t, rx_t, ry_t, rz_t, rep_v_k * sq1_t, rep_v_k * sq2_t, rep_v_i * sq1_t, rep_v_i * sq2_t, sq1_t, sq2_t, sq3_t, sq4_t)
         e_rep = rep_k_i * rep_k_k * _h2 * inv * s4
         e_rep_t = (rep_k_i * rep_k_k * _h2_t * inv + rep_k_i * rep_k_k * _h2 * inv_t) * s4
         if SW_REP > 0:
-            (sw, sw_t) = _switch_t_100(R, tl.load(sc_ptr + 5).to(dtype), tl.load(sc_ptr + 6).to(dtype), R_t)
+            sw, sw_t = _switch_t_100(R, tl.load(sc_ptr + 5).to(dtype), tl.load(sc_ptr + 6).to(dtype), R_t)
             if SW_REP == 1:
                 sw = tl.where(per > 0.0, sw, 1.0)
                 sw_t = tl.where(per > 0.0, sw_t, 0.0)
@@ -1603,13 +1604,13 @@ def _pairs_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
         da_i = tl.load(pi + 5, mask=m, other=1.0)
         da_k = tl.load(pk + 5, mask=m, other=2.0)
         c6 = tl.load(pi + 6, mask=m, other=0.0) * tl.load(pk + 6, mask=m, other=0.0)
-        (dd0, dd1, dd2, dd3, dd0_t, dd1_t, dd2_t, dd3_t) = overlap_deficit3_t_01100(c_ptr, R64, inv64, da_i.to(R64.dtype), da_k.to(R64.dtype), R64_t, inv64_t)
+        dd0, dd1, dd2, dd3, dd0_t, dd1_t, dd2_t, dd3_t = overlap_deficit3_t_01100(c_ptr, R64, inv64, da_i.to(R64.dtype), da_k.to(R64.dtype), R64_t, inv64_t)
         R3 = R64 * R64 * R64
         R3_t = (R64_t * R64 + R64 * R64_t) * R64 + R64 * R64 * R64_t
         fm1 = (-0.5 * (dd2 * R3 * R64 * R64 + dd1 * R3)).to(dtype)
         fm1_t = (-0.5 * (((dd2_t * R3 + dd2 * R3_t) * R64 + dd2 * R3 * R64_t) * R64 + dd2 * R3 * R64 * R64_t + (dd1_t * R3 + dd1 * R3_t))).to(dtype)
-        xd = (alpha_d * per.to(tl.float64)).to(dtype) * R
-        xd_t = (alpha_d * per.to(tl.float64)).to(dtype) * R_t
+        xd = (alpha_d * per.to(wide)).to(dtype) * R
+        xd_t = (alpha_d * per.to(wide)).to(dtype) * R_t
         xd2 = xd * xd
         xd2_t = xd_t * xd + xd * xd_t
         g = libdevice.exp(-xd2) * (1.0 + xd2 + 0.5 * xd2 * xd2)
@@ -1619,7 +1620,7 @@ def _pairs_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
         e_disp = -c6 * inv2 * inv2 * inv2 * (s5 * fm1 * (fm1 + 2.0) + (s5 - 1.0) + g) * keep_d
         e_disp_t = (((-c6 * inv2_t * inv2 + -c6 * inv2 * inv2_t) * inv2 + -c6 * inv2 * inv2 * inv2_t) * (s5 * fm1 * (fm1 + 2.0) + (s5 - 1.0) + g) + -c6 * inv2 * inv2 * inv2 * (s5 * fm1_t * (fm1 + 2.0) + s5 * fm1 * fm1_t + g_t)) * keep_d
         if SW_DISP > 0:
-            (sw, sw_t) = _switch_t_100(R, tl.load(sc_ptr + 9).to(dtype), tl.load(sc_ptr + 10).to(dtype), R_t)
+            sw, sw_t = _switch_t_100(R, tl.load(sc_ptr + 9).to(dtype), tl.load(sc_ptr + 10).to(dtype), R_t)
             if SW_DISP == 1:
                 sw = tl.where(per > 0.0, sw, 1.0)
                 sw_t = tl.where(per > 0.0, sw_t, 0.0)
@@ -1636,7 +1637,7 @@ def _pairs_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
         e_ct = -(t1 + t2) * s1
         e_ct_t = -(t1_t + t2_t) * s1
         if SW_CT > 0:
-            (sw, sw_t) = _switch_t_100(R, tl.load(sc_ptr + 7).to(dtype), tl.load(sc_ptr + 8).to(dtype), R_t)
+            sw, sw_t = _switch_t_100(R, tl.load(sc_ptr + 7).to(dtype), tl.load(sc_ptr + 8).to(dtype), R_t)
             if SW_CT == 1:
                 sw = tl.where(per > 0.0, sw, 1.0)
                 sw_t = tl.where(per > 0.0, sw_t, 0.0)
@@ -1671,18 +1672,18 @@ def _pairs_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
         tl.atomic_add(enode_ptr + k * 4 + 3, (0.5 * e_ct).to(acc), mask=m, sem='relaxed')
         tl.atomic_add(enode_ptr_t + k * 4 + 3, (0.5 * e_ct_t).to(acc), mask=m, sem='relaxed')
     if POLAR and GROUP != 2:
-        (fkx, fky, fkz, fkx_t, fky_t, fkz_t) = _field_t_11111111111111110(qi * c1 - (vi64 * ki1).to(dtype), dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, c1 - ki1.to(dtype), c2 - ki2.to(dtype), c3 - ki3.to(dtype), -1.0, qi_t * c1 + qi * c1_t - (vi64_t * ki1 + vi64 * ki1_t).to(dtype), dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, c1_t - ki1_t.to(dtype), c2_t - ki2_t.to(dtype), c3_t - ki3_t.to(dtype))
-        (fix, fiy, fiz, fix_t, fiy_t, fiz_t) = _field_t_11111111111111110(qk * c1 - (vk64 * ik1).to(dtype), dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, c1 - ik1.to(dtype), c2 - ik2.to(dtype), c3 - ik3.to(dtype), 1.0, qk_t * c1 + qk * c1_t - (vk64_t * ik1 + vk64 * ik1_t).to(dtype), dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, c1_t - ik1_t.to(dtype), c2_t - ik2_t.to(dtype), c3_t - ik3_t.to(dtype))
-        ap = (alpha_p * per.to(tl.float64)).to(dtype)
-        (p0, p1, p2, p3, p4, p5, p0_t, p1_t, p2_t, p3_t, p4_t, p5_t) = _ewald6_t_1100(R, inv, ap, inv_sqrt_pi.to(dtype), R_t, inv_t)
+        fkx, fky, fkz, fkx_t, fky_t, fkz_t = _field_t_11111111111111110(qi * c1 - (vi64 * ki1).to(dtype), dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, c1 - ki1.to(dtype), c2 - ki2.to(dtype), c3 - ki3.to(dtype), -1.0, qi_t * c1 + qi * c1_t - (vi64_t * ki1 + vi64 * ki1_t).to(dtype), dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, c1_t - ki1_t.to(dtype), c2_t - ki2_t.to(dtype), c3_t - ki3_t.to(dtype))
+        fix, fiy, fiz, fix_t, fiy_t, fiz_t = _field_t_11111111111111110(qk * c1 - (vk64 * ik1).to(dtype), dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, c1 - ik1.to(dtype), c2 - ik2.to(dtype), c3 - ik3.to(dtype), 1.0, qk_t * c1 + qk * c1_t - (vk64_t * ik1 + vk64 * ik1_t).to(dtype), dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, c1_t - ik1_t.to(dtype), c2_t - ik2_t.to(dtype), c3_t - ik3_t.to(dtype))
+        ap = (alpha_p * per.to(wide)).to(dtype)
+        p0, p1, p2, p3, p4, p5, p0_t, p1_t, p2_t, p3_t, p4_t, p5_t = _ewald6_t_1100(R, inv, ap, inv_sqrt_pi.to(dtype), R_t, inv_t)
         v1 = (p1 - c1) * keep * per
         v1_t = (p1_t - c1_t) * keep * per
         v2 = (p2 - c2) * keep * per
         v2_t = (p2_t - c2_t) * keep * per
         v3 = (p3 - c3) * keep * per
         v3_t = (p3_t - c3_t) * keep * per
-        (ewkx, ewky, ewkz, ewkx_t, ewky_t, ewkz_t) = _field_t_11111111111111110(qi * v1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, v1, v2, v3, -1.0, qi_t * v1 + qi * v1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
-        (ewix, ewiy, ewiz, ewix_t, ewiy_t, ewiz_t) = _field_t_11111111111111110(qk * v1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, v1, v2, v3, 1.0, qk_t * v1 + qk * v1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
+        ewkx, ewky, ewkz, ewkx_t, ewky_t, ewkz_t = _field_t_11111111111111110(qi * v1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, v1, v2, v3, -1.0, qi_t * v1 + qi * v1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
+        ewix, ewiy, ewiz, ewix_t, ewiy_t, ewiz_t = _field_t_11111111111111110(qk * v1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, v1, v2, v3, 1.0, qk_t * v1 + qk * v1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
         sd = s6 * keep
         sp = s2 * keep
         tl.atomic_add(fd_ptr + k * 3, (ewkx + fkx * sd).to(acc), mask=m, sem='relaxed')
@@ -2168,6 +2169,7 @@ def _field_adjoint_t_00011111111111111110(gx, gy, gz, C1, dx, dy, dz, qxx, qxy, 
 @triton.jit
 def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_ptr, d_ptr, Q_ptr, par_ptr, c_ptr, sc_ptr, ge_ptr, gfd_ptr, gfp_ptr, gdu_ptr, gxp_ptr, gr_ptr, gq_ptr, gd_ptr, gQ_ptr, n_ptr, sel_ptr, r_ptr_t, q_ptr_t, d_ptr_t, Q_ptr_t, gr_ptr_t, gq_ptr_t, gd_ptr_t, gQ_ptr_t, SELECT: tl.constexpr, KEEP_R: tl.constexpr, POLAR: tl.constexpr, EXPOL: tl.constexpr, SW_REP: tl.constexpr, SW_CT: tl.constexpr, SW_DISP: tl.constexpr, NP: tl.constexpr, GROUP: tl.constexpr, MIXED: tl.constexpr, BLOCK: tl.constexpr):
     """Tangent of the kernel ``_pairs_backward``: tangents read and written through ``r_ptr_t``, ``q_ptr_t``, ``d_ptr_t``, ``Q_ptr_t``, ``gr_ptr_t``, ``gq_ptr_t``, ``gd_ptr_t``, ``gQ_ptr_t``."""
+    wide = sc_ptr.dtype.element_ty
     acc = gq_ptr.dtype.element_ty
     start = tl.program_id(0) * BLOCK
     n = tl.load(n_ptr)
@@ -2262,10 +2264,10 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
     g_rep = 0.5 * (tl.load(ge_ptr + i * 4 + 1, mask=m, other=0.0) + tl.load(ge_ptr + k * 4 + 1, mask=m, other=0.0))
     g_disp = 0.5 * (tl.load(ge_ptr + i * 4 + 2, mask=m, other=0.0) + tl.load(ge_ptr + k * 4 + 2, mask=m, other=0.0))
     g_ct = 0.5 * (tl.load(ge_ptr + i * 4 + 3, mask=m, other=0.0) + tl.load(ge_ptr + k * 4 + 3, mask=m, other=0.0))
-    R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64)).to(rx.dtype)
-    R_t = (0.5 * (rx_t * rx + rx * rx_t + (ry_t * ry + ry * ry_t) + (rz_t * rz + rz * rz_t)).to(tl.float64) / tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64))).to(rx.dtype)
-    inv = (1.0 / R.to(tl.float64)).to(rx.dtype)
-    inv_t = (-(1.0 / R.to(tl.float64) * R_t.to(tl.float64) / R.to(tl.float64))).to(rx.dtype)
+    R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide)).to(rx.dtype)
+    R_t = (0.5 * (rx_t * rx + rx * rx_t + (ry_t * ry + ry * ry_t) + (rz_t * rz + rz * rz_t)).to(wide) / tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide))).to(rx.dtype)
+    inv = (1.0 / R.to(wide)).to(rx.dtype)
+    inv_t = (-(1.0 / R.to(wide) * R_t.to(wide) / R.to(wide))).to(rx.dtype)
     if KEEP_R:
         keep = tl.where(per > 0.0, tl.where(R < tl.load(sc_ptr + 12).to(R.dtype), 1.0, 0.0), 1.0).to(R.dtype)
         keep_d = tl.where(per > 0.0, tl.where(R < tl.load(sc_ptr + 13).to(R.dtype), 1.0, 0.0), 1.0).to(R.dtype)
@@ -2277,22 +2279,22 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         zi64 = zi
         zk64 = zk
     else:
-        R64 = R.to(tl.float64)
-        R64_t = R_t.to(tl.float64)
+        R64 = R.to(wide)
+        R64_t = R_t.to(wide)
         inv64 = 1.0 / R64
         inv64_t = -(1.0 / R64 * R64_t / R64)
-        zi64 = zi.to(tl.float64)
-        zk64 = zk.to(tl.float64)
+        zi64 = zi.to(wide)
+        zk64 = zk.to(wide)
     dtype = rx.dtype
     zero = rx * 0.0
     if GROUP != 3:
-        (c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t) = _coulomb6_t_1(inv, inv_t)
-        (ki0, ki1, ki2, ki3, ki4, ki0_t, ki1_t, ki2_t, ki3_t, ki4_t) = core_valence_deficit4_t_01100(c_ptr, R64, inv64, zk64, zi64, R64_t, inv64_t)
-        (ik0, ik1, ik2, ik3, ik4, ik0_t, ik1_t, ik2_t, ik3_t, ik4_t) = core_valence_deficit4_t_01100(c_ptr, R64, inv64, zi64, zk64, R64_t, inv64_t)
+        c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t = _coulomb6_t_1(inv, inv_t)
+        ki0, ki1, ki2, ki3, ki4, ki0_t, ki1_t, ki2_t, ki3_t, ki4_t = core_valence_deficit4_t_01100(c_ptr, R64, inv64, zk64, zi64, R64_t, inv64_t)
+        ik0, ik1, ik2, ik3, ik4, ik0_t, ik1_t, ik2_t, ik3_t, ik4_t = core_valence_deficit4_t_01100(c_ptr, R64, inv64, zi64, zk64, R64_t, inv64_t)
     if GROUP == 0 or GROUP == 1:
-        ae = (alpha_e * per.to(tl.float64)).to(dtype)
-        (e0, e1, e2, e3, e4, e5, e0_t, e1_t, e2_t, e3_t, e4_t, e5_t) = _ewald6_t_1100(R, inv, ae, inv_sqrt_pi.to(dtype), R_t, inv_t)
-        (ov0, ov1, ov2, ov3, ov4, ov5, ov0_t, ov1_t, ov2_t, ov3_t, ov4_t, ov5_t) = overlap_deficit5_t_01100(c_ptr, R64, inv64, zi64, zk64, R64_t, inv64_t)
+        ae = (alpha_e * per.to(wide)).to(dtype)
+        e0, e1, e2, e3, e4, e5, e0_t, e1_t, e2_t, e3_t, e4_t, e5_t = _ewald6_t_1100(R, inv, ae, inv_sqrt_pi.to(dtype), R_t, inv_t)
+        ov0, ov1, ov2, ov3, ov4, ov5, ov0_t, ov1_t, ov2_t, ov3_t, ov4_t, ov5_t = overlap_deficit5_t_01100(c_ptr, R64, inv64, zi64, zk64, R64_t, inv64_t)
     val_i = qi - core_i
     val_i_t = qi_t
     val_k = qk - core_k
@@ -2423,7 +2425,7 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         L4_t = u4_t - s1 * ov4_t.to(dtype)
         L5 = u5 - s1 * ov5.to(dtype)
         L5_t = u5_t - s1 * ov5_t.to(dtype)
-        (a_dix, a_diy, a_diz, a_dkx, a_dky, a_dkz, a_qixx, a_qixy, a_qixz, a_qiyx, a_qiyy, a_qiyz, a_qizx, a_qizy, a_qizz, a_qkxx, a_qkxy, a_qkxz, a_qkyx, a_qkyy, a_qkyz, a_qkzx, a_qkzy, a_qkzz, a_rx, a_ry, a_rz, a_Li1, a_Li2, a_Lk1, a_Lk2, a_L1, a_L2, a_L3, a_L4, a_dix_t, a_diy_t, a_diz_t, a_dkx_t, a_dky_t, a_dkz_t, a_qixx_t, a_qixy_t, a_qixz_t, a_qiyx_t, a_qiyy_t, a_qiyz_t, a_qizx_t, a_qizy_t, a_qizz_t, a_qkxx_t, a_qkxy_t, a_qkxz_t, a_qkyx_t, a_qkyy_t, a_qkyz_t, a_qkzx_t, a_qkzy_t, a_qkzz_t, a_rx_t, a_ry_t, a_rz_t, a_Li1_t, a_Li2_t, a_Lk1_t, a_Lk2_t, a_L1_t, a_L2_t, a_L3_t, a_L4_t) = _energy_adjoint_t_011111111111111111111111111111(w_mp, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, Li1, Li2, Lk1, Lk2, L1, L2, L3, L4, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, Li1_t, Li2_t, Lk1_t, Lk2_t, L1_t, L2_t, L3_t, L4_t)
+        a_dix, a_diy, a_diz, a_dkx, a_dky, a_dkz, a_qixx, a_qixy, a_qixz, a_qiyx, a_qiyy, a_qiyz, a_qizx, a_qizy, a_qizz, a_qkxx, a_qkxy, a_qkxz, a_qkyx, a_qkyy, a_qkyz, a_qkzx, a_qkzy, a_qkzz, a_rx, a_ry, a_rz, a_Li1, a_Li2, a_Lk1, a_Lk2, a_L1, a_L2, a_L3, a_L4, a_dix_t, a_diy_t, a_diz_t, a_dkx_t, a_dky_t, a_dkz_t, a_qixx_t, a_qixy_t, a_qixz_t, a_qiyx_t, a_qiyy_t, a_qiyz_t, a_qizx_t, a_qizy_t, a_qizz_t, a_qkxx_t, a_qkxy_t, a_qkxz_t, a_qkyx_t, a_qkyy_t, a_qkyz_t, a_qkzx_t, a_qkzy_t, a_qkzz_t, a_rx_t, a_ry_t, a_rz_t, a_Li1_t, a_Li2_t, a_Lk1_t, a_Lk2_t, a_L1_t, a_L2_t, a_L3_t, a_L4_t = _energy_adjoint_t_011111111111111111111111111111(w_mp, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, Li1, Li2, Lk1, Lk2, L1, L2, L3, L4, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, Li1_t, Li2_t, Lk1_t, Lk2_t, L1_t, L2_t, L3_t, L4_t)
         gqi += w_mp * Ai + a_Lk1 * L1 + a_Lk2 * L2
         gqi_t += w_mp * Ai_t + (a_Lk1_t * L1 + a_Lk1 * L1_t) + (a_Lk2_t * L2 + a_Lk2 * L2_t)
         gqk += w_mp * Ak + a_Li1 * L1 + a_Li2 * L2
@@ -2491,7 +2493,7 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         rep_a_k = tl.load(pk + 3, mask=m, other=2.0)
         rep_v_i = tl.load(pi + 4, mask=m, other=0.0)
         rep_v_k = tl.load(pk + 4, mask=m, other=0.0)
-        (sq0, sq1, sq2, sq3, sq4, sq5, sq0_t, sq1_t, sq2_t, sq3_t, sq4_t, sq5_t) = squared_overlap5_t_01100(c_ptr, R64, inv64, rep_a_i.to(R64.dtype), rep_a_k.to(R64.dtype), R64_t, inv64_t)
+        sq0, sq1, sq2, sq3, sq4, sq5, sq0_t, sq1_t, sq2_t, sq3_t, sq4_t, sq5_t = squared_overlap5_t_01100(c_ptr, R64, inv64, rep_a_i.to(R64.dtype), rep_a_k.to(R64.dtype), R64_t, inv64_t)
         sq0 = sq0.to(dtype)
         sq0_t = sq0_t.to(dtype)
         sq1 = sq1.to(dtype)
@@ -2505,8 +2507,8 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         sq5 = sq5.to(dtype)
         sq5_t = sq5_t.to(dtype)
         if SW_REP > 0:
-            (sw_rep, sw_rep_t) = _switch_t_100(R, tl.load(sc_ptr + 5).to(dtype), tl.load(sc_ptr + 6).to(dtype), R_t)
-            (dsw_rep, dsw_rep_t) = _switch_derivative_t_100(R, tl.load(sc_ptr + 5).to(dtype), tl.load(sc_ptr + 6).to(dtype), R_t)
+            sw_rep, sw_rep_t = _switch_t_100(R, tl.load(sc_ptr + 5).to(dtype), tl.load(sc_ptr + 6).to(dtype), R_t)
+            dsw_rep, dsw_rep_t = _switch_derivative_t_100(R, tl.load(sc_ptr + 5).to(dtype), tl.load(sc_ptr + 6).to(dtype), R_t)
             if SW_REP == 1:
                 sw_rep = tl.where(per > 0.0, sw_rep, 1.0)
                 sw_rep_t = tl.where(per > 0.0, sw_rep_t, 0.0)
@@ -2518,12 +2520,12 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
             dsw_rep = zero
             dsw_rep_t = dsw_rep * 0.0
         kk = rep_k_i * rep_k_k
-        (_h1, _h1_t) = _energy_t_111111111111111111111111111111(rep_v_i * rep_v_k * sq0, -dix, -diy, -diz, -qixx, -qixy, -qixz, -qiyy, -qiyz, -qizz, -dkx, -dky, -dkz, -qkxx, -qkxy, -qkxz, -qkyy, -qkyz, -qkzz, rx, ry, rz, rep_v_k * sq1, rep_v_k * sq2, rep_v_i * sq1, rep_v_i * sq2, sq1, sq2, sq3, sq4, rep_v_i * rep_v_k * sq0_t, -dix_t, -diy_t, -diz_t, -qixx_t, -qixy_t, -qixz_t, -qiyy_t, -qiyz_t, -qizz_t, -dkx_t, -dky_t, -dkz_t, -qkxx_t, -qkxy_t, -qkxz_t, -qkyy_t, -qkyz_t, -qkzz_t, rx_t, ry_t, rz_t, rep_v_k * sq1_t, rep_v_k * sq2_t, rep_v_i * sq1_t, rep_v_i * sq2_t, sq1_t, sq2_t, sq3_t, sq4_t)
+        _h1, _h1_t = _energy_t_111111111111111111111111111111(rep_v_i * rep_v_k * sq0, -dix, -diy, -diz, -qixx, -qixy, -qixz, -qiyy, -qiyz, -qizz, -dkx, -dky, -dkz, -qkxx, -qkxy, -qkxz, -qkyy, -qkyz, -qkzz, rx, ry, rz, rep_v_k * sq1, rep_v_k * sq2, rep_v_i * sq1, rep_v_i * sq2, sq1, sq2, sq3, sq4, rep_v_i * rep_v_k * sq0_t, -dix_t, -diy_t, -diz_t, -qixx_t, -qixy_t, -qixz_t, -qiyy_t, -qiyz_t, -qizz_t, -dkx_t, -dky_t, -dkz_t, -qkxx_t, -qkxy_t, -qkxz_t, -qkyy_t, -qkyz_t, -qkzz_t, rx_t, ry_t, rz_t, rep_v_k * sq1_t, rep_v_k * sq2_t, rep_v_i * sq1_t, rep_v_i * sq2_t, sq1_t, sq2_t, sq3_t, sq4_t)
         e_rep_raw = kk * _h1 * inv
         e_rep_raw_t = kk * _h1_t * inv + kk * _h1 * inv_t
         w_rep = g_rep * s4 * sw_rep * kk * inv
         w_rep_t = g_rep * s4 * sw_rep_t * kk * inv + g_rep * s4 * sw_rep * kk * inv_t
-        (a_dix, a_diy, a_diz, a_dkx, a_dky, a_dkz, a_qixx, a_qixy, a_qixz, a_qiyx, a_qiyy, a_qiyz, a_qizx, a_qizy, a_qizz, a_qkxx, a_qkxy, a_qkxz, a_qkyx, a_qkyy, a_qkyz, a_qkzx, a_qkzy, a_qkzz, a_rx, a_ry, a_rz, a_Li1, a_Li2, a_Lk1, a_Lk2, a_L1, a_L2, a_L3, a_L4, a_dix_t, a_diy_t, a_diz_t, a_dkx_t, a_dky_t, a_dkz_t, a_qixx_t, a_qixy_t, a_qixz_t, a_qiyx_t, a_qiyy_t, a_qiyz_t, a_qizx_t, a_qizy_t, a_qizz_t, a_qkxx_t, a_qkxy_t, a_qkxz_t, a_qkyx_t, a_qkyy_t, a_qkyz_t, a_qkzx_t, a_qkzy_t, a_qkzz_t, a_rx_t, a_ry_t, a_rz_t, a_Li1_t, a_Li2_t, a_Lk1_t, a_Lk2_t, a_L1_t, a_L2_t, a_L3_t, a_L4_t) = _energy_adjoint_t_111111111111111111111111111111(w_rep, -dix, -diy, -diz, -qixx, -qixy, -qixz, -qiyy, -qiyz, -qizz, -dkx, -dky, -dkz, -qkxx, -qkxy, -qkxz, -qkyy, -qkyz, -qkzz, rx, ry, rz, rep_v_k * sq1, rep_v_k * sq2, rep_v_i * sq1, rep_v_i * sq2, sq1, sq2, sq3, sq4, w_rep_t, -dix_t, -diy_t, -diz_t, -qixx_t, -qixy_t, -qixz_t, -qiyy_t, -qiyz_t, -qizz_t, -dkx_t, -dky_t, -dkz_t, -qkxx_t, -qkxy_t, -qkxz_t, -qkyy_t, -qkyz_t, -qkzz_t, rx_t, ry_t, rz_t, rep_v_k * sq1_t, rep_v_k * sq2_t, rep_v_i * sq1_t, rep_v_i * sq2_t, sq1_t, sq2_t, sq3_t, sq4_t)
+        a_dix, a_diy, a_diz, a_dkx, a_dky, a_dkz, a_qixx, a_qixy, a_qixz, a_qiyx, a_qiyy, a_qiyz, a_qizx, a_qizy, a_qizz, a_qkxx, a_qkxy, a_qkxz, a_qkyx, a_qkyy, a_qkyz, a_qkzx, a_qkzy, a_qkzz, a_rx, a_ry, a_rz, a_Li1, a_Li2, a_Lk1, a_Lk2, a_L1, a_L2, a_L3, a_L4, a_dix_t, a_diy_t, a_diz_t, a_dkx_t, a_dky_t, a_dkz_t, a_qixx_t, a_qixy_t, a_qixz_t, a_qiyx_t, a_qiyy_t, a_qiyz_t, a_qizx_t, a_qizy_t, a_qizz_t, a_qkxx_t, a_qkxy_t, a_qkxz_t, a_qkyx_t, a_qkyy_t, a_qkyz_t, a_qkzx_t, a_qkzy_t, a_qkzz_t, a_rx_t, a_ry_t, a_rz_t, a_Li1_t, a_Li2_t, a_Lk1_t, a_Lk2_t, a_L1_t, a_L2_t, a_L3_t, a_L4_t = _energy_adjoint_t_111111111111111111111111111111(w_rep, -dix, -diy, -diz, -qixx, -qixy, -qixz, -qiyy, -qiyz, -qizz, -dkx, -dky, -dkz, -qkxx, -qkxy, -qkxz, -qkyy, -qkyz, -qkzz, rx, ry, rz, rep_v_k * sq1, rep_v_k * sq2, rep_v_i * sq1, rep_v_i * sq2, sq1, sq2, sq3, sq4, w_rep_t, -dix_t, -diy_t, -diz_t, -qixx_t, -qixy_t, -qixz_t, -qiyy_t, -qiyz_t, -qizz_t, -dkx_t, -dky_t, -dkz_t, -qkxx_t, -qkxy_t, -qkxz_t, -qkyy_t, -qkyz_t, -qkzz_t, rx_t, ry_t, rz_t, rep_v_k * sq1_t, rep_v_k * sq2_t, rep_v_i * sq1_t, rep_v_i * sq2_t, sq1_t, sq2_t, sq3_t, sq4_t)
         gdix -= a_dix
         gdix_t -= a_dix_t
         gdiy -= a_diy
@@ -2585,7 +2587,7 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         da_i = tl.load(pi + 5, mask=m, other=1.0)
         da_k = tl.load(pk + 5, mask=m, other=2.0)
         c6 = tl.load(pi + 6, mask=m, other=0.0) * tl.load(pk + 6, mask=m, other=0.0)
-        (dd0, dd1, dd2, dd3, dd0_t, dd1_t, dd2_t, dd3_t) = overlap_deficit3_t_01100(c_ptr, R64, inv64, da_i.to(R64.dtype), da_k.to(R64.dtype), R64_t, inv64_t)
+        dd0, dd1, dd2, dd3, dd0_t, dd1_t, dd2_t, dd3_t = overlap_deficit3_t_01100(c_ptr, R64, inv64, da_i.to(R64.dtype), da_k.to(R64.dtype), R64_t, inv64_t)
         R2 = R64 * R64
         R2_t = R64_t * R64 + R64 * R64_t
         R3 = R2 * R64
@@ -2594,7 +2596,7 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         fm1_t = (-0.5 * ((dd2_t * R3 + dd2 * R3_t) * R2 + dd2 * R3 * R2_t + (dd1_t * R3 + dd1 * R3_t))).to(dtype)
         dfdamp = (-0.5 * (dd3 * R3 * R3 + 6.0 * dd2 * R2 * R2 + 3.0 * dd1 * R2)).to(dtype)
         dfdamp_t = (-0.5 * ((dd3_t * R3 + dd3 * R3_t) * R3 + dd3 * R3 * R3_t + ((6.0 * dd2_t * R2 + 6.0 * dd2 * R2_t) * R2 + 6.0 * dd2 * R2 * R2_t) + (3.0 * dd1_t * R2 + 3.0 * dd1 * R2_t))).to(dtype)
-        ad = (alpha_d * per.to(tl.float64)).to(dtype)
+        ad = (alpha_d * per.to(wide)).to(dtype)
         xd = ad * R
         xd_t = ad * R_t
         xd2 = xd * xd
@@ -2612,8 +2614,8 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         bracket = s5 * fm1 * (fm1 + 2.0) + (s5 - 1.0) + g
         bracket_t = s5 * fm1_t * (fm1 + 2.0) + s5 * fm1 * fm1_t + g_t
         if SW_DISP > 0:
-            (sw_d, sw_d_t) = _switch_t_100(R, tl.load(sc_ptr + 9).to(dtype), tl.load(sc_ptr + 10).to(dtype), R_t)
-            (dsw_d, dsw_d_t) = _switch_derivative_t_100(R, tl.load(sc_ptr + 9).to(dtype), tl.load(sc_ptr + 10).to(dtype), R_t)
+            sw_d, sw_d_t = _switch_t_100(R, tl.load(sc_ptr + 9).to(dtype), tl.load(sc_ptr + 10).to(dtype), R_t)
+            dsw_d, dsw_d_t = _switch_derivative_t_100(R, tl.load(sc_ptr + 9).to(dtype), tl.load(sc_ptr + 10).to(dtype), R_t)
             if SW_DISP == 1:
                 sw_d = tl.where(per > 0.0, sw_d, 1.0)
                 sw_d_t = tl.where(per > 0.0, sw_d_t, 0.0)
@@ -2637,8 +2639,8 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         t2 = tl.where(eta_i > 0.0, eps_k * libdevice.exp(-eta_i * R), zero)
         t2_t = tl.where(eta_i > 0.0, eps_k * (libdevice.exp(-eta_i * R) * (-eta_i * R_t)), 0.0)
         if SW_CT > 0:
-            (sw_c, sw_c_t) = _switch_t_100(R, tl.load(sc_ptr + 7).to(dtype), tl.load(sc_ptr + 8).to(dtype), R_t)
-            (dsw_c, dsw_c_t) = _switch_derivative_t_100(R, tl.load(sc_ptr + 7).to(dtype), tl.load(sc_ptr + 8).to(dtype), R_t)
+            sw_c, sw_c_t = _switch_t_100(R, tl.load(sc_ptr + 7).to(dtype), tl.load(sc_ptr + 8).to(dtype), R_t)
+            dsw_c, dsw_c_t = _switch_derivative_t_100(R, tl.load(sc_ptr + 7).to(dtype), tl.load(sc_ptr + 8).to(dtype), R_t)
             if SW_CT == 1:
                 sw_c = tl.where(per > 0.0, sw_c, 1.0)
                 sw_c_t = tl.where(per > 0.0, sw_c_t, 0.0)
@@ -2704,7 +2706,7 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         vik1_t = (vk64_t * ik1 + vk64 * ik1_t).to(dtype)
         vik2 = (vk64 * ik2).to(dtype)
         vik2_t = (vk64_t * ik2 + vk64 * ik2_t).to(dtype)
-        (b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t) = _field_adjoint_t_00011111111111111110(gkx, gky, gkz, qi * c1 - vki1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, kd1, kd2, kd3, -1.0, qi_t * c1 + qi * c1_t - vki1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, kd1_t, kd2_t, kd3_t)
+        b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t = _field_adjoint_t_00011111111111111110(gkx, gky, gkz, qi * c1 - vki1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, kd1, kd2, kd3, -1.0, qi_t * c1 + qi * c1_t - vki1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, kd1_t, kd2_t, kd3_t)
         gqi += b_C * kd1
         gqi_t += b_C_t * kd1 + b_C * kd1_t
         gdix += b_dx
@@ -2739,7 +2741,7 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         grz_t += b_rz_t
         gsr += b_C * (qi * c2 - vki2) + b_D1 * kd2 + b_D2 * kd3 + b_D3 * kd4
         gsr_t += b_C_t * (qi * c2 - vki2) + b_C * (qi_t * c2 + qi * c2_t - vki2_t) + (b_D1_t * kd2 + b_D1 * kd2_t) + (b_D2_t * kd3 + b_D2 * kd3_t) + (b_D3_t * kd4 + b_D3 * kd4_t)
-        (b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t) = _field_adjoint_t_00011111111111111110(gix, giy, giz, qk * c1 - vik1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, jd1, jd2, jd3, 1.0, qk_t * c1 + qk * c1_t - vik1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, jd1_t, jd2_t, jd3_t)
+        b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t = _field_adjoint_t_00011111111111111110(gix, giy, giz, qk * c1 - vik1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, jd1, jd2, jd3, 1.0, qk_t * c1 + qk * c1_t - vik1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, jd1_t, jd2_t, jd3_t)
         gqk += b_C * jd1
         gqk_t += b_C_t * jd1 + b_C * jd1_t
         gdkx += b_dx
@@ -2774,8 +2776,8 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         grz_t += b_rz_t
         gsr += b_C * (qk * c2 - vik2) + b_D1 * jd2 + b_D2 * jd3 + b_D3 * jd4
         gsr_t += b_C_t * (qk * c2 - vik2) + b_C * (qk_t * c2 + qk * c2_t - vik2_t) + (b_D1_t * jd2 + b_D1 * jd2_t) + (b_D2_t * jd3 + b_D2 * jd3_t) + (b_D3_t * jd4 + b_D3 * jd4_t)
-        ap = (alpha_p * per.to(tl.float64)).to(dtype)
-        (p0, p1, p2, p3, p4, p5, p0_t, p1_t, p2_t, p3_t, p4_t, p5_t) = _ewald6_t_1100(R, inv, ap, inv_sqrt_pi.to(dtype), R_t, inv_t)
+        ap = (alpha_p * per.to(wide)).to(dtype)
+        p0, p1, p2, p3, p4, p5, p0_t, p1_t, p2_t, p3_t, p4_t, p5_t = _ewald6_t_1100(R, inv, ap, inv_sqrt_pi.to(dtype), R_t, inv_t)
         kp = keep * per
         v1 = (p1 - c1) * kp
         v1_t = (p1_t - c1_t) * kp
@@ -2785,7 +2787,7 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         v3_t = (p3_t - c3_t) * kp
         v4 = (p4 - c4) * kp
         v4_t = (p4_t - c4_t) * kp
-        (b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t) = _field_adjoint_t_00011111111111111110(gekx, geky, gekz, qi * v1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, v1, v2, v3, -1.0, qi_t * v1 + qi * v1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
+        b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t = _field_adjoint_t_00011111111111111110(gekx, geky, gekz, qi * v1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, v1, v2, v3, -1.0, qi_t * v1 + qi * v1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
         gqi += b_C * v1
         gqi_t += b_C_t * v1 + b_C * v1_t
         gdix += b_dx
@@ -2820,7 +2822,7 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         grz_t += b_rz_t
         gsr += b_C * qi * v2 + b_D1 * v2 + b_D2 * v3 + b_D3 * v4
         gsr_t += (b_C_t * qi + b_C * qi_t) * v2 + b_C * qi * v2_t + (b_D1_t * v2 + b_D1 * v2_t) + (b_D2_t * v3 + b_D2 * v3_t) + (b_D3_t * v4 + b_D3 * v4_t)
-        (b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t) = _field_adjoint_t_00011111111111111110(geix, geiy, geiz, qk * v1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, v1, v2, v3, 1.0, qk_t * v1 + qk * v1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
+        b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t = _field_adjoint_t_00011111111111111110(geix, geiy, geiz, qk * v1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, v1, v2, v3, 1.0, qk_t * v1 + qk * v1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
         gqk += b_C * v1
         gqk_t += b_C_t * v1 + b_C * v1_t
         gdkx += b_dx
@@ -2856,7 +2858,7 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
         gsr += b_C * qk * v2 + b_D1 * v2 + b_D2 * v3 + b_D3 * v4
         gsr_t += (b_C_t * qk + b_C * qk_t) * v2 + b_C * qk * v2_t + (b_D1_t * v2 + b_D1 * v2_t) + (b_D2_t * v3 + b_D2 * v3_t) + (b_D3_t * v4 + b_D3 * v4_t)
         if GROUP == 2:
-            (mu0, mu1, mu2, mu3, mu0_t, mu1_t, mu2_t, mu3_t) = overlap_deficit3_t_01100(c_ptr, R64, inv64, zi64, zk64, R64_t, inv64_t)
+            mu0, mu1, mu2, mu3, mu0_t, mu1_t, mu2_t, mu3_t = overlap_deficit3_t_01100(c_ptr, R64, inv64, zi64, zk64, R64_t, inv64_t)
             mu2 = mu2.to(dtype)
             mu2_t = mu2_t.to(dtype)
             mu3 = mu3.to(dtype)
@@ -3032,19 +3034,20 @@ def _pairs_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, 
 @triton.jit
 def _vdw_pair_t_22000000000(r_ptr, off_ptr, par_ptr, sc_ptr, e, i, k, m, NP: tl.constexpr, RADIUS: tl.constexpr, EPSILON: tl.constexpr, r_ptr_t, off_ptr_t):
     """Tangent of ``_vdw_pair`` along the arguments r_ptr, off_ptr."""
-    vx = (tl.load(r_ptr + e * 3, mask=m, other=1.0) + tl.load(off_ptr + k * 3, mask=m, other=0.0) - tl.load(off_ptr + i * 3, mask=m, other=0.0)).to(tl.float64)
-    vx_t = (tl.load(r_ptr_t + e * 3, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3, mask=m, other=0.0)).to(tl.float64)
-    vy = (tl.load(r_ptr + e * 3 + 1, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 1, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 1, mask=m, other=0.0)).to(tl.float64)
-    vy_t = (tl.load(r_ptr_t + e * 3 + 1, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3 + 1, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3 + 1, mask=m, other=0.0)).to(tl.float64)
-    vz = (tl.load(r_ptr + e * 3 + 2, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 2, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 2, mask=m, other=0.0)).to(tl.float64)
-    vz_t = (tl.load(r_ptr_t + e * 3 + 2, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3 + 2, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3 + 2, mask=m, other=0.0)).to(tl.float64)
+    wide = sc_ptr.dtype.element_ty
+    vx = (tl.load(r_ptr + e * 3, mask=m, other=1.0) + tl.load(off_ptr + k * 3, mask=m, other=0.0) - tl.load(off_ptr + i * 3, mask=m, other=0.0)).to(wide)
+    vx_t = (tl.load(r_ptr_t + e * 3, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3, mask=m, other=0.0)).to(wide)
+    vy = (tl.load(r_ptr + e * 3 + 1, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 1, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 1, mask=m, other=0.0)).to(wide)
+    vy_t = (tl.load(r_ptr_t + e * 3 + 1, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3 + 1, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3 + 1, mask=m, other=0.0)).to(wide)
+    vz = (tl.load(r_ptr + e * 3 + 2, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 2, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 2, mask=m, other=0.0)).to(wide)
+    vz_t = (tl.load(r_ptr_t + e * 3 + 2, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3 + 2, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3 + 2, mask=m, other=0.0)).to(wide)
     tiny = tl.load(sc_ptr + 9)
     rv = tl.sqrt(vx * vx + vy * vy + vz * vz + tiny)
     rv_t = 0.5 * (vx_t * vx + vx * vx_t + (vy_t * vy + vy * vy_t) + (vz_t * vz + vz * vz_t)) / tl.sqrt(vx * vx + vy * vy + vz * vz + tiny)
-    ri = tl.load(par_ptr + i * NP, mask=m, other=1.0).to(tl.float64)
-    rk = tl.load(par_ptr + k * NP, mask=m, other=1.0).to(tl.float64)
-    ei = tl.load(par_ptr + i * NP + 1, mask=m, other=0.0).to(tl.float64)
-    ek = tl.load(par_ptr + k * NP + 1, mask=m, other=0.0).to(tl.float64)
+    ri = tl.load(par_ptr + i * NP, mask=m, other=1.0).to(wide)
+    rk = tl.load(par_ptr + k * NP, mask=m, other=1.0).to(wide)
+    ei = tl.load(par_ptr + i * NP + 1, mask=m, other=0.0).to(wide)
+    ek = tl.load(par_ptr + k * NP + 1, mask=m, other=0.0).to(wide)
     if RADIUS == 2:
         rmin = (ri * ri * ri + rk * rk * rk) / (ri * ri + rk * rk + tiny)
     elif RADIUS == 1:
@@ -3114,6 +3117,7 @@ def _thole_t_100000(R, ai, ak, ti, tk, sc_ptr, R_t):
 @triton.jit
 def _amoeba_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr, Q_ptr, par_ptr, off_ptr, sc_ptr, enode_ptr, epair_ptr, fd_ptr, fp_ptr, du_ptr, n_ptr, sel_ptr, r_ptr_t, q_ptr_t, d_ptr_t, Q_ptr_t, off_ptr_t, enode_ptr_t, epair_ptr_t, fd_ptr_t, fp_ptr_t, du_ptr_t, SELECT: tl.constexpr, KEEP_R: tl.constexpr, POLAR: tl.constexpr, WRITE_PAIRS: tl.constexpr, SW_VDW: tl.constexpr, RADIUS: tl.constexpr, EPSILON: tl.constexpr, NP: tl.constexpr, GROUP: tl.constexpr, BLOCK: tl.constexpr):
     """Tangent of the kernel ``_amoeba_forward``: tangents read and written through ``r_ptr_t``, ``q_ptr_t``, ``d_ptr_t``, ``Q_ptr_t``, ``off_ptr_t``, ``enode_ptr_t``, ``epair_ptr_t``, ``fd_ptr_t``, ``fp_ptr_t``, ``du_ptr_t``."""
+    wide = sc_ptr.dtype.element_ty
     acc = enode_ptr.dtype.element_ty
     start = tl.program_id(0) * BLOCK
     n = tl.load(n_ptr)
@@ -3145,12 +3149,12 @@ def _amoeba_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_pt
     per = tl.load(per_ptr + e, mask=m, other=0.0)
     dtype = rx.dtype
     if GROUP != 1:
-        (vx, vy, vz, rv, rmin, eps, vx_t, vy_t, vz_t, rv_t) = _vdw_pair_t_22000000000(r_ptr, off_ptr, par_ptr, sc_ptr, e, i, k, m, NP, RADIUS, EPSILON, r_ptr_t, off_ptr_t)
-        (e_vdw, de_vdw, e_vdw_t, de_vdw_t) = _halgren_t_10000(rv, rmin, eps, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8), rv_t)
-        e_vdw = e_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(tl.float64)
-        e_vdw_t = e_vdw_t * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(tl.float64)
+        vx, vy, vz, rv, rmin, eps, vx_t, vy_t, vz_t, rv_t = _vdw_pair_t_22000000000(r_ptr, off_ptr, par_ptr, sc_ptr, e, i, k, m, NP, RADIUS, EPSILON, r_ptr_t, off_ptr_t)
+        e_vdw, de_vdw, e_vdw_t, de_vdw_t = _halgren_t_10000(rv, rmin, eps, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8), rv_t)
+        e_vdw = e_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(wide)
+        e_vdw_t = e_vdw_t * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(wide)
         if SW_VDW > 0:
-            (sw, sw_t) = _switch_t_100(rv, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), rv_t)
+            sw, sw_t = _switch_t_100(rv, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), rv_t)
             if SW_VDW == 1:
                 sw = tl.where(per > 0.0, sw, 1.0)
                 sw_t = tl.where(per > 0.0, sw_t, 0.0)
@@ -3209,17 +3213,17 @@ def _amoeba_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_pt
         qkyz_t = tl.load(Q_ptr_t + k * 9 + 5, mask=m, other=0.0)
         qkzz = tl.load(Q_ptr + k * 9 + 8, mask=m, other=0.0)
         qkzz_t = tl.load(Q_ptr_t + k * 9 + 8, mask=m, other=0.0)
-        R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64)).to(dtype)
-        R_t = (0.5 * (rx_t * rx + rx * rx_t + (ry_t * ry + ry * ry_t) + (rz_t * rz + rz * rz_t)).to(tl.float64) / tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64))).to(dtype)
-        inv = (1.0 / R.to(tl.float64)).to(dtype)
-        inv_t = (-(1.0 / R.to(tl.float64) * R_t.to(tl.float64) / R.to(tl.float64))).to(dtype)
+        R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide)).to(dtype)
+        R_t = (0.5 * (rx_t * rx + rx * rx_t + (ry_t * ry + ry * ry_t) + (rz_t * rz + rz * rz_t)).to(wide) / tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide))).to(dtype)
+        inv = (1.0 / R.to(wide)).to(dtype)
+        inv_t = (-(1.0 / R.to(wide) * R_t.to(wide) / R.to(wide))).to(dtype)
         if KEEP_R:
             keep = tl.where(per > 0.0, tl.where(R < tl.load(sc_ptr + 6).to(dtype), 1.0, 0.0), 1.0).to(dtype)
         else:
             keep = tl.load(keep_ptr + e, mask=m, other=0.0)
-        (c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t) = _coulomb6_t_1(inv, inv_t)
-        ae = (tl.load(sc_ptr + 2) * per.to(tl.float64)).to(dtype)
-        (e0, e1, e2, e3, e4, e5, e0_t, e1_t, e2_t, e3_t, e4_t, e5_t) = _ewald6_t_1100(R, inv, ae, inv_sqrt_pi, R_t, inv_t)
+        c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t = _coulomb6_t_1(inv, inv_t)
+        ae = (tl.load(sc_ptr + 2) * per.to(wide)).to(dtype)
+        e0, e1, e2, e3, e4, e5, e0_t, e1_t, e2_t, e3_t, e4_t, e5_t = _ewald6_t_1100(R, inv, ae, inv_sqrt_pi, R_t, inv_t)
         u0 = s1 * c0 + (e0 - c0) * per
         u0_t = s1 * c0_t + (e0_t - c0_t) * per
         u1 = s1 * c1 + (e1 - c1) * per
@@ -3230,7 +3234,7 @@ def _amoeba_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_pt
         u3_t = s1 * c3_t + (e3_t - c3_t) * per
         u4 = s1 * c4 + (e4 - c4) * per
         u4_t = s1 * c4_t + (e4_t - c4_t) * per
-        (_h1, _h1_t) = _energy_t_111111111111111111111111111111(qi * qk * u0, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, qk * u1, qk * u2, qi * u1, qi * u2, u1, u2, u3, u4, (qi_t * qk + qi * qk_t) * u0 + qi * qk * u0_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, qk_t * u1 + qk * u1_t, qk_t * u2 + qk * u2_t, qi_t * u1 + qi * u1_t, qi_t * u2 + qi * u2_t, u1_t, u2_t, u3_t, u4_t)
+        _h1, _h1_t = _energy_t_111111111111111111111111111111(qi * qk * u0, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, qk * u1, qk * u2, qi * u1, qi * u2, u1, u2, u3, u4, (qi_t * qk + qi * qk_t) * u0 + qi * qk * u0_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, qk_t * u1 + qk * u1_t, qk_t * u2 + qk * u2_t, qi_t * u1 + qi * u1_t, qi_t * u2 + qi * u2_t, u1_t, u2_t, u3_t, u4_t)
         e_mp = _h1 * keep * coulomb.to(dtype)
         e_mp_t = _h1_t * keep * coulomb.to(dtype)
         if WRITE_PAIRS:
@@ -3241,27 +3245,27 @@ def _amoeba_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_pt
         tl.atomic_add(enode_ptr + k * 2, (0.5 * e_mp).to(acc), mask=m, sem='relaxed')
         tl.atomic_add(enode_ptr_t + k * 2, (0.5 * e_mp_t).to(acc), mask=m, sem='relaxed')
         if POLAR:
-            R64 = R.to(tl.float64)
-            R64_t = R_t.to(tl.float64)
-            (l3, l5, l7, l9, l3_t, l5_t, l7_t, l9_t) = _thole_t_100000(R64, tl.load(par_ptr + i * NP + 2, mask=m, other=0.0).to(tl.float64), tl.load(par_ptr + k * NP + 2, mask=m, other=0.0).to(tl.float64), tl.load(par_ptr + i * NP + 3, mask=m, other=0.0).to(tl.float64), tl.load(par_ptr + k * NP + 3, mask=m, other=0.0).to(tl.float64), sc_ptr, R64_t)
+            R64 = R.to(wide)
+            R64_t = R_t.to(wide)
+            l3, l5, l7, l9, l3_t, l5_t, l7_t, l9_t = _thole_t_100000(R64, tl.load(par_ptr + i * NP + 2, mask=m, other=0.0).to(wide), tl.load(par_ptr + k * NP + 2, mask=m, other=0.0).to(wide), tl.load(par_ptr + i * NP + 3, mask=m, other=0.0).to(wide), tl.load(par_ptr + k * NP + 3, mask=m, other=0.0).to(wide), sc_ptr, R64_t)
             t1 = l3.to(dtype) * c1
             t1_t = l3_t.to(dtype) * c1 + l3.to(dtype) * c1_t
             t2 = l5.to(dtype) * c2
             t2_t = l5_t.to(dtype) * c2 + l5.to(dtype) * c2_t
             t3 = l7.to(dtype) * c3
             t3_t = l7_t.to(dtype) * c3 + l7.to(dtype) * c3_t
-            (fkx, fky, fkz, fkx_t, fky_t, fkz_t) = _field_t_11111111111111110(qi * t1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, t1, t2, t3, -1.0, qi_t * t1 + qi * t1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, t1_t, t2_t, t3_t)
-            (fix, fiy, fiz, fix_t, fiy_t, fiz_t) = _field_t_11111111111111110(qk * t1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, t1, t2, t3, 1.0, qk_t * t1 + qk * t1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, t1_t, t2_t, t3_t)
-            ap = (tl.load(sc_ptr + 3) * per.to(tl.float64)).to(dtype)
-            (p0, p1, p2, p3, p4, p5, p0_t, p1_t, p2_t, p3_t, p4_t, p5_t) = _ewald6_t_1100(R, inv, ap, inv_sqrt_pi, R_t, inv_t)
+            fkx, fky, fkz, fkx_t, fky_t, fkz_t = _field_t_11111111111111110(qi * t1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, t1, t2, t3, -1.0, qi_t * t1 + qi * t1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, t1_t, t2_t, t3_t)
+            fix, fiy, fiz, fix_t, fiy_t, fiz_t = _field_t_11111111111111110(qk * t1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, t1, t2, t3, 1.0, qk_t * t1 + qk * t1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, t1_t, t2_t, t3_t)
+            ap = (tl.load(sc_ptr + 3) * per.to(wide)).to(dtype)
+            p0, p1, p2, p3, p4, p5, p0_t, p1_t, p2_t, p3_t, p4_t, p5_t = _ewald6_t_1100(R, inv, ap, inv_sqrt_pi, R_t, inv_t)
             v1 = (p1 - c1) * keep * per
             v1_t = (p1_t - c1_t) * keep * per
             v2 = (p2 - c2) * keep * per
             v2_t = (p2_t - c2_t) * keep * per
             v3 = (p3 - c3) * keep * per
             v3_t = (p3_t - c3_t) * keep * per
-            (ewkx, ewky, ewkz, ewkx_t, ewky_t, ewkz_t) = _field_t_11111111111111110(qi * v1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, v1, v2, v3, -1.0, qi_t * v1 + qi * v1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
-            (ewix, ewiy, ewiz, ewix_t, ewiy_t, ewiz_t) = _field_t_11111111111111110(qk * v1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, v1, v2, v3, 1.0, qk_t * v1 + qk * v1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
+            ewkx, ewky, ewkz, ewkx_t, ewky_t, ewkz_t = _field_t_11111111111111110(qi * v1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, v1, v2, v3, -1.0, qi_t * v1 + qi * v1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
+            ewix, ewiy, ewiz, ewix_t, ewiy_t, ewiz_t = _field_t_11111111111111110(qk * v1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, v1, v2, v3, 1.0, qk_t * v1 + qk * v1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
             sd = tl.load(s_ptr + e * 8 + 6, mask=m, other=0.0) * keep
             sp = tl.load(s_ptr + e * 8 + 2, mask=m, other=0.0) * keep
             tl.atomic_add(fd_ptr + k * 3, (ewkx + fkx * sd).to(acc), mask=m, sem='relaxed')
@@ -3298,6 +3302,7 @@ def _amoeba_forward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_pt
 @triton.jit
 def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr, Q_ptr, par_ptr, off_ptr, sc_ptr, ge_ptr, gfd_ptr, gfp_ptr, gdu_ptr, gr_ptr, gq_ptr, gd_ptr, gQ_ptr, goff_ptr, n_ptr, sel_ptr, r_ptr_t, q_ptr_t, d_ptr_t, Q_ptr_t, off_ptr_t, gr_ptr_t, gq_ptr_t, gd_ptr_t, gQ_ptr_t, goff_ptr_t, SELECT: tl.constexpr, KEEP_R: tl.constexpr, POLAR: tl.constexpr, SW_VDW: tl.constexpr, RADIUS: tl.constexpr, EPSILON: tl.constexpr, NP: tl.constexpr, GROUP: tl.constexpr, BLOCK: tl.constexpr):
     """Tangent of the kernel ``_amoeba_backward``: tangents read and written through ``r_ptr_t``, ``q_ptr_t``, ``d_ptr_t``, ``Q_ptr_t``, ``off_ptr_t``, ``gr_ptr_t``, ``gq_ptr_t``, ``gd_ptr_t``, ``gQ_ptr_t``, ``goff_ptr_t``."""
+    wide = sc_ptr.dtype.element_ty
     acc = gq_ptr.dtype.element_ty
     start = tl.program_id(0) * BLOCK
     n = tl.load(n_ptr)
@@ -3338,12 +3343,12 @@ def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_p
     gsr = zero
     gsr_t = gsr * 0.0
     if GROUP == 0 or GROUP == 3:
-        g_vdw = 0.5 * (tl.load(ge_ptr + i * 2 + 1, mask=m, other=0.0) + tl.load(ge_ptr + k * 2 + 1, mask=m, other=0.0)).to(tl.float64)
-        (vx, vy, vz, rv, rmin, eps, vx_t, vy_t, vz_t, rv_t) = _vdw_pair_t_22000000000(r_ptr, off_ptr, par_ptr, sc_ptr, e, i, k, m, NP, RADIUS, EPSILON, r_ptr_t, off_ptr_t)
-        (e_vdw, de_vdw, e_vdw_t, de_vdw_t) = _halgren_t_10000(rv, rmin, eps, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8), rv_t)
+        g_vdw = 0.5 * (tl.load(ge_ptr + i * 2 + 1, mask=m, other=0.0) + tl.load(ge_ptr + k * 2 + 1, mask=m, other=0.0)).to(wide)
+        vx, vy, vz, rv, rmin, eps, vx_t, vy_t, vz_t, rv_t = _vdw_pair_t_22000000000(r_ptr, off_ptr, par_ptr, sc_ptr, e, i, k, m, NP, RADIUS, EPSILON, r_ptr_t, off_ptr_t)
+        e_vdw, de_vdw, e_vdw_t, de_vdw_t = _halgren_t_10000(rv, rmin, eps, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8), rv_t)
         if SW_VDW > 0:
-            (sw, sw_t) = _switch_t_100(rv, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), rv_t)
-            (dsw, dsw_t) = _switch_derivative_t_100(rv, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), rv_t)
+            sw, sw_t = _switch_t_100(rv, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), rv_t)
+            dsw, dsw_t = _switch_derivative_t_100(rv, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), rv_t)
             if SW_VDW == 1:
                 sw = tl.where(per > 0.0, sw, 1.0)
                 sw_t = tl.where(per > 0.0, sw_t, 0.0)
@@ -3351,8 +3356,8 @@ def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_p
                 dsw_t = tl.where(per > 0.0, dsw_t, 0.0)
             de_vdw_t = de_vdw_t * sw + de_vdw * sw_t + (e_vdw_t * dsw + e_vdw * dsw_t)
             de_vdw = de_vdw * sw + e_vdw * dsw
-        gv = g_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(tl.float64) * de_vdw / rv
-        gv_t = g_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(tl.float64) * de_vdw_t / rv - g_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(tl.float64) * de_vdw / rv * rv_t / rv
+        gv = g_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(wide) * de_vdw / rv
+        gv_t = g_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(wide) * de_vdw_t / rv - g_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(wide) * de_vdw / rv * rv_t / rv
         gvx = (gv * vx).to(dtype)
         gvx_t = (gv_t * vx + gv * vx_t).to(dtype)
         gvy = (gv * vy).to(dtype)
@@ -3419,15 +3424,15 @@ def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_p
         qkyz_t = tl.load(Q_ptr_t + k * 9 + 5, mask=m, other=0.0)
         qkzz = tl.load(Q_ptr + k * 9 + 8, mask=m, other=0.0)
         qkzz_t = tl.load(Q_ptr_t + k * 9 + 8, mask=m, other=0.0)
-        R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64)).to(dtype)
-        R_t = (0.5 * (rx_t * rx + rx * rx_t + (ry_t * ry + ry * ry_t) + (rz_t * rz + rz * rz_t)).to(tl.float64) / tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64))).to(dtype)
-        inv = (1.0 / R.to(tl.float64)).to(dtype)
-        inv_t = (-(1.0 / R.to(tl.float64) * R_t.to(tl.float64) / R.to(tl.float64))).to(dtype)
+        R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide)).to(dtype)
+        R_t = (0.5 * (rx_t * rx + rx * rx_t + (ry_t * ry + ry * ry_t) + (rz_t * rz + rz * rz_t)).to(wide) / tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide))).to(dtype)
+        inv = (1.0 / R.to(wide)).to(dtype)
+        inv_t = (-(1.0 / R.to(wide) * R_t.to(wide) / R.to(wide))).to(dtype)
         if KEEP_R:
             keep = tl.where(per > 0.0, tl.where(R < tl.load(sc_ptr + 6).to(dtype), 1.0, 0.0), 1.0).to(dtype)
         else:
             keep = tl.load(keep_ptr + e, mask=m, other=0.0)
-        (c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t) = _coulomb6_t_1(inv, inv_t)
+        c0, c1, c2, c3, c4, c5, c0_t, c1_t, c2_t, c3_t, c4_t, c5_t = _coulomb6_t_1(inv, inv_t)
         gqi = zero
         gqi_t = gqi * 0.0
         gqk = zero
@@ -3483,8 +3488,8 @@ def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_p
     if GROUP == 0 or GROUP == 1:
         g_mp = 0.5 * (tl.load(ge_ptr + i * 2, mask=m, other=0.0) + tl.load(ge_ptr + k * 2, mask=m, other=0.0))
         s1 = tl.load(s_ptr + e * 8 + 1, mask=m, other=0.0)
-        ae = (tl.load(sc_ptr + 2) * per.to(tl.float64)).to(dtype)
-        (e0, e1, e2, e3, e4, e5, e0_t, e1_t, e2_t, e3_t, e4_t, e5_t) = _ewald6_t_1100(R, inv, ae, inv_sqrt_pi, R_t, inv_t)
+        ae = (tl.load(sc_ptr + 2) * per.to(wide)).to(dtype)
+        e0, e1, e2, e3, e4, e5, e0_t, e1_t, e2_t, e3_t, e4_t, e5_t = _ewald6_t_1100(R, inv, ae, inv_sqrt_pi, R_t, inv_t)
         w_mp = g_mp * tl.load(sc_ptr).to(dtype) * keep
         u0 = s1 * c0 + (e0 - c0) * per
         u0_t = s1 * c0_t + (e0_t - c0_t) * per
@@ -3498,7 +3503,7 @@ def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_p
         u4_t = s1 * c4_t + (e4_t - c4_t) * per
         u5 = s1 * c5 + (e5 - c5) * per
         u5_t = s1 * c5_t + (e5_t - c5_t) * per
-        (a_dix, a_diy, a_diz, a_dkx, a_dky, a_dkz, a_qixx, a_qixy, a_qixz, a_qiyx, a_qiyy, a_qiyz, a_qizx, a_qizy, a_qizz, a_qkxx, a_qkxy, a_qkxz, a_qkyx, a_qkyy, a_qkyz, a_qkzx, a_qkzy, a_qkzz, a_rx, a_ry, a_rz, a_Li1, a_Li2, a_Lk1, a_Lk2, a_L1, a_L2, a_L3, a_L4, a_dix_t, a_diy_t, a_diz_t, a_dkx_t, a_dky_t, a_dkz_t, a_qixx_t, a_qixy_t, a_qixz_t, a_qiyx_t, a_qiyy_t, a_qiyz_t, a_qizx_t, a_qizy_t, a_qizz_t, a_qkxx_t, a_qkxy_t, a_qkxz_t, a_qkyx_t, a_qkyy_t, a_qkyz_t, a_qkzx_t, a_qkzy_t, a_qkzz_t, a_rx_t, a_ry_t, a_rz_t, a_Li1_t, a_Li2_t, a_Lk1_t, a_Lk2_t, a_L1_t, a_L2_t, a_L3_t, a_L4_t) = _energy_adjoint_t_011111111111111111111111111111(w_mp, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, qk * u1, qk * u2, qi * u1, qi * u2, u1, u2, u3, u4, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, qk_t * u1 + qk * u1_t, qk_t * u2 + qk * u2_t, qi_t * u1 + qi * u1_t, qi_t * u2 + qi * u2_t, u1_t, u2_t, u3_t, u4_t)
+        a_dix, a_diy, a_diz, a_dkx, a_dky, a_dkz, a_qixx, a_qixy, a_qixz, a_qiyx, a_qiyy, a_qiyz, a_qizx, a_qizy, a_qizz, a_qkxx, a_qkxy, a_qkxz, a_qkyx, a_qkyy, a_qkyz, a_qkzx, a_qkzy, a_qkzz, a_rx, a_ry, a_rz, a_Li1, a_Li2, a_Lk1, a_Lk2, a_L1, a_L2, a_L3, a_L4, a_dix_t, a_diy_t, a_diz_t, a_dkx_t, a_dky_t, a_dkz_t, a_qixx_t, a_qixy_t, a_qixz_t, a_qiyx_t, a_qiyy_t, a_qiyz_t, a_qizx_t, a_qizy_t, a_qizz_t, a_qkxx_t, a_qkxy_t, a_qkxz_t, a_qkyx_t, a_qkyy_t, a_qkyz_t, a_qkzx_t, a_qkzy_t, a_qkzz_t, a_rx_t, a_ry_t, a_rz_t, a_Li1_t, a_Li2_t, a_Lk1_t, a_Lk2_t, a_L1_t, a_L2_t, a_L3_t, a_L4_t = _energy_adjoint_t_011111111111111111111111111111(w_mp, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, qk * u1, qk * u2, qi * u1, qi * u2, u1, u2, u3, u4, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, qk_t * u1 + qk * u1_t, qk_t * u2 + qk * u2_t, qi_t * u1 + qi * u1_t, qi_t * u2 + qi * u2_t, u1_t, u2_t, u3_t, u4_t)
         gqi += w_mp * qk * u0 + a_Lk1 * u1 + a_Lk2 * u2
         gqi_t += w_mp * qk_t * u0 + w_mp * qk * u0_t + (a_Lk1_t * u1 + a_Lk1 * u1_t) + (a_Lk2_t * u2 + a_Lk2 * u2_t)
         gqk += w_mp * qi * u0 + a_Li1 * u1 + a_Li2 * u2
@@ -3580,9 +3585,9 @@ def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_p
         gix = gfdix * sd + gfpix * sp
         giy = gfdiy * sd + gfpiy * sp
         giz = gfdiz * sd + gfpiz * sp
-        R64 = R.to(tl.float64)
-        R64_t = R_t.to(tl.float64)
-        (l3, l5, l7, l9, l3_t, l5_t, l7_t, l9_t) = _thole_t_100000(R64, tl.load(par_ptr + i * NP + 2, mask=m, other=0.0).to(tl.float64), tl.load(par_ptr + k * NP + 2, mask=m, other=0.0).to(tl.float64), tl.load(par_ptr + i * NP + 3, mask=m, other=0.0).to(tl.float64), tl.load(par_ptr + k * NP + 3, mask=m, other=0.0).to(tl.float64), sc_ptr, R64_t)
+        R64 = R.to(wide)
+        R64_t = R_t.to(wide)
+        l3, l5, l7, l9, l3_t, l5_t, l7_t, l9_t = _thole_t_100000(R64, tl.load(par_ptr + i * NP + 2, mask=m, other=0.0).to(wide), tl.load(par_ptr + k * NP + 2, mask=m, other=0.0).to(wide), tl.load(par_ptr + i * NP + 3, mask=m, other=0.0).to(wide), tl.load(par_ptr + k * NP + 3, mask=m, other=0.0).to(wide), sc_ptr, R64_t)
         t1 = l3.to(dtype) * c1
         t1_t = l3_t.to(dtype) * c1 + l3.to(dtype) * c1_t
         t2 = l5.to(dtype) * c2
@@ -3591,7 +3596,7 @@ def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_p
         t3_t = l7_t.to(dtype) * c3 + l7.to(dtype) * c3_t
         t4 = l9.to(dtype) * c4
         t4_t = l9_t.to(dtype) * c4 + l9.to(dtype) * c4_t
-        (b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t) = _field_adjoint_t_00011111111111111110(gkx, gky, gkz, qi * t1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, t1, t2, t3, -1.0, qi_t * t1 + qi * t1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, t1_t, t2_t, t3_t)
+        b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t = _field_adjoint_t_00011111111111111110(gkx, gky, gkz, qi * t1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, t1, t2, t3, -1.0, qi_t * t1 + qi * t1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, t1_t, t2_t, t3_t)
         gqi += b_C * t1
         gqi_t += b_C_t * t1 + b_C * t1_t
         gdix += b_dx
@@ -3626,7 +3631,7 @@ def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_p
         grz_t += b_rz_t
         gsr += b_C * qi * t2 + b_D1 * t2 + b_D2 * t3 + b_D3 * t4
         gsr_t += (b_C_t * qi + b_C * qi_t) * t2 + b_C * qi * t2_t + (b_D1_t * t2 + b_D1 * t2_t) + (b_D2_t * t3 + b_D2 * t3_t) + (b_D3_t * t4 + b_D3 * t4_t)
-        (b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t) = _field_adjoint_t_00011111111111111110(gix, giy, giz, qk * t1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, t1, t2, t3, 1.0, qk_t * t1 + qk * t1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, t1_t, t2_t, t3_t)
+        b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t = _field_adjoint_t_00011111111111111110(gix, giy, giz, qk * t1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, t1, t2, t3, 1.0, qk_t * t1 + qk * t1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, t1_t, t2_t, t3_t)
         gqk += b_C * t1
         gqk_t += b_C_t * t1 + b_C * t1_t
         gdkx += b_dx
@@ -3661,8 +3666,8 @@ def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_p
         grz_t += b_rz_t
         gsr += b_C * qk * t2 + b_D1 * t2 + b_D2 * t3 + b_D3 * t4
         gsr_t += (b_C_t * qk + b_C * qk_t) * t2 + b_C * qk * t2_t + (b_D1_t * t2 + b_D1 * t2_t) + (b_D2_t * t3 + b_D2 * t3_t) + (b_D3_t * t4 + b_D3 * t4_t)
-        ap = (tl.load(sc_ptr + 3) * per.to(tl.float64)).to(dtype)
-        (p0, p1, p2, p3, p4, p5, p0_t, p1_t, p2_t, p3_t, p4_t, p5_t) = _ewald6_t_1100(R, inv, ap, inv_sqrt_pi, R_t, inv_t)
+        ap = (tl.load(sc_ptr + 3) * per.to(wide)).to(dtype)
+        p0, p1, p2, p3, p4, p5, p0_t, p1_t, p2_t, p3_t, p4_t, p5_t = _ewald6_t_1100(R, inv, ap, inv_sqrt_pi, R_t, inv_t)
         kp = keep * per
         v1 = (p1 - c1) * kp
         v1_t = (p1_t - c1_t) * kp
@@ -3672,7 +3677,7 @@ def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_p
         v3_t = (p3_t - c3_t) * kp
         v4 = (p4 - c4) * kp
         v4_t = (p4_t - c4_t) * kp
-        (b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t) = _field_adjoint_t_00011111111111111110(gfdkx + gfpkx, gfdky + gfpky, gfdkz + gfpkz, qi * v1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, v1, v2, v3, -1.0, qi_t * v1 + qi * v1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
+        b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t = _field_adjoint_t_00011111111111111110(gfdkx + gfpkx, gfdky + gfpky, gfdkz + gfpkz, qi * v1, dix, diy, diz, qixx, qixy, qixz, qiyy, qiyz, qizz, rx, ry, rz, v1, v2, v3, -1.0, qi_t * v1 + qi * v1_t, dix_t, diy_t, diz_t, qixx_t, qixy_t, qixz_t, qiyy_t, qiyz_t, qizz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
         gqi += b_C * v1
         gqi_t += b_C_t * v1 + b_C * v1_t
         gdix += b_dx
@@ -3707,7 +3712,7 @@ def _amoeba_backward_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_p
         grz_t += b_rz_t
         gsr += b_C * qi * v2 + b_D1 * v2 + b_D2 * v3 + b_D3 * v4
         gsr_t += (b_C_t * qi + b_C * qi_t) * v2 + b_C * qi * v2_t + (b_D1_t * v2 + b_D1 * v2_t) + (b_D2_t * v3 + b_D2 * v3_t) + (b_D3_t * v4 + b_D3 * v4_t)
-        (b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t) = _field_adjoint_t_00011111111111111110(gfdix + gfpix, gfdiy + gfpiy, gfdiz + gfpiz, qk * v1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, v1, v2, v3, 1.0, qk_t * v1 + qk * v1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
+        b_C, b_dx, b_dy, b_dz, b_qxx, b_qxy, b_qxz, b_qyx, b_qyy, b_qyz, b_qzx, b_qzy, b_qzz, b_rx, b_ry, b_rz, b_D1, b_D2, b_D3, b_C_t, b_dx_t, b_dy_t, b_dz_t, b_qxx_t, b_qxy_t, b_qxz_t, b_qyx_t, b_qyy_t, b_qyz_t, b_qzx_t, b_qzy_t, b_qzz_t, b_rx_t, b_ry_t, b_rz_t, b_D1_t, b_D2_t, b_D3_t = _field_adjoint_t_00011111111111111110(gfdix + gfpix, gfdiy + gfpiy, gfdiz + gfpiz, qk * v1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz, v1, v2, v3, 1.0, qk_t * v1 + qk * v1_t, dkx_t, dky_t, dkz_t, qkxx_t, qkxy_t, qkxz_t, qkyy_t, qkyz_t, qkzz_t, rx_t, ry_t, rz_t, v1_t, v2_t, v3_t)
         gqk += b_C * v1
         gqk_t += b_C_t * v1 + b_C * v1_t
         gdkx += b_dx
@@ -4698,12 +4703,12 @@ def overlap_deficit3_r_00011(c_ptr, R, inv, zi, zk, out0_b, out1_b, out2_b, out3
     zk_series__2_b = zk_series__2 * 0.0
     zk_closed__3 = tl.where(near__1, 1.5 * zi + 1.0, zk)
     zk_closed__3_b = zk_closed__3 * 0.0
-    (s0__4, s1__5, s2__6, s3__7) = lad.overlap_deficit_series3(c_ptr, R, inv, zi, zk_series__2)
+    s0__4, s1__5, s2__6, s3__7 = lad.overlap_deficit_series3(c_ptr, R, inv, zi, zk_series__2)
     s0__4_b = s0__4 * 0.0
     s1__5_b = s1__5 * 0.0
     s2__6_b = s2__6 * 0.0
     s3__7_b = s3__7 * 0.0
-    (c0__8, c1__9, c2__10, c3__11) = lad.overlap_deficit_closed3(c_ptr, R, inv, zi, zk_closed__3)
+    c0__8, c1__9, c2__10, c3__11 = lad.overlap_deficit_closed3(c_ptr, R, inv, zi, zk_closed__3)
     c0__8_b = c0__8 * 0.0
     c1__9_b = c1__9 * 0.0
     c2__10_b = c2__10 * 0.0
@@ -4729,10 +4734,10 @@ def overlap_deficit3_r_00011(c_ptr, R, inv, zi, zk, out0_b, out1_b, out2_b, out3
     s1__5_b = s1__5_b + tl.where(near__1, d1__13_b, 0.0).to(s1__5.dtype)
     c0__8_b = c0__8_b + tl.where(near__1, 0.0, d0__12_b).to(c0__8.dtype)
     s0__4_b = s0__4_b + tl.where(near__1, d0__12_b, 0.0).to(s0__4.dtype)
-    (_adj__16, _adj__17) = overlap_deficit_closed3_r_00011(c_ptr, R, inv, zi, zk_closed__3, c0__8_b, c1__9_b, c2__10_b, c3__11_b)
+    _adj__16, _adj__17 = overlap_deficit_closed3_r_00011(c_ptr, R, inv, zi, zk_closed__3, c0__8_b, c1__9_b, c2__10_b, c3__11_b)
     zi_b = zi_b + _adj__16.to(zi.dtype)
     zk_closed__3_b = zk_closed__3_b + _adj__17.to(zk_closed__3.dtype)
-    (_adj__18, _adj__19) = overlap_deficit_series3_r_00011(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b)
+    _adj__18, _adj__19 = overlap_deficit_series3_r_00011(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b)
     zi_b = zi_b + _adj__18.to(zi.dtype)
     zk_series__2_b = zk_series__2_b + _adj__19.to(zk_series__2.dtype)
     zi_b = zi_b + tl.where(near__1, 1.5 * zk_closed__3_b, 0.0).to(zi.dtype)
@@ -6669,14 +6674,14 @@ def squared_overlap5_r_00011(c_ptr, R, inv, zi, zk, out0_b, out1_b, out2_b, out3
     zk_series__2_b = zk_series__2 * 0.0
     zk_closed__3 = tl.where(near__1, 1.5 * zi + 1.0, zk)
     zk_closed__3_b = zk_closed__3 * 0.0
-    (s0__4, s1__5, s2__6, s3__7, s4__8, s5__9) = lad.squared_overlap_series5(c_ptr, R, inv, zi, zk_series__2)
+    s0__4, s1__5, s2__6, s3__7, s4__8, s5__9 = lad.squared_overlap_series5(c_ptr, R, inv, zi, zk_series__2)
     s0__4_b = s0__4 * 0.0
     s1__5_b = s1__5 * 0.0
     s2__6_b = s2__6 * 0.0
     s3__7_b = s3__7 * 0.0
     s4__8_b = s4__8 * 0.0
     s5__9_b = s5__9 * 0.0
-    (c0__10, c1__11, c2__12, c3__13, c4__14, c5__15) = lad.squared_overlap_closed5(c_ptr, R, inv, zi, zk_closed__3)
+    c0__10, c1__11, c2__12, c3__13, c4__14, c5__15 = lad.squared_overlap_closed5(c_ptr, R, inv, zi, zk_closed__3)
     c0__10_b = c0__10 * 0.0
     c1__11_b = c1__11 * 0.0
     c2__12_b = c2__12 * 0.0
@@ -6714,10 +6719,10 @@ def squared_overlap5_r_00011(c_ptr, R, inv, zi, zk, out0_b, out1_b, out2_b, out3
     s1__5_b = s1__5_b + tl.where(near__1, d1__17_b, 0.0).to(s1__5.dtype)
     c0__10_b = c0__10_b + tl.where(near__1, 0.0, d0__16_b).to(c0__10.dtype)
     s0__4_b = s0__4_b + tl.where(near__1, d0__16_b, 0.0).to(s0__4.dtype)
-    (_adj__22, _adj__23) = squared_overlap_closed5_r_00011(c_ptr, R, inv, zi, zk_closed__3, c0__10_b, c1__11_b, c2__12_b, c3__13_b, c4__14_b, c5__15_b)
+    _adj__22, _adj__23 = squared_overlap_closed5_r_00011(c_ptr, R, inv, zi, zk_closed__3, c0__10_b, c1__11_b, c2__12_b, c3__13_b, c4__14_b, c5__15_b)
     zi_b = zi_b + _adj__22.to(zi.dtype)
     zk_closed__3_b = zk_closed__3_b + _adj__23.to(zk_closed__3.dtype)
-    (_adj__24, _adj__25) = squared_overlap_series5_r_00011(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b, s4__8_b, s5__9_b)
+    _adj__24, _adj__25 = squared_overlap_series5_r_00011(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b, s4__8_b, s5__9_b)
     zi_b = zi_b + _adj__24.to(zi.dtype)
     zk_series__2_b = zk_series__2_b + _adj__25.to(zk_series__2.dtype)
     zi_b = zi_b + tl.where(near__1, 1.5 * zk_closed__3_b, 0.0).to(zi.dtype)
@@ -7959,14 +7964,14 @@ def overlap_deficit5_r_00011(c_ptr, R, inv, zi, zk, out0_b, out1_b, out2_b, out3
     zk_series__2_b = zk_series__2 * 0.0
     zk_closed__3 = tl.where(near__1, 1.5 * zi + 1.0, zk)
     zk_closed__3_b = zk_closed__3 * 0.0
-    (s0__4, s1__5, s2__6, s3__7, s4__8, s5__9) = lad.overlap_deficit_series5(c_ptr, R, inv, zi, zk_series__2)
+    s0__4, s1__5, s2__6, s3__7, s4__8, s5__9 = lad.overlap_deficit_series5(c_ptr, R, inv, zi, zk_series__2)
     s0__4_b = s0__4 * 0.0
     s1__5_b = s1__5 * 0.0
     s2__6_b = s2__6 * 0.0
     s3__7_b = s3__7 * 0.0
     s4__8_b = s4__8 * 0.0
     s5__9_b = s5__9 * 0.0
-    (c0__10, c1__11, c2__12, c3__13, c4__14, c5__15) = lad.overlap_deficit_closed5(c_ptr, R, inv, zi, zk_closed__3)
+    c0__10, c1__11, c2__12, c3__13, c4__14, c5__15 = lad.overlap_deficit_closed5(c_ptr, R, inv, zi, zk_closed__3)
     c0__10_b = c0__10 * 0.0
     c1__11_b = c1__11 * 0.0
     c2__12_b = c2__12 * 0.0
@@ -8004,10 +8009,10 @@ def overlap_deficit5_r_00011(c_ptr, R, inv, zi, zk, out0_b, out1_b, out2_b, out3
     s1__5_b = s1__5_b + tl.where(near__1, d1__17_b, 0.0).to(s1__5.dtype)
     c0__10_b = c0__10_b + tl.where(near__1, 0.0, d0__16_b).to(c0__10.dtype)
     s0__4_b = s0__4_b + tl.where(near__1, d0__16_b, 0.0).to(s0__4.dtype)
-    (_adj__22, _adj__23) = overlap_deficit_closed5_r_00011(c_ptr, R, inv, zi, zk_closed__3, c0__10_b, c1__11_b, c2__12_b, c3__13_b, c4__14_b, c5__15_b)
+    _adj__22, _adj__23 = overlap_deficit_closed5_r_00011(c_ptr, R, inv, zi, zk_closed__3, c0__10_b, c1__11_b, c2__12_b, c3__13_b, c4__14_b, c5__15_b)
     zi_b = zi_b + _adj__22.to(zi.dtype)
     zk_closed__3_b = zk_closed__3_b + _adj__23.to(zk_closed__3.dtype)
-    (_adj__24, _adj__25) = overlap_deficit_series5_r_00011(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b, s4__8_b, s5__9_b)
+    _adj__24, _adj__25 = overlap_deficit_series5_r_00011(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b, s4__8_b, s5__9_b)
     zi_b = zi_b + _adj__24.to(zi.dtype)
     zk_series__2_b = zk_series__2_b + _adj__25.to(zk_series__2.dtype)
     zi_b = zi_b + tl.where(near__1, 1.5 * zk_closed__3_b, 0.0).to(zi.dtype)
@@ -8178,321 +8183,322 @@ def core_valence_deficit4_r_00011(c_ptr, R, inv, zi, zk, out0_b, out1_b, out2_b,
 @triton.jit
 def _pairs_forward_r(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_ptr, d_ptr, Q_ptr, par_ptr, c_ptr, sc_ptr, enode_ptr, epair_ptr, fd_ptr, fp_ptr, du_ptr, xp_ptr, n_ptr, sel_ptr, ge_ptr, gfd_ptr, gfp_ptr, gdu_ptr, gxp_ptr, par_ptr_g, SELECT: tl.constexpr, KEEP_R: tl.constexpr, POLAR: tl.constexpr, EXPOL: tl.constexpr, WRITE_PAIRS: tl.constexpr, SW_REP: tl.constexpr, SW_CT: tl.constexpr, SW_DISP: tl.constexpr, NP: tl.constexpr, GROUP: tl.constexpr, MIXED: tl.constexpr, BLOCK: tl.constexpr):
     """Adjoint of the kernel ``_pairs_forward`` with respect to the parameters it loads: their gradients added to ``par_ptr_g``."""
-    acc__1 = enode_ptr.dtype.element_ty
-    start__2 = tl.program_id(0) * BLOCK
-    n__3 = tl.load(n_ptr)
-    if start__2 >= n__3:
+    wide__1 = sc_ptr.dtype.element_ty
+    acc__2 = enode_ptr.dtype.element_ty
+    start__3 = tl.program_id(0) * BLOCK
+    n__4 = tl.load(n_ptr)
+    if start__3 >= n__4:
         return
-    lane__4 = (start__2 + tl.arange(0, BLOCK)).to(tl.int64)
-    m__5 = lane__4 < n__3
-    last__6 = tl.minimum(start__2 + BLOCK - 1, n__3 - 1)
+    lane__5 = (start__3 + tl.arange(0, BLOCK)).to(tl.int64)
+    m__6 = lane__5 < n__4
+    last__7 = tl.minimum(start__3 + BLOCK - 1, n__4 - 1)
     if SELECT:
-        e__7 = tl.load(sel_ptr + lane__4, mask=m__5, other=0)
-        first__8 = tl.load(sel_ptr + start__2)
-        last__9 = tl.load(sel_ptr + last__6)
-        e__12 = e__7
-        first__13 = first__8
-        last__14 = last__9
+        e__8 = tl.load(sel_ptr + lane__5, mask=m__6, other=0)
+        first__9 = tl.load(sel_ptr + start__3)
+        last__10 = tl.load(sel_ptr + last__7)
+        e__13 = e__8
+        first__14 = first__9
+        last__15 = last__10
     else:
-        e__10 = lane__4
-        first__11 = start__2
-        e__12 = e__10
-        first__13 = first__11
-        last__14 = last__6
-    i__15 = tl.load(i_ptr + e__12, mask=m__5, other=0)
-    k__16 = tl.load(k_ptr + e__12, mask=m__5, other=0)
-    i0__17 = tl.load(i_ptr + first__13)
-    i1__18 = tl.load(i_ptr + last__14)
-    same__19 = m__5 & (i__15 == i0__17)
-    tail__20 = m__5 & (i__15 == i1__18) & (i1__18 != i0__17)
-    rest__21 = m__5 & (i__15 != i0__17) & (i__15 != i1__18)
-    rx__22 = tl.load(r_ptr + e__12 * 3, mask=m__5, other=1.0)
-    ry__23 = tl.load(r_ptr + e__12 * 3 + 1, mask=m__5, other=0.0)
-    rz__24 = tl.load(r_ptr + e__12 * 3 + 2, mask=m__5, other=0.0)
-    s1__25 = tl.load(s_ptr + e__12 * 8 + 1, mask=m__5, other=0.0)
-    s2__26 = tl.load(s_ptr + e__12 * 8 + 2, mask=m__5, other=0.0)
-    s3__27 = tl.load(s_ptr + e__12 * 8 + 3, mask=m__5, other=0.0)
-    s4__28 = tl.load(s_ptr + e__12 * 8 + 4, mask=m__5, other=0.0)
-    s5__29 = tl.load(s_ptr + e__12 * 8 + 5, mask=m__5, other=0.0)
-    s6__30 = tl.load(s_ptr + e__12 * 8 + 6, mask=m__5, other=0.0)
-    s7__31 = tl.load(s_ptr + e__12 * 8 + 7, mask=m__5, other=0.0)
+        e__11 = lane__5
+        first__12 = start__3
+        e__13 = e__11
+        first__14 = first__12
+        last__15 = last__7
+    i__16 = tl.load(i_ptr + e__13, mask=m__6, other=0)
+    k__17 = tl.load(k_ptr + e__13, mask=m__6, other=0)
+    i0__18 = tl.load(i_ptr + first__14)
+    i1__19 = tl.load(i_ptr + last__15)
+    same__20 = m__6 & (i__16 == i0__18)
+    tail__21 = m__6 & (i__16 == i1__19) & (i1__19 != i0__18)
+    rest__22 = m__6 & (i__16 != i0__18) & (i__16 != i1__19)
+    rx__23 = tl.load(r_ptr + e__13 * 3, mask=m__6, other=1.0)
+    ry__24 = tl.load(r_ptr + e__13 * 3 + 1, mask=m__6, other=0.0)
+    rz__25 = tl.load(r_ptr + e__13 * 3 + 2, mask=m__6, other=0.0)
+    s1__26 = tl.load(s_ptr + e__13 * 8 + 1, mask=m__6, other=0.0)
+    s2__27 = tl.load(s_ptr + e__13 * 8 + 2, mask=m__6, other=0.0)
+    s3__28 = tl.load(s_ptr + e__13 * 8 + 3, mask=m__6, other=0.0)
+    s4__29 = tl.load(s_ptr + e__13 * 8 + 4, mask=m__6, other=0.0)
+    s5__30 = tl.load(s_ptr + e__13 * 8 + 5, mask=m__6, other=0.0)
+    s6__31 = tl.load(s_ptr + e__13 * 8 + 6, mask=m__6, other=0.0)
+    s7__32 = tl.load(s_ptr + e__13 * 8 + 7, mask=m__6, other=0.0)
     if not KEEP_R:
-        keep__32 = tl.load(keep_ptr + e__12, mask=m__5, other=0.0)
-        keep_d__33 = tl.load(keepd_ptr + e__12, mask=m__5, other=0.0)
-    per__34 = tl.load(per_ptr + e__12, mask=m__5, other=0.0)
-    coulomb__35 = tl.load(sc_ptr)
-    inv_sqrt_pi__36 = tl.load(sc_ptr + 1)
-    alpha_e__37 = tl.load(sc_ptr + 2)
-    alpha_p__38 = tl.load(sc_ptr + 3)
-    alpha_d__39 = tl.load(sc_ptr + 4)
-    qi__40 = tl.load(q_ptr + i__15, mask=m__5, other=0.0)
-    qk__41 = tl.load(q_ptr + k__16, mask=m__5, other=0.0)
-    dix__42 = tl.load(d_ptr + i__15 * 3, mask=m__5, other=0.0)
-    diy__43 = tl.load(d_ptr + i__15 * 3 + 1, mask=m__5, other=0.0)
-    diz__44 = tl.load(d_ptr + i__15 * 3 + 2, mask=m__5, other=0.0)
-    dkx__45 = tl.load(d_ptr + k__16 * 3, mask=m__5, other=0.0)
-    dky__46 = tl.load(d_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-    dkz__47 = tl.load(d_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-    qixx__48 = tl.load(Q_ptr + i__15 * 9, mask=m__5, other=0.0)
-    qixy__49 = tl.load(Q_ptr + i__15 * 9 + 1, mask=m__5, other=0.0)
-    qixz__50 = tl.load(Q_ptr + i__15 * 9 + 2, mask=m__5, other=0.0)
-    qiyy__51 = tl.load(Q_ptr + i__15 * 9 + 4, mask=m__5, other=0.0)
-    qiyz__52 = tl.load(Q_ptr + i__15 * 9 + 5, mask=m__5, other=0.0)
-    qizz__53 = tl.load(Q_ptr + i__15 * 9 + 8, mask=m__5, other=0.0)
-    qkxx__54 = tl.load(Q_ptr + k__16 * 9, mask=m__5, other=0.0)
-    qkxy__55 = tl.load(Q_ptr + k__16 * 9 + 1, mask=m__5, other=0.0)
-    qkxz__56 = tl.load(Q_ptr + k__16 * 9 + 2, mask=m__5, other=0.0)
-    qkyy__57 = tl.load(Q_ptr + k__16 * 9 + 4, mask=m__5, other=0.0)
-    qkyz__58 = tl.load(Q_ptr + k__16 * 9 + 5, mask=m__5, other=0.0)
-    qkzz__59 = tl.load(Q_ptr + k__16 * 9 + 8, mask=m__5, other=0.0)
-    pi__60 = par_ptr + i__15 * NP
-    pi__60_g = par_ptr_g + i__15 * NP
-    pk__61 = par_ptr + k__16 * NP
-    pk__61_g = par_ptr_g + k__16 * NP
-    core_i__62 = tl.load(pi__60, mask=m__5, other=0.0)
-    core_i__62_b = core_i__62 * 0.0
-    core_k__63 = tl.load(pk__61, mask=m__5, other=0.0)
-    core_k__63_b = core_k__63 * 0.0
-    zi__64 = tl.load(pi__60 + 1, mask=m__5, other=1.0)
-    zi__64_b = zi__64 * 0.0
-    zk__65 = tl.load(pk__61 + 1, mask=m__5, other=2.0)
-    zk__65_b = zk__65 * 0.0
-    R__66 = tl.sqrt((rx__22 * rx__22 + ry__23 * ry__23 + rz__24 * rz__24).to(tl.float64)).to(rx__22.dtype)
-    inv__67 = (1.0 / R__66.to(tl.float64)).to(rx__22.dtype)
+        keep__33 = tl.load(keep_ptr + e__13, mask=m__6, other=0.0)
+        keep_d__34 = tl.load(keepd_ptr + e__13, mask=m__6, other=0.0)
+    per__35 = tl.load(per_ptr + e__13, mask=m__6, other=0.0)
+    coulomb__36 = tl.load(sc_ptr)
+    inv_sqrt_pi__37 = tl.load(sc_ptr + 1)
+    alpha_e__38 = tl.load(sc_ptr + 2)
+    alpha_p__39 = tl.load(sc_ptr + 3)
+    alpha_d__40 = tl.load(sc_ptr + 4)
+    qi__41 = tl.load(q_ptr + i__16, mask=m__6, other=0.0)
+    qk__42 = tl.load(q_ptr + k__17, mask=m__6, other=0.0)
+    dix__43 = tl.load(d_ptr + i__16 * 3, mask=m__6, other=0.0)
+    diy__44 = tl.load(d_ptr + i__16 * 3 + 1, mask=m__6, other=0.0)
+    diz__45 = tl.load(d_ptr + i__16 * 3 + 2, mask=m__6, other=0.0)
+    dkx__46 = tl.load(d_ptr + k__17 * 3, mask=m__6, other=0.0)
+    dky__47 = tl.load(d_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+    dkz__48 = tl.load(d_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+    qixx__49 = tl.load(Q_ptr + i__16 * 9, mask=m__6, other=0.0)
+    qixy__50 = tl.load(Q_ptr + i__16 * 9 + 1, mask=m__6, other=0.0)
+    qixz__51 = tl.load(Q_ptr + i__16 * 9 + 2, mask=m__6, other=0.0)
+    qiyy__52 = tl.load(Q_ptr + i__16 * 9 + 4, mask=m__6, other=0.0)
+    qiyz__53 = tl.load(Q_ptr + i__16 * 9 + 5, mask=m__6, other=0.0)
+    qizz__54 = tl.load(Q_ptr + i__16 * 9 + 8, mask=m__6, other=0.0)
+    qkxx__55 = tl.load(Q_ptr + k__17 * 9, mask=m__6, other=0.0)
+    qkxy__56 = tl.load(Q_ptr + k__17 * 9 + 1, mask=m__6, other=0.0)
+    qkxz__57 = tl.load(Q_ptr + k__17 * 9 + 2, mask=m__6, other=0.0)
+    qkyy__58 = tl.load(Q_ptr + k__17 * 9 + 4, mask=m__6, other=0.0)
+    qkyz__59 = tl.load(Q_ptr + k__17 * 9 + 5, mask=m__6, other=0.0)
+    qkzz__60 = tl.load(Q_ptr + k__17 * 9 + 8, mask=m__6, other=0.0)
+    pi__61 = par_ptr + i__16 * NP
+    pi__61_g = par_ptr_g + i__16 * NP
+    pk__62 = par_ptr + k__17 * NP
+    pk__62_g = par_ptr_g + k__17 * NP
+    core_i__63 = tl.load(pi__61, mask=m__6, other=0.0)
+    core_i__63_b = core_i__63 * 0.0
+    core_k__64 = tl.load(pk__62, mask=m__6, other=0.0)
+    core_k__64_b = core_k__64 * 0.0
+    zi__65 = tl.load(pi__61 + 1, mask=m__6, other=1.0)
+    zi__65_b = zi__65 * 0.0
+    zk__66 = tl.load(pk__62 + 1, mask=m__6, other=2.0)
+    zk__66_b = zk__66 * 0.0
+    R__67 = tl.sqrt((rx__23 * rx__23 + ry__24 * ry__24 + rz__25 * rz__25).to(wide__1)).to(rx__23.dtype)
+    inv__68 = (1.0 / R__67.to(wide__1)).to(rx__23.dtype)
     if KEEP_R:
-        keep__68 = tl.where(per__34 > 0.0, tl.where(R__66 < tl.load(sc_ptr + 12).to(R__66.dtype), 1.0, 0.0), 1.0).to(R__66.dtype)
-        keep_d__69 = tl.where(per__34 > 0.0, tl.where(R__66 < tl.load(sc_ptr + 13).to(R__66.dtype), 1.0, 0.0), 1.0).to(R__66.dtype)
-        keep__70 = keep__68
-        keep_d__71 = keep_d__69
+        keep__69 = tl.where(per__35 > 0.0, tl.where(R__67 < tl.load(sc_ptr + 12).to(R__67.dtype), 1.0, 0.0), 1.0).to(R__67.dtype)
+        keep_d__70 = tl.where(per__35 > 0.0, tl.where(R__67 < tl.load(sc_ptr + 13).to(R__67.dtype), 1.0, 0.0), 1.0).to(R__67.dtype)
+        keep__71 = keep__69
+        keep_d__72 = keep_d__70
     else:
-        keep__70 = keep__32
-        keep_d__71 = keep_d__33
+        keep__71 = keep__33
+        keep_d__72 = keep_d__34
     if MIXED:
-        R64__72 = R__66
-        inv64__73 = inv__67
-        zi64__74 = zi__64
-        zi64__74_b = zi64__74 * 0.0
-        zk64__75 = zk__65
-        zk64__75_b = zk64__75 * 0.0
-        R64__80 = R64__72
-        inv64__81 = inv64__73
-        zi64__82 = zi64__74
-        zi64__82_b = zi64__82 * 0.0
-        zk64__83 = zk64__75
-        zk64__83_b = zk64__83 * 0.0
+        R64__73 = R__67
+        inv64__74 = inv__68
+        zi64__75 = zi__65
+        zi64__75_b = zi64__75 * 0.0
+        zk64__76 = zk__66
+        zk64__76_b = zk64__76 * 0.0
+        R64__81 = R64__73
+        inv64__82 = inv64__74
+        zi64__83 = zi64__75
+        zi64__83_b = zi64__83 * 0.0
+        zk64__84 = zk64__76
+        zk64__84_b = zk64__84 * 0.0
     else:
-        R64__76 = R__66.to(tl.float64)
-        inv64__77 = 1.0 / R64__76
-        zi64__78 = zi__64.to(tl.float64)
-        zi64__78_b = zi64__78 * 0.0
-        zk64__79 = zk__65.to(tl.float64)
-        zk64__79_b = zk64__79 * 0.0
-        R64__80 = R64__76
-        inv64__81 = inv64__77
-        zi64__82 = zi64__78
-        zi64__82_b = zi64__82 * 0.0
-        zk64__83 = zk64__79
-        zk64__83_b = zk64__83 * 0.0
-    dtype__84 = rx__22.dtype
-    zero__85 = rx__22 * 0.0
-    val_i__86 = qi__40 - core_i__62
-    val_i__86_b = val_i__86 * 0.0
-    val_k__87 = qk__41 - core_k__63
-    val_k__87_b = val_k__87 * 0.0
-    ci__88 = core_i__62.to(R64__80.dtype)
-    ci__88_b = ci__88 * 0.0
-    ck__89 = core_k__63.to(R64__80.dtype)
-    ck__89_b = ck__89 * 0.0
-    vi64__90 = val_i__86.to(R64__80.dtype)
-    vi64__90_b = vi64__90 * 0.0
-    vk64__91 = val_k__87.to(R64__80.dtype)
-    vk64__91_b = vk64__91 * 0.0
+        R64__77 = R__67.to(wide__1)
+        inv64__78 = 1.0 / R64__77
+        zi64__79 = zi__65.to(wide__1)
+        zi64__79_b = zi64__79 * 0.0
+        zk64__80 = zk__66.to(wide__1)
+        zk64__80_b = zk64__80 * 0.0
+        R64__81 = R64__77
+        inv64__82 = inv64__78
+        zi64__83 = zi64__79
+        zi64__83_b = zi64__83 * 0.0
+        zk64__84 = zk64__80
+        zk64__84_b = zk64__84 * 0.0
+    dtype__85 = rx__23.dtype
+    zero__86 = rx__23 * 0.0
+    val_i__87 = qi__41 - core_i__63
+    val_i__87_b = val_i__87 * 0.0
+    val_k__88 = qk__42 - core_k__64
+    val_k__88_b = val_k__88 * 0.0
+    ci__89 = core_i__63.to(R64__81.dtype)
+    ci__89_b = ci__89 * 0.0
+    ck__90 = core_k__64.to(R64__81.dtype)
+    ck__90_b = ck__90 * 0.0
+    vi64__91 = val_i__87.to(R64__81.dtype)
+    vi64__91_b = vi64__91 * 0.0
+    vk64__92 = val_k__88.to(R64__81.dtype)
+    vk64__92_b = vk64__92 * 0.0
     if GROUP != 2:
-        (c0__92, c1__93, c2__94, c3__95, c4__96, c5__97) = _coulomb6(inv__67)
-        ae__98 = (alpha_e__37 * per__34.to(tl.float64)).to(dtype__84)
-        (e0__99, e1__100, e2__101, e3__102, e4__103, e5__104) = _ewald6(R__66, inv__67, ae__98, inv_sqrt_pi__36.to(dtype__84))
-        (ki0__105, ki1__106, ki2__107, ki3__108, ki4__109) = lad.core_valence_deficit4(c_ptr, R64__80, inv64__81, zk64__83, zi64__82)
-        ki0__105_b = ki0__105 * 0.0
-        ki1__106_b = ki1__106 * 0.0
-        ki2__107_b = ki2__107 * 0.0
-        ki3__108_b = ki3__108 * 0.0
-        ki4__109_b = ki4__109 * 0.0
-        (ik0__110, ik1__111, ik2__112, ik3__113, ik4__114) = lad.core_valence_deficit4(c_ptr, R64__80, inv64__81, zi64__82, zk64__83)
-        ik0__110_b = ik0__110 * 0.0
-        ik1__111_b = ik1__111 * 0.0
-        ik2__112_b = ik2__112 * 0.0
-        ik3__113_b = ik3__113 * 0.0
-        ik4__114_b = ik4__114 * 0.0
-        (ov0__115, ov1__116, ov2__117, ov3__118, ov4__119, ov5__120) = lad.overlap_deficit5(c_ptr, R64__80, inv64__81, zi64__82, zk64__83)
-        ov0__115_b = ov0__115 * 0.0
-        ov1__116_b = ov1__116 * 0.0
-        ov2__117_b = ov2__117 * 0.0
-        ov3__118_b = ov3__118 * 0.0
-        ov4__119_b = ov4__119 * 0.0
-        ov5__120_b = ov5__120 * 0.0
-        D0__121 = (vi64__90 * ck__89 * ki0__105 + ci__88 * vk64__91 * ik0__110 + vi64__90 * vk64__91 * ov0__115).to(dtype__84)
-        D0__121_b = D0__121 * 0.0
-        Di1__122 = (ck__89 * ki1__106 + vk64__91 * ov1__116).to(dtype__84)
-        Di1__122_b = Di1__122 * 0.0
-        Di2__123 = (ck__89 * ki2__107 + vk64__91 * ov2__117).to(dtype__84)
-        Di2__123_b = Di2__123 * 0.0
-        Dk1__124 = (ci__88 * ik1__111 + vi64__90 * ov1__116).to(dtype__84)
-        Dk1__124_b = Dk1__124 * 0.0
-        Dk2__125 = (ci__88 * ik2__112 + vi64__90 * ov2__117).to(dtype__84)
-        Dk2__125_b = Dk2__125 * 0.0
-        ov1__126 = ov1__116.to(dtype__84)
-        ov1__126_b = ov1__126 * 0.0
-        ov2__127 = ov2__117.to(dtype__84)
-        ov2__127_b = ov2__127 * 0.0
-        ov3__128 = ov3__118.to(dtype__84)
-        ov3__128_b = ov3__128 * 0.0
-        ov4__129 = ov4__119.to(dtype__84)
-        ov4__129_b = ov4__129 * 0.0
-        u0__130 = s1__25 * c0__92 + (e0__99 - c0__92) * per__34
-        u1__131 = s1__25 * c1__93 + (e1__100 - c1__93) * per__34
-        u2__132 = s1__25 * c2__94 + (e2__101 - c2__94) * per__34
-        u3__133 = s1__25 * c3__95 + (e3__102 - c3__95) * per__34
-        u4__134 = s1__25 * c4__96 + (e4__103 - c4__96) * per__34
-        A__135 = qi__40 * qk__41 * u0__130 - s1__25 * D0__121
-        A__135_b = A__135 * 0.0
-        Li1__136 = qk__41 * u1__131 - s1__25 * Di1__122
-        Li1__136_b = Li1__136 * 0.0
-        Li2__137 = qk__41 * u2__132 - s1__25 * Di2__123
-        Li2__137_b = Li2__137 * 0.0
-        Lk1__138 = qi__40 * u1__131 - s1__25 * Dk1__124
-        Lk1__138_b = Lk1__138 * 0.0
-        Lk2__139 = qi__40 * u2__132 - s1__25 * Dk2__125
-        Lk2__139_b = Lk2__139 * 0.0
-        L1__140 = u1__131 - s1__25 * ov1__126
-        L1__140_b = L1__140 * 0.0
-        L2__141 = u2__132 - s1__25 * ov2__127
-        L2__141_b = L2__141 * 0.0
-        L3__142 = u3__133 - s1__25 * ov3__128
-        L3__142_b = L3__142 * 0.0
-        L4__143 = u4__134 - s1__25 * ov4__129
-        L4__143_b = L4__143 * 0.0
-        _h__144 = _energy(A__135, dix__42, diy__43, diz__44, qixx__48, qixy__49, qixz__50, qiyy__51, qiyz__52, qizz__53, dkx__45, dky__46, dkz__47, qkxx__54, qkxy__55, qkxz__56, qkyy__57, qkyz__58, qkzz__59, rx__22, ry__23, rz__24, Li1__136, Li2__137, Lk1__138, Lk2__139, L1__140, L2__141, L3__142, L4__143)
-        _h__144_b = _h__144 * 0.0
-        e_mp__145 = _h__144 * keep__70 * coulomb__35.to(dtype__84)
-        e_mp__145_b = e_mp__145 * 0.0
+        c0__93, c1__94, c2__95, c3__96, c4__97, c5__98 = _coulomb6(inv__68)
+        ae__99 = (alpha_e__38 * per__35.to(wide__1)).to(dtype__85)
+        e0__100, e1__101, e2__102, e3__103, e4__104, e5__105 = _ewald6(R__67, inv__68, ae__99, inv_sqrt_pi__37.to(dtype__85))
+        ki0__106, ki1__107, ki2__108, ki3__109, ki4__110 = lad.core_valence_deficit4(c_ptr, R64__81, inv64__82, zk64__84, zi64__83)
+        ki0__106_b = ki0__106 * 0.0
+        ki1__107_b = ki1__107 * 0.0
+        ki2__108_b = ki2__108 * 0.0
+        ki3__109_b = ki3__109 * 0.0
+        ki4__110_b = ki4__110 * 0.0
+        ik0__111, ik1__112, ik2__113, ik3__114, ik4__115 = lad.core_valence_deficit4(c_ptr, R64__81, inv64__82, zi64__83, zk64__84)
+        ik0__111_b = ik0__111 * 0.0
+        ik1__112_b = ik1__112 * 0.0
+        ik2__113_b = ik2__113 * 0.0
+        ik3__114_b = ik3__114 * 0.0
+        ik4__115_b = ik4__115 * 0.0
+        ov0__116, ov1__117, ov2__118, ov3__119, ov4__120, ov5__121 = lad.overlap_deficit5(c_ptr, R64__81, inv64__82, zi64__83, zk64__84)
+        ov0__116_b = ov0__116 * 0.0
+        ov1__117_b = ov1__117 * 0.0
+        ov2__118_b = ov2__118 * 0.0
+        ov3__119_b = ov3__119 * 0.0
+        ov4__120_b = ov4__120 * 0.0
+        ov5__121_b = ov5__121 * 0.0
+        D0__122 = (vi64__91 * ck__90 * ki0__106 + ci__89 * vk64__92 * ik0__111 + vi64__91 * vk64__92 * ov0__116).to(dtype__85)
+        D0__122_b = D0__122 * 0.0
+        Di1__123 = (ck__90 * ki1__107 + vk64__92 * ov1__117).to(dtype__85)
+        Di1__123_b = Di1__123 * 0.0
+        Di2__124 = (ck__90 * ki2__108 + vk64__92 * ov2__118).to(dtype__85)
+        Di2__124_b = Di2__124 * 0.0
+        Dk1__125 = (ci__89 * ik1__112 + vi64__91 * ov1__117).to(dtype__85)
+        Dk1__125_b = Dk1__125 * 0.0
+        Dk2__126 = (ci__89 * ik2__113 + vi64__91 * ov2__118).to(dtype__85)
+        Dk2__126_b = Dk2__126 * 0.0
+        ov1__127 = ov1__117.to(dtype__85)
+        ov1__127_b = ov1__127 * 0.0
+        ov2__128 = ov2__118.to(dtype__85)
+        ov2__128_b = ov2__128 * 0.0
+        ov3__129 = ov3__119.to(dtype__85)
+        ov3__129_b = ov3__129 * 0.0
+        ov4__130 = ov4__120.to(dtype__85)
+        ov4__130_b = ov4__130 * 0.0
+        u0__131 = s1__26 * c0__93 + (e0__100 - c0__93) * per__35
+        u1__132 = s1__26 * c1__94 + (e1__101 - c1__94) * per__35
+        u2__133 = s1__26 * c2__95 + (e2__102 - c2__95) * per__35
+        u3__134 = s1__26 * c3__96 + (e3__103 - c3__96) * per__35
+        u4__135 = s1__26 * c4__97 + (e4__104 - c4__97) * per__35
+        A__136 = qi__41 * qk__42 * u0__131 - s1__26 * D0__122
+        A__136_b = A__136 * 0.0
+        Li1__137 = qk__42 * u1__132 - s1__26 * Di1__123
+        Li1__137_b = Li1__137 * 0.0
+        Li2__138 = qk__42 * u2__133 - s1__26 * Di2__124
+        Li2__138_b = Li2__138 * 0.0
+        Lk1__139 = qi__41 * u1__132 - s1__26 * Dk1__125
+        Lk1__139_b = Lk1__139 * 0.0
+        Lk2__140 = qi__41 * u2__133 - s1__26 * Dk2__126
+        Lk2__140_b = Lk2__140 * 0.0
+        L1__141 = u1__132 - s1__26 * ov1__127
+        L1__141_b = L1__141 * 0.0
+        L2__142 = u2__133 - s1__26 * ov2__128
+        L2__142_b = L2__142 * 0.0
+        L3__143 = u3__134 - s1__26 * ov3__129
+        L3__143_b = L3__143 * 0.0
+        L4__144 = u4__135 - s1__26 * ov4__130
+        L4__144_b = L4__144 * 0.0
+        _h__145 = _energy(A__136, dix__43, diy__44, diz__45, qixx__49, qixy__50, qixz__51, qiyy__52, qiyz__53, qizz__54, dkx__46, dky__47, dkz__48, qkxx__55, qkxy__56, qkxz__57, qkyy__58, qkyz__59, qkzz__60, rx__23, ry__24, rz__25, Li1__137, Li2__138, Lk1__139, Lk2__140, L1__141, L2__142, L3__143, L4__144)
+        _h__145_b = _h__145 * 0.0
+        e_mp__146 = _h__145 * keep__71 * coulomb__36.to(dtype__85)
+        e_mp__146_b = e_mp__146 * 0.0
     if GROUP != 1:
-        rep_k_i__146 = tl.load(pi__60 + 2, mask=m__5, other=0.0)
-        rep_k_i__146_b = rep_k_i__146 * 0.0
-        rep_k_k__147 = tl.load(pk__61 + 2, mask=m__5, other=0.0)
-        rep_k_k__147_b = rep_k_k__147 * 0.0
-        rep_a_i__148 = tl.load(pi__60 + 3, mask=m__5, other=1.0)
-        rep_a_i__148_b = rep_a_i__148 * 0.0
-        rep_a_k__149 = tl.load(pk__61 + 3, mask=m__5, other=2.0)
-        rep_a_k__149_b = rep_a_k__149 * 0.0
-        rep_v_i__150 = tl.load(pi__60 + 4, mask=m__5, other=0.0)
-        rep_v_i__150_b = rep_v_i__150 * 0.0
-        rep_v_k__151 = tl.load(pk__61 + 4, mask=m__5, other=0.0)
-        rep_v_k__151_b = rep_v_k__151 * 0.0
-        (sq0__152, sq1__153, sq2__154, sq3__155, sq4__156, sq5__157) = lad.squared_overlap5(c_ptr, R64__80, inv64__81, rep_a_i__148.to(R64__80.dtype), rep_a_k__149.to(R64__80.dtype))
-        sq0__152_b = sq0__152 * 0.0
-        sq1__153_b = sq1__153 * 0.0
-        sq2__154_b = sq2__154 * 0.0
-        sq3__155_b = sq3__155 * 0.0
-        sq4__156_b = sq4__156 * 0.0
-        sq5__157_b = sq5__157 * 0.0
-        sq0__158 = sq0__152.to(dtype__84)
-        sq0__158_b = sq0__158 * 0.0
-        sq1__159 = sq1__153.to(dtype__84)
-        sq1__159_b = sq1__159 * 0.0
-        sq2__160 = sq2__154.to(dtype__84)
-        sq2__160_b = sq2__160 * 0.0
-        sq3__161 = sq3__155.to(dtype__84)
-        sq3__161_b = sq3__161 * 0.0
-        sq4__162 = sq4__156.to(dtype__84)
-        sq4__162_b = sq4__162 * 0.0
-        _h__163 = _energy(rep_v_i__150 * rep_v_k__151 * sq0__158, -dix__42, -diy__43, -diz__44, -qixx__48, -qixy__49, -qixz__50, -qiyy__51, -qiyz__52, -qizz__53, -dkx__45, -dky__46, -dkz__47, -qkxx__54, -qkxy__55, -qkxz__56, -qkyy__57, -qkyz__58, -qkzz__59, rx__22, ry__23, rz__24, rep_v_k__151 * sq1__159, rep_v_k__151 * sq2__160, rep_v_i__150 * sq1__159, rep_v_i__150 * sq2__160, sq1__159, sq2__160, sq3__161, sq4__162)
-        _h__163_b = _h__163 * 0.0
-        e_rep__164 = rep_k_i__146 * rep_k_k__147 * _h__163 * inv__67 * s4__28
-        e_rep__164_b = e_rep__164 * 0.0
+        rep_k_i__147 = tl.load(pi__61 + 2, mask=m__6, other=0.0)
+        rep_k_i__147_b = rep_k_i__147 * 0.0
+        rep_k_k__148 = tl.load(pk__62 + 2, mask=m__6, other=0.0)
+        rep_k_k__148_b = rep_k_k__148 * 0.0
+        rep_a_i__149 = tl.load(pi__61 + 3, mask=m__6, other=1.0)
+        rep_a_i__149_b = rep_a_i__149 * 0.0
+        rep_a_k__150 = tl.load(pk__62 + 3, mask=m__6, other=2.0)
+        rep_a_k__150_b = rep_a_k__150 * 0.0
+        rep_v_i__151 = tl.load(pi__61 + 4, mask=m__6, other=0.0)
+        rep_v_i__151_b = rep_v_i__151 * 0.0
+        rep_v_k__152 = tl.load(pk__62 + 4, mask=m__6, other=0.0)
+        rep_v_k__152_b = rep_v_k__152 * 0.0
+        sq0__153, sq1__154, sq2__155, sq3__156, sq4__157, sq5__158 = lad.squared_overlap5(c_ptr, R64__81, inv64__82, rep_a_i__149.to(R64__81.dtype), rep_a_k__150.to(R64__81.dtype))
+        sq0__153_b = sq0__153 * 0.0
+        sq1__154_b = sq1__154 * 0.0
+        sq2__155_b = sq2__155 * 0.0
+        sq3__156_b = sq3__156 * 0.0
+        sq4__157_b = sq4__157 * 0.0
+        sq5__158_b = sq5__158 * 0.0
+        sq0__159 = sq0__153.to(dtype__85)
+        sq0__159_b = sq0__159 * 0.0
+        sq1__160 = sq1__154.to(dtype__85)
+        sq1__160_b = sq1__160 * 0.0
+        sq2__161 = sq2__155.to(dtype__85)
+        sq2__161_b = sq2__161 * 0.0
+        sq3__162 = sq3__156.to(dtype__85)
+        sq3__162_b = sq3__162 * 0.0
+        sq4__163 = sq4__157.to(dtype__85)
+        sq4__163_b = sq4__163 * 0.0
+        _h__164 = _energy(rep_v_i__151 * rep_v_k__152 * sq0__159, -dix__43, -diy__44, -diz__45, -qixx__49, -qixy__50, -qixz__51, -qiyy__52, -qiyz__53, -qizz__54, -dkx__46, -dky__47, -dkz__48, -qkxx__55, -qkxy__56, -qkxz__57, -qkyy__58, -qkyz__59, -qkzz__60, rx__23, ry__24, rz__25, rep_v_k__152 * sq1__160, rep_v_k__152 * sq2__161, rep_v_i__151 * sq1__160, rep_v_i__151 * sq2__161, sq1__160, sq2__161, sq3__162, sq4__163)
+        _h__164_b = _h__164 * 0.0
+        e_rep__165 = rep_k_i__147 * rep_k_k__148 * _h__164 * inv__68 * s4__29
+        e_rep__165_b = e_rep__165 * 0.0
         if SW_REP > 0:
-            sw__165 = _switch(R__66, tl.load(sc_ptr + 5).to(dtype__84), tl.load(sc_ptr + 6).to(dtype__84))
+            sw__166 = _switch(R__67, tl.load(sc_ptr + 5).to(dtype__85), tl.load(sc_ptr + 6).to(dtype__85))
             if SW_REP == 1:
-                sw__166 = tl.where(per__34 > 0.0, sw__165, 1.0)
-                sw__167 = sw__166
+                sw__167 = tl.where(per__35 > 0.0, sw__166, 1.0)
+                sw__168 = sw__167
             else:
-                sw__167 = sw__165
-            e_rep__168 = e_rep__164 * sw__167
-            e_rep__168_b = e_rep__168 * 0.0
-            sw_rep__169 = sw__167
-            e_rep__171 = e_rep__168
-            e_rep__171_b = e_rep__171 * 0.0
-            sw_rep__172 = sw_rep__169
+                sw__168 = sw__166
+            e_rep__169 = e_rep__165 * sw__168
+            e_rep__169_b = e_rep__169 * 0.0
+            sw_rep__170 = sw__168
+            e_rep__172 = e_rep__169
+            e_rep__172_b = e_rep__172 * 0.0
+            sw_rep__173 = sw_rep__170
         else:
-            sw_rep__170 = zero__85 + 1.0
-            e_rep__171 = e_rep__164
-            e_rep__171_b = e_rep__171 * 0.0
-            sw_rep__172 = sw_rep__170
-        da_i__173 = tl.load(pi__60 + 5, mask=m__5, other=1.0)
-        da_i__173_b = da_i__173 * 0.0
-        da_k__174 = tl.load(pk__61 + 5, mask=m__5, other=2.0)
-        da_k__174_b = da_k__174 * 0.0
-        _h__175 = tl.load(pi__60 + 6, mask=m__5, other=0.0)
-        _h__175_b = _h__175 * 0.0
-        _h__176 = tl.load(pk__61 + 6, mask=m__5, other=0.0)
+            sw_rep__171 = zero__86 + 1.0
+            e_rep__172 = e_rep__165
+            e_rep__172_b = e_rep__172 * 0.0
+            sw_rep__173 = sw_rep__171
+        da_i__174 = tl.load(pi__61 + 5, mask=m__6, other=1.0)
+        da_i__174_b = da_i__174 * 0.0
+        da_k__175 = tl.load(pk__62 + 5, mask=m__6, other=2.0)
+        da_k__175_b = da_k__175 * 0.0
+        _h__176 = tl.load(pi__61 + 6, mask=m__6, other=0.0)
         _h__176_b = _h__176 * 0.0
-        c6__177 = _h__175 * _h__176
-        c6__177_b = c6__177 * 0.0
-        (dd0__178, dd1__179, dd2__180, dd3__181) = lad.overlap_deficit3(c_ptr, R64__80, inv64__81, da_i__173.to(R64__80.dtype), da_k__174.to(R64__80.dtype))
-        dd0__178_b = dd0__178 * 0.0
-        dd1__179_b = dd1__179 * 0.0
-        dd2__180_b = dd2__180 * 0.0
-        dd3__181_b = dd3__181 * 0.0
-        R3__182 = R64__80 * R64__80 * R64__80
-        fm1__183 = (-0.5 * (dd2__180 * R3__182 * R64__80 * R64__80 + dd1__179 * R3__182)).to(dtype__84)
-        fm1__183_b = fm1__183 * 0.0
-        xd__184 = (alpha_d__39 * per__34.to(tl.float64)).to(dtype__84) * R__66
-        xd2__185 = xd__184 * xd__184
-        g__186 = libdevice.exp(-xd2__185) * (1.0 + xd2__185 + 0.5 * xd2__185 * xd2__185)
-        inv2__187 = inv__67 * inv__67
-        e_disp__188 = -c6__177 * inv2__187 * inv2__187 * inv2__187 * (s5__29 * fm1__183 * (fm1__183 + 2.0) + (s5__29 - 1.0) + g__186) * keep_d__71
-        e_disp__188_b = e_disp__188 * 0.0
+        _h__177 = tl.load(pk__62 + 6, mask=m__6, other=0.0)
+        _h__177_b = _h__177 * 0.0
+        c6__178 = _h__176 * _h__177
+        c6__178_b = c6__178 * 0.0
+        dd0__179, dd1__180, dd2__181, dd3__182 = lad.overlap_deficit3(c_ptr, R64__81, inv64__82, da_i__174.to(R64__81.dtype), da_k__175.to(R64__81.dtype))
+        dd0__179_b = dd0__179 * 0.0
+        dd1__180_b = dd1__180 * 0.0
+        dd2__181_b = dd2__181 * 0.0
+        dd3__182_b = dd3__182 * 0.0
+        R3__183 = R64__81 * R64__81 * R64__81
+        fm1__184 = (-0.5 * (dd2__181 * R3__183 * R64__81 * R64__81 + dd1__180 * R3__183)).to(dtype__85)
+        fm1__184_b = fm1__184 * 0.0
+        xd__185 = (alpha_d__40 * per__35.to(wide__1)).to(dtype__85) * R__67
+        xd2__186 = xd__185 * xd__185
+        g__187 = libdevice.exp(-xd2__186) * (1.0 + xd2__186 + 0.5 * xd2__186 * xd2__186)
+        inv2__188 = inv__68 * inv__68
+        e_disp__189 = -c6__178 * inv2__188 * inv2__188 * inv2__188 * (s5__30 * fm1__184 * (fm1__184 + 2.0) + (s5__30 - 1.0) + g__187) * keep_d__72
+        e_disp__189_b = e_disp__189 * 0.0
         if SW_DISP > 0:
-            sw__189 = _switch(R__66, tl.load(sc_ptr + 9).to(dtype__84), tl.load(sc_ptr + 10).to(dtype__84))
+            sw__190 = _switch(R__67, tl.load(sc_ptr + 9).to(dtype__85), tl.load(sc_ptr + 10).to(dtype__85))
             if SW_DISP == 1:
-                sw__190 = tl.where(per__34 > 0.0, sw__189, 1.0)
-                sw__191 = sw__190
+                sw__191 = tl.where(per__35 > 0.0, sw__190, 1.0)
+                sw__192 = sw__191
             else:
-                sw__191 = sw__189
-            e_disp__192 = e_disp__188 * sw__191
-            e_disp__192_b = e_disp__192 * 0.0
-            e_disp__193 = e_disp__192
+                sw__192 = sw__190
+            e_disp__193 = e_disp__189 * sw__192
             e_disp__193_b = e_disp__193 * 0.0
+            e_disp__194 = e_disp__193
+            e_disp__194_b = e_disp__194 * 0.0
         else:
-            e_disp__193 = e_disp__188
-            e_disp__193_b = e_disp__193 * 0.0
-        eps_i__194 = tl.load(pi__60 + 7, mask=m__5, other=0.0)
-        eps_i__194_b = eps_i__194 * 0.0
-        eps_k__195 = tl.load(pk__61 + 7, mask=m__5, other=0.0)
-        eps_k__195_b = eps_k__195 * 0.0
-        eta_i__196 = tl.load(pi__60 + 8, mask=m__5, other=0.0)
-        eta_i__196_b = eta_i__196 * 0.0
-        eta_k__197 = tl.load(pk__61 + 8, mask=m__5, other=0.0)
-        eta_k__197_b = eta_k__197 * 0.0
-        t1__198 = tl.where(eta_k__197 > 0.0, eps_i__194 * libdevice.exp(-eta_k__197 * R__66), zero__85)
-        t1__198_b = t1__198 * 0.0
-        t2__199 = tl.where(eta_i__196 > 0.0, eps_k__195 * libdevice.exp(-eta_i__196 * R__66), zero__85)
-        t2__199_b = t2__199 * 0.0
-        e_ct__200 = -(t1__198 + t2__199) * s1__25
-        e_ct__200_b = e_ct__200 * 0.0
+            e_disp__194 = e_disp__189
+            e_disp__194_b = e_disp__194 * 0.0
+        eps_i__195 = tl.load(pi__61 + 7, mask=m__6, other=0.0)
+        eps_i__195_b = eps_i__195 * 0.0
+        eps_k__196 = tl.load(pk__62 + 7, mask=m__6, other=0.0)
+        eps_k__196_b = eps_k__196 * 0.0
+        eta_i__197 = tl.load(pi__61 + 8, mask=m__6, other=0.0)
+        eta_i__197_b = eta_i__197 * 0.0
+        eta_k__198 = tl.load(pk__62 + 8, mask=m__6, other=0.0)
+        eta_k__198_b = eta_k__198 * 0.0
+        t1__199 = tl.where(eta_k__198 > 0.0, eps_i__195 * libdevice.exp(-eta_k__198 * R__67), zero__86)
+        t1__199_b = t1__199 * 0.0
+        t2__200 = tl.where(eta_i__197 > 0.0, eps_k__196 * libdevice.exp(-eta_i__197 * R__67), zero__86)
+        t2__200_b = t2__200 * 0.0
+        e_ct__201 = -(t1__199 + t2__200) * s1__26
+        e_ct__201_b = e_ct__201 * 0.0
         if SW_CT > 0:
-            sw__201 = _switch(R__66, tl.load(sc_ptr + 7).to(dtype__84), tl.load(sc_ptr + 8).to(dtype__84))
+            sw__202 = _switch(R__67, tl.load(sc_ptr + 7).to(dtype__85), tl.load(sc_ptr + 8).to(dtype__85))
             if SW_CT == 1:
-                sw__202 = tl.where(per__34 > 0.0, sw__201, 1.0)
-                sw__203 = sw__202
+                sw__203 = tl.where(per__35 > 0.0, sw__202, 1.0)
+                sw__204 = sw__203
             else:
-                sw__203 = sw__201
-            e_ct__204 = e_ct__200 * sw__203
-            e_ct__204_b = e_ct__204 * 0.0
-            e_ct__205 = e_ct__204
+                sw__204 = sw__202
+            e_ct__205 = e_ct__201 * sw__204
             e_ct__205_b = e_ct__205 * 0.0
+            e_ct__206 = e_ct__205
+            e_ct__206_b = e_ct__206 * 0.0
         else:
-            e_ct__205 = e_ct__200
-            e_ct__205_b = e_ct__205 * 0.0
+            e_ct__206 = e_ct__201
+            e_ct__206_b = e_ct__206 * 0.0
     if GROUP != 2:
         if WRITE_PAIRS:
             pass
@@ -8510,23 +8516,23 @@ def _pairs_forward_r(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
         pass
         pass
     if POLAR and GROUP != 2:
-        (fkx__206, fky__207, fkz__208) = _field(qi__40 * c1__93 - (vi64__90 * ki1__106).to(dtype__84), dix__42, diy__43, diz__44, qixx__48, qixy__49, qixz__50, qiyy__51, qiyz__52, qizz__53, rx__22, ry__23, rz__24, c1__93 - ki1__106.to(dtype__84), c2__94 - ki2__107.to(dtype__84), c3__95 - ki3__108.to(dtype__84), -1.0)
-        fkx__206_b = fkx__206 * 0.0
-        fky__207_b = fky__207 * 0.0
-        fkz__208_b = fkz__208 * 0.0
-        (fix__209, fiy__210, fiz__211) = _field(qk__41 * c1__93 - (vk64__91 * ik1__111).to(dtype__84), dkx__45, dky__46, dkz__47, qkxx__54, qkxy__55, qkxz__56, qkyy__57, qkyz__58, qkzz__59, rx__22, ry__23, rz__24, c1__93 - ik1__111.to(dtype__84), c2__94 - ik2__112.to(dtype__84), c3__95 - ik3__113.to(dtype__84), 1.0)
-        fix__209_b = fix__209 * 0.0
-        fiy__210_b = fiy__210 * 0.0
-        fiz__211_b = fiz__211 * 0.0
-        ap__212 = (alpha_p__38 * per__34.to(tl.float64)).to(dtype__84)
-        (p0__213, p1__214, p2__215, p3__216, p4__217, p5__218) = _ewald6(R__66, inv__67, ap__212, inv_sqrt_pi__36.to(dtype__84))
-        v1__219 = (p1__214 - c1__93) * keep__70 * per__34
-        v2__220 = (p2__215 - c2__94) * keep__70 * per__34
-        v3__221 = (p3__216 - c3__95) * keep__70 * per__34
-        (ewkx__222, ewky__223, ewkz__224) = _field(qi__40 * v1__219, dix__42, diy__43, diz__44, qixx__48, qixy__49, qixz__50, qiyy__51, qiyz__52, qizz__53, rx__22, ry__23, rz__24, v1__219, v2__220, v3__221, -1.0)
-        (ewix__225, ewiy__226, ewiz__227) = _field(qk__41 * v1__219, dkx__45, dky__46, dkz__47, qkxx__54, qkxy__55, qkxz__56, qkyy__57, qkyz__58, qkzz__59, rx__22, ry__23, rz__24, v1__219, v2__220, v3__221, 1.0)
-        sd__228 = s6__30 * keep__70
-        sp__229 = s2__26 * keep__70
+        fkx__207, fky__208, fkz__209 = _field(qi__41 * c1__94 - (vi64__91 * ki1__107).to(dtype__85), dix__43, diy__44, diz__45, qixx__49, qixy__50, qixz__51, qiyy__52, qiyz__53, qizz__54, rx__23, ry__24, rz__25, c1__94 - ki1__107.to(dtype__85), c2__95 - ki2__108.to(dtype__85), c3__96 - ki3__109.to(dtype__85), -1.0)
+        fkx__207_b = fkx__207 * 0.0
+        fky__208_b = fky__208 * 0.0
+        fkz__209_b = fkz__209 * 0.0
+        fix__210, fiy__211, fiz__212 = _field(qk__42 * c1__94 - (vk64__92 * ik1__112).to(dtype__85), dkx__46, dky__47, dkz__48, qkxx__55, qkxy__56, qkxz__57, qkyy__58, qkyz__59, qkzz__60, rx__23, ry__24, rz__25, c1__94 - ik1__112.to(dtype__85), c2__95 - ik2__113.to(dtype__85), c3__96 - ik3__114.to(dtype__85), 1.0)
+        fix__210_b = fix__210 * 0.0
+        fiy__211_b = fiy__211 * 0.0
+        fiz__212_b = fiz__212 * 0.0
+        ap__213 = (alpha_p__39 * per__35.to(wide__1)).to(dtype__85)
+        p0__214, p1__215, p2__216, p3__217, p4__218, p5__219 = _ewald6(R__67, inv__68, ap__213, inv_sqrt_pi__37.to(dtype__85))
+        v1__220 = (p1__215 - c1__94) * keep__71 * per__35
+        v2__221 = (p2__216 - c2__95) * keep__71 * per__35
+        v3__222 = (p3__217 - c3__96) * keep__71 * per__35
+        ewkx__223, ewky__224, ewkz__225 = _field(qi__41 * v1__220, dix__43, diy__44, diz__45, qixx__49, qixy__50, qixz__51, qiyy__52, qiyz__53, qizz__54, rx__23, ry__24, rz__25, v1__220, v2__221, v3__222, -1.0)
+        ewix__226, ewiy__227, ewiz__228 = _field(qk__42 * v1__220, dkx__46, dky__47, dkz__48, qkxx__55, qkxy__56, qkxz__57, qkyy__58, qkyz__59, qkzz__60, rx__23, ry__24, rz__25, v1__220, v2__221, v3__222, 1.0)
+        sd__229 = s6__31 * keep__71
+        sp__230 = s2__27 * keep__71
         pass
         pass
         pass
@@ -8539,51 +8545,51 @@ def _pairs_forward_r(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
         pass
         pass
         pass
-        u_scale__230 = s7__31 * s3__27
+        u_scale__231 = s7__32 * s3__28
         pass
         pass
     if POLAR and (EXPOL and GROUP != 1):
-        spring_i__231 = tl.load(pi__60 + 9, mask=m__5, other=0.0)
-        spring_i__231_b = spring_i__231 * 0.0
-        spring_k__232 = tl.load(pk__61 + 9, mask=m__5, other=0.0)
-        spring_k__232_b = spring_k__232 * 0.0
-        size_i__233 = tl.load(pi__60 + 10, mask=m__5, other=0.0)
-        size_i__233_b = size_i__233 * 0.0
-        size_k__234 = tl.load(pk__61 + 10, mask=m__5, other=0.0)
-        size_k__234_b = size_k__234 * 0.0
-        damp_i__235 = tl.load(pi__60 + 11, mask=m__5, other=0.0)
-        damp_i__235_b = damp_i__235 * 0.0
-        damp_k__236 = tl.load(pk__61 + 11, mask=m__5, other=0.0)
-        damp_k__236_b = damp_k__236 * 0.0
-        _h__237 = tl.load(pi__60 + 12, mask=m__5, other=0.0)
-        _h__237_b = _h__237 * 0.0
-        _h__238 = tl.load(pk__61 + 12, mask=m__5, other=0.0)
+        spring_i__232 = tl.load(pi__61 + 9, mask=m__6, other=0.0)
+        spring_i__232_b = spring_i__232 * 0.0
+        spring_k__233 = tl.load(pk__62 + 9, mask=m__6, other=0.0)
+        spring_k__233_b = spring_k__233 * 0.0
+        size_i__234 = tl.load(pi__61 + 10, mask=m__6, other=0.0)
+        size_i__234_b = size_i__234 * 0.0
+        size_k__235 = tl.load(pk__62 + 10, mask=m__6, other=0.0)
+        size_k__235_b = size_k__235 * 0.0
+        damp_i__236 = tl.load(pi__61 + 11, mask=m__6, other=0.0)
+        damp_i__236_b = damp_i__236 * 0.0
+        damp_k__237 = tl.load(pk__62 + 11, mask=m__6, other=0.0)
+        damp_k__237_b = damp_k__237 * 0.0
+        _h__238 = tl.load(pi__61 + 12, mask=m__6, other=0.0)
         _h__238_b = _h__238 * 0.0
-        use__239 = tl.maximum(_h__237, _h__238)
-        use__239_b = use__239 * 0.0
-        weight__240 = s2__26 * use__239 * tl.where(R__66 < tl.load(sc_ptr + 11).to(dtype__84), 1.0, 0.0) * sw_rep__172
-        weight__240_b = weight__240 * 0.0
-        x__241 = 0.5 * tl.sqrt(damp_i__235 * damp_k__236) * R__66
-        x__241_b = x__241 * 0.0
-        poly__242 = 1.0 + x__241 + x__241 * x__241 / 3.0
-        poly__242_b = poly__242 * 0.0
-        s2x__243 = size_i__233 * size_k__234 * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * weight__240
-        s2x__243_b = s2x__243 * 0.0
-        ux__244 = rx__22 * inv__67
-        uy__245 = ry__23 * inv__67
-        uz__246 = rz__24 * inv__67
-        wi__247 = spring_i__231 * s2x__243
-        wi__247_b = wi__247 * 0.0
-        wk__248 = spring_k__232 * s2x__243
-        wk__248_b = wk__248 * 0.0
-        mx__249 = m__5 & (use__239 > 0.0)
-        mx__249_b = mx__249 * 0.0
-        samex__250 = mx__249 & (i__15 == i0__17)
-        samex__250_b = samex__250 * 0.0
-        tailx__251 = mx__249 & (i__15 == i1__18) & (i1__18 != i0__17)
-        tailx__251_b = tailx__251 * 0.0
-        restx__252 = mx__249 & (i__15 != i0__17) & (i__15 != i1__18)
-        restx__252_b = restx__252 * 0.0
+        _h__239 = tl.load(pk__62 + 12, mask=m__6, other=0.0)
+        _h__239_b = _h__239 * 0.0
+        use__240 = tl.maximum(_h__238, _h__239)
+        use__240_b = use__240 * 0.0
+        weight__241 = s2__27 * use__240 * tl.where(R__67 < tl.load(sc_ptr + 11).to(dtype__85), 1.0, 0.0) * sw_rep__173
+        weight__241_b = weight__241 * 0.0
+        x__242 = 0.5 * tl.sqrt(damp_i__236 * damp_k__237) * R__67
+        x__242_b = x__242 * 0.0
+        poly__243 = 1.0 + x__242 + x__242 * x__242 / 3.0
+        poly__243_b = poly__243 * 0.0
+        s2x__244 = size_i__234 * size_k__235 * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * weight__241
+        s2x__244_b = s2x__244 * 0.0
+        ux__245 = rx__23 * inv__68
+        uy__246 = ry__24 * inv__68
+        uz__247 = rz__25 * inv__68
+        wi__248 = spring_i__232 * s2x__244
+        wi__248_b = wi__248 * 0.0
+        wk__249 = spring_k__233 * s2x__244
+        wk__249_b = wk__249 * 0.0
+        mx__250 = m__6 & (use__240 > 0.0)
+        mx__250_b = mx__250 * 0.0
+        samex__251 = mx__250 & (i__16 == i0__18)
+        samex__251_b = samex__251 * 0.0
+        tailx__252 = mx__250 & (i__16 == i1__19) & (i1__19 != i0__18)
+        tailx__252_b = tailx__252 * 0.0
+        restx__253 = mx__250 & (i__16 != i0__18) & (i__16 != i1__19)
+        restx__253_b = restx__253 * 0.0
         pass
         pass
         pass
@@ -8603,273 +8609,273 @@ def _pairs_forward_r(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q
         pass
         pass
     if POLAR and (EXPOL and GROUP != 1):
-        _cot__253 = tl.load(gxp_ptr + k__16 * 9 + 8, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__253 * uz__246 * uz__246).to(acc__1).to(wk__248.dtype)
-        _cot__254 = tl.load(gxp_ptr + k__16 * 9 + 7, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__254 * uz__246 * uy__245).to(acc__1).to(wk__248.dtype)
-        _cot__255 = tl.load(gxp_ptr + k__16 * 9 + 6, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__255 * uz__246 * ux__244).to(acc__1).to(wk__248.dtype)
-        _cot__256 = tl.load(gxp_ptr + k__16 * 9 + 5, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__256 * uy__245 * uz__246).to(acc__1).to(wk__248.dtype)
-        _cot__257 = tl.load(gxp_ptr + k__16 * 9 + 4, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__257 * uy__245 * uy__245).to(acc__1).to(wk__248.dtype)
-        _cot__258 = tl.load(gxp_ptr + k__16 * 9 + 3, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__258 * uy__245 * ux__244).to(acc__1).to(wk__248.dtype)
-        _cot__259 = tl.load(gxp_ptr + k__16 * 9 + 2, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__259 * ux__244 * uz__246).to(acc__1).to(wk__248.dtype)
-        _cot__260 = tl.load(gxp_ptr + k__16 * 9 + 1, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__260 * ux__244 * uy__245).to(acc__1).to(wk__248.dtype)
-        _cot__261 = tl.load(gxp_ptr + k__16 * 9, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__261 * ux__244 * ux__244).to(acc__1).to(wk__248.dtype)
-        _cot__262 = tl.load(gxp_ptr + 8 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__262 * uz__246 * uz__246).to(acc__1).to(wi__247.dtype)
-        _cot__263 = tl.load(gxp_ptr + 7 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__263 * uz__246 * uy__245).to(acc__1).to(wi__247.dtype)
-        _cot__264 = tl.load(gxp_ptr + 6 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__264 * uz__246 * ux__244).to(acc__1).to(wi__247.dtype)
-        _cot__265 = tl.load(gxp_ptr + 5 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__265 * uy__245 * uz__246).to(acc__1).to(wi__247.dtype)
-        _cot__266 = tl.load(gxp_ptr + 4 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__266 * uy__245 * uy__245).to(acc__1).to(wi__247.dtype)
-        _cot__267 = tl.load(gxp_ptr + 3 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__267 * uy__245 * ux__244).to(acc__1).to(wi__247.dtype)
-        _cot__268 = tl.load(gxp_ptr + 2 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__268 * ux__244 * uz__246).to(acc__1).to(wi__247.dtype)
-        _cot__269 = tl.load(gxp_ptr + 1 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__269 * ux__244 * uy__245).to(acc__1).to(wi__247.dtype)
-        _cot__270 = tl.load(gxp_ptr + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__270 * ux__244 * ux__244).to(acc__1).to(wi__247.dtype)
-        s2x__243_b = s2x__243_b + (spring_k__232 * wk__248_b).to(s2x__243.dtype)
-        spring_k__232_b = spring_k__232_b + (wk__248_b * s2x__243).to(spring_k__232.dtype)
-        s2x__243_b = s2x__243_b + (spring_i__231 * wi__247_b).to(s2x__243.dtype)
-        spring_i__231_b = spring_i__231_b + (wi__247_b * s2x__243).to(spring_i__231.dtype)
-        poly__242_b = poly__242_b + ((size_i__233 * size_k__234 * s2x__243_b * poly__242 + size_i__233 * size_k__234 * poly__242 * s2x__243_b) * libdevice.exp(-2.0 * x__241) * weight__240).to(poly__242.dtype)
-        size_i__233_b = size_i__233_b + (s2x__243_b * size_k__234 * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * weight__240).to(size_i__233.dtype)
-        size_k__234_b = size_k__234_b + (size_i__233 * s2x__243_b * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * weight__240).to(size_k__234.dtype)
-        weight__240_b = weight__240_b + (size_i__233 * size_k__234 * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * s2x__243_b).to(weight__240.dtype)
-        x__241_b = x__241_b + (size_i__233 * size_k__234 * poly__242 * poly__242 * (libdevice.exp(-2.0 * x__241) * (-2.0 * s2x__243_b)) * weight__240).to(x__241.dtype)
-        x__241_b = x__241_b + (poly__242_b + (poly__242_b * x__241 + x__241 * poly__242_b) / 3.0).to(x__241.dtype)
-        damp_i__235_b = damp_i__235_b + (0.5 * (0.5 * (x__241_b * damp_k__236) / tl.sqrt(damp_i__235 * damp_k__236)) * R__66).to(damp_i__235.dtype)
-        damp_k__236_b = damp_k__236_b + (0.5 * (0.5 * (damp_i__235 * x__241_b) / tl.sqrt(damp_i__235 * damp_k__236)) * R__66).to(damp_k__236.dtype)
-        use__239_b = use__239_b + (s2__26 * weight__240_b * tl.where(R__66 < tl.load(sc_ptr + 11).to(dtype__84), 1.0, 0.0) * sw_rep__172).to(use__239.dtype)
-        _h__237_b = _h__237_b + tl.where(_h__237 > _h__238, use__239_b, tl.where(_h__238 > _h__237, 0.0, 0.5 * (use__239_b + 0.0))).to(_h__237.dtype)
-        _h__238_b = _h__238_b + tl.where(_h__237 > _h__238, 0.0, tl.where(_h__238 > _h__237, use__239_b, 0.5 * (0.0 + use__239_b))).to(_h__238.dtype)
-        tl.atomic_add(pk__61_g + 12, _h__238_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 12, _h__237_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 11, damp_k__236_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 11, damp_i__235_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 10, size_k__234_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 10, size_i__233_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 9, spring_k__232_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 9, spring_i__231_b, mask=m__5, sem='relaxed')
+        _cot__254 = tl.load(gxp_ptr + k__17 * 9 + 8, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__254 * uz__247 * uz__247).to(acc__2).to(wk__249.dtype)
+        _cot__255 = tl.load(gxp_ptr + k__17 * 9 + 7, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__255 * uz__247 * uy__246).to(acc__2).to(wk__249.dtype)
+        _cot__256 = tl.load(gxp_ptr + k__17 * 9 + 6, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__256 * uz__247 * ux__245).to(acc__2).to(wk__249.dtype)
+        _cot__257 = tl.load(gxp_ptr + k__17 * 9 + 5, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__257 * uy__246 * uz__247).to(acc__2).to(wk__249.dtype)
+        _cot__258 = tl.load(gxp_ptr + k__17 * 9 + 4, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__258 * uy__246 * uy__246).to(acc__2).to(wk__249.dtype)
+        _cot__259 = tl.load(gxp_ptr + k__17 * 9 + 3, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__259 * uy__246 * ux__245).to(acc__2).to(wk__249.dtype)
+        _cot__260 = tl.load(gxp_ptr + k__17 * 9 + 2, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__260 * ux__245 * uz__247).to(acc__2).to(wk__249.dtype)
+        _cot__261 = tl.load(gxp_ptr + k__17 * 9 + 1, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__261 * ux__245 * uy__246).to(acc__2).to(wk__249.dtype)
+        _cot__262 = tl.load(gxp_ptr + k__17 * 9, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__262 * ux__245 * ux__245).to(acc__2).to(wk__249.dtype)
+        _cot__263 = tl.load(gxp_ptr + 8 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__263 * uz__247 * uz__247).to(acc__2).to(wi__248.dtype)
+        _cot__264 = tl.load(gxp_ptr + 7 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__264 * uz__247 * uy__246).to(acc__2).to(wi__248.dtype)
+        _cot__265 = tl.load(gxp_ptr + 6 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__265 * uz__247 * ux__245).to(acc__2).to(wi__248.dtype)
+        _cot__266 = tl.load(gxp_ptr + 5 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__266 * uy__246 * uz__247).to(acc__2).to(wi__248.dtype)
+        _cot__267 = tl.load(gxp_ptr + 4 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__267 * uy__246 * uy__246).to(acc__2).to(wi__248.dtype)
+        _cot__268 = tl.load(gxp_ptr + 3 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__268 * uy__246 * ux__245).to(acc__2).to(wi__248.dtype)
+        _cot__269 = tl.load(gxp_ptr + 2 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__269 * ux__245 * uz__247).to(acc__2).to(wi__248.dtype)
+        _cot__270 = tl.load(gxp_ptr + 1 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__270 * ux__245 * uy__246).to(acc__2).to(wi__248.dtype)
+        _cot__271 = tl.load(gxp_ptr + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__271 * ux__245 * ux__245).to(acc__2).to(wi__248.dtype)
+        s2x__244_b = s2x__244_b + (spring_k__233 * wk__249_b).to(s2x__244.dtype)
+        spring_k__233_b = spring_k__233_b + (wk__249_b * s2x__244).to(spring_k__233.dtype)
+        s2x__244_b = s2x__244_b + (spring_i__232 * wi__248_b).to(s2x__244.dtype)
+        spring_i__232_b = spring_i__232_b + (wi__248_b * s2x__244).to(spring_i__232.dtype)
+        poly__243_b = poly__243_b + ((size_i__234 * size_k__235 * s2x__244_b * poly__243 + size_i__234 * size_k__235 * poly__243 * s2x__244_b) * libdevice.exp(-2.0 * x__242) * weight__241).to(poly__243.dtype)
+        size_i__234_b = size_i__234_b + (s2x__244_b * size_k__235 * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * weight__241).to(size_i__234.dtype)
+        size_k__235_b = size_k__235_b + (size_i__234 * s2x__244_b * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * weight__241).to(size_k__235.dtype)
+        weight__241_b = weight__241_b + (size_i__234 * size_k__235 * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * s2x__244_b).to(weight__241.dtype)
+        x__242_b = x__242_b + (size_i__234 * size_k__235 * poly__243 * poly__243 * (libdevice.exp(-2.0 * x__242) * (-2.0 * s2x__244_b)) * weight__241).to(x__242.dtype)
+        x__242_b = x__242_b + (poly__243_b + (poly__243_b * x__242 + x__242 * poly__243_b) / 3.0).to(x__242.dtype)
+        damp_i__236_b = damp_i__236_b + (0.5 * (0.5 * (x__242_b * damp_k__237) / tl.sqrt(damp_i__236 * damp_k__237)) * R__67).to(damp_i__236.dtype)
+        damp_k__237_b = damp_k__237_b + (0.5 * (0.5 * (damp_i__236 * x__242_b) / tl.sqrt(damp_i__236 * damp_k__237)) * R__67).to(damp_k__237.dtype)
+        use__240_b = use__240_b + (s2__27 * weight__241_b * tl.where(R__67 < tl.load(sc_ptr + 11).to(dtype__85), 1.0, 0.0) * sw_rep__173).to(use__240.dtype)
+        _h__238_b = _h__238_b + tl.where(_h__238 > _h__239, use__240_b, tl.where(_h__239 > _h__238, 0.0, 0.5 * (use__240_b + 0.0))).to(_h__238.dtype)
+        _h__239_b = _h__239_b + tl.where(_h__238 > _h__239, 0.0, tl.where(_h__239 > _h__238, use__240_b, 0.5 * (0.0 + use__240_b))).to(_h__239.dtype)
+        tl.atomic_add(pk__62_g + 12, _h__239_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 12, _h__238_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 11, damp_k__237_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 11, damp_i__236_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 10, size_k__235_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 10, size_i__234_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 9, spring_k__233_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 9, spring_i__232_b, mask=m__6, sem='relaxed')
     if POLAR and GROUP != 2:
-        _cot__271 = tl.load(gdu_ptr + e__12 * 2 + 1, mask=m__5, other=0.0)
-        ov2__127_b = ov2__127_b + (-(_cot__271 * u_scale__230) * keep__70).to(ov2__127.dtype)
-        _cot__272 = tl.load(gdu_ptr + e__12 * 2, mask=m__5, other=0.0)
-        ov1__126_b = ov1__126_b + (-(_cot__272 * u_scale__230) * keep__70).to(ov1__126.dtype)
-        _cot__273 = tl.load(gfp_ptr + 2 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fiz__211_b = fiz__211_b + (_cot__273 * sp__229).to(acc__1).to(fiz__211.dtype)
-        _cot__274 = tl.load(gfp_ptr + 1 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fiy__210_b = fiy__210_b + (_cot__274 * sp__229).to(acc__1).to(fiy__210.dtype)
-        _cot__275 = tl.load(gfp_ptr + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fix__209_b = fix__209_b + (_cot__275 * sp__229).to(acc__1).to(fix__209.dtype)
-        _cot__276 = tl.load(gfp_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-        fkz__208_b = fkz__208_b + (_cot__276 * sp__229).to(acc__1).to(fkz__208.dtype)
-        _cot__277 = tl.load(gfp_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-        fky__207_b = fky__207_b + (_cot__277 * sp__229).to(acc__1).to(fky__207.dtype)
-        _cot__278 = tl.load(gfp_ptr + k__16 * 3, mask=m__5, other=0.0)
-        fkx__206_b = fkx__206_b + (_cot__278 * sp__229).to(acc__1).to(fkx__206.dtype)
-        _cot__279 = tl.load(gfd_ptr + 2 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fiz__211_b = fiz__211_b + (_cot__279 * sd__228).to(acc__1).to(fiz__211.dtype)
-        _cot__280 = tl.load(gfd_ptr + 1 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fiy__210_b = fiy__210_b + (_cot__280 * sd__228).to(acc__1).to(fiy__210.dtype)
-        _cot__281 = tl.load(gfd_ptr + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fix__209_b = fix__209_b + (_cot__281 * sd__228).to(acc__1).to(fix__209.dtype)
-        _cot__282 = tl.load(gfd_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-        fkz__208_b = fkz__208_b + (_cot__282 * sd__228).to(acc__1).to(fkz__208.dtype)
-        _cot__283 = tl.load(gfd_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-        fky__207_b = fky__207_b + (_cot__283 * sd__228).to(acc__1).to(fky__207.dtype)
-        _cot__284 = tl.load(gfd_ptr + k__16 * 3, mask=m__5, other=0.0)
-        fkx__206_b = fkx__206_b + (_cot__284 * sd__228).to(acc__1).to(fkx__206.dtype)
-        (_adj__285, _adj__286, _adj__287, _adj__288) = _field_r_10000000000001110(qk__41 * c1__93 - (vk64__91 * ik1__111).to(dtype__84), dkx__45, dky__46, dkz__47, qkxx__54, qkxy__55, qkxz__56, qkyy__57, qkyz__58, qkzz__59, rx__22, ry__23, rz__24, c1__93 - ik1__111.to(dtype__84), c2__94 - ik2__112.to(dtype__84), c3__95 - ik3__113.to(dtype__84), 1.0, fix__209_b, fiy__210_b, fiz__211_b)
-        ik1__111_b = ik1__111_b + (-(vk64__91 * _adj__285).to(dtype__84)).to(ik1__111.dtype)
-        vk64__91_b = vk64__91_b + (-(_adj__285 * ik1__111).to(dtype__84)).to(vk64__91.dtype)
-        ik1__111_b = ik1__111_b + (-_adj__286.to(dtype__84)).to(ik1__111.dtype)
-        ik2__112_b = ik2__112_b + (-_adj__287.to(dtype__84)).to(ik2__112.dtype)
-        ik3__113_b = ik3__113_b + (-_adj__288.to(dtype__84)).to(ik3__113.dtype)
-        (_adj__289, _adj__290, _adj__291, _adj__292) = _field_r_10000000000001110(qi__40 * c1__93 - (vi64__90 * ki1__106).to(dtype__84), dix__42, diy__43, diz__44, qixx__48, qixy__49, qixz__50, qiyy__51, qiyz__52, qizz__53, rx__22, ry__23, rz__24, c1__93 - ki1__106.to(dtype__84), c2__94 - ki2__107.to(dtype__84), c3__95 - ki3__108.to(dtype__84), -1.0, fkx__206_b, fky__207_b, fkz__208_b)
-        ki1__106_b = ki1__106_b + (-(vi64__90 * _adj__289).to(dtype__84)).to(ki1__106.dtype)
-        vi64__90_b = vi64__90_b + (-(_adj__289 * ki1__106).to(dtype__84)).to(vi64__90.dtype)
-        ki1__106_b = ki1__106_b + (-_adj__290.to(dtype__84)).to(ki1__106.dtype)
-        ki2__107_b = ki2__107_b + (-_adj__291.to(dtype__84)).to(ki2__107.dtype)
-        ki3__108_b = ki3__108_b + (-_adj__292.to(dtype__84)).to(ki3__108.dtype)
+        _cot__272 = tl.load(gdu_ptr + e__13 * 2 + 1, mask=m__6, other=0.0)
+        ov2__128_b = ov2__128_b + (-(_cot__272 * u_scale__231) * keep__71).to(ov2__128.dtype)
+        _cot__273 = tl.load(gdu_ptr + e__13 * 2, mask=m__6, other=0.0)
+        ov1__127_b = ov1__127_b + (-(_cot__273 * u_scale__231) * keep__71).to(ov1__127.dtype)
+        _cot__274 = tl.load(gfp_ptr + 2 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fiz__212_b = fiz__212_b + (_cot__274 * sp__230).to(acc__2).to(fiz__212.dtype)
+        _cot__275 = tl.load(gfp_ptr + 1 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fiy__211_b = fiy__211_b + (_cot__275 * sp__230).to(acc__2).to(fiy__211.dtype)
+        _cot__276 = tl.load(gfp_ptr + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fix__210_b = fix__210_b + (_cot__276 * sp__230).to(acc__2).to(fix__210.dtype)
+        _cot__277 = tl.load(gfp_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+        fkz__209_b = fkz__209_b + (_cot__277 * sp__230).to(acc__2).to(fkz__209.dtype)
+        _cot__278 = tl.load(gfp_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+        fky__208_b = fky__208_b + (_cot__278 * sp__230).to(acc__2).to(fky__208.dtype)
+        _cot__279 = tl.load(gfp_ptr + k__17 * 3, mask=m__6, other=0.0)
+        fkx__207_b = fkx__207_b + (_cot__279 * sp__230).to(acc__2).to(fkx__207.dtype)
+        _cot__280 = tl.load(gfd_ptr + 2 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fiz__212_b = fiz__212_b + (_cot__280 * sd__229).to(acc__2).to(fiz__212.dtype)
+        _cot__281 = tl.load(gfd_ptr + 1 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fiy__211_b = fiy__211_b + (_cot__281 * sd__229).to(acc__2).to(fiy__211.dtype)
+        _cot__282 = tl.load(gfd_ptr + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fix__210_b = fix__210_b + (_cot__282 * sd__229).to(acc__2).to(fix__210.dtype)
+        _cot__283 = tl.load(gfd_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+        fkz__209_b = fkz__209_b + (_cot__283 * sd__229).to(acc__2).to(fkz__209.dtype)
+        _cot__284 = tl.load(gfd_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+        fky__208_b = fky__208_b + (_cot__284 * sd__229).to(acc__2).to(fky__208.dtype)
+        _cot__285 = tl.load(gfd_ptr + k__17 * 3, mask=m__6, other=0.0)
+        fkx__207_b = fkx__207_b + (_cot__285 * sd__229).to(acc__2).to(fkx__207.dtype)
+        _adj__286, _adj__287, _adj__288, _adj__289 = _field_r_10000000000001110(qk__42 * c1__94 - (vk64__92 * ik1__112).to(dtype__85), dkx__46, dky__47, dkz__48, qkxx__55, qkxy__56, qkxz__57, qkyy__58, qkyz__59, qkzz__60, rx__23, ry__24, rz__25, c1__94 - ik1__112.to(dtype__85), c2__95 - ik2__113.to(dtype__85), c3__96 - ik3__114.to(dtype__85), 1.0, fix__210_b, fiy__211_b, fiz__212_b)
+        ik1__112_b = ik1__112_b + (-(vk64__92 * _adj__286).to(dtype__85)).to(ik1__112.dtype)
+        vk64__92_b = vk64__92_b + (-(_adj__286 * ik1__112).to(dtype__85)).to(vk64__92.dtype)
+        ik1__112_b = ik1__112_b + (-_adj__287.to(dtype__85)).to(ik1__112.dtype)
+        ik2__113_b = ik2__113_b + (-_adj__288.to(dtype__85)).to(ik2__113.dtype)
+        ik3__114_b = ik3__114_b + (-_adj__289.to(dtype__85)).to(ik3__114.dtype)
+        _adj__290, _adj__291, _adj__292, _adj__293 = _field_r_10000000000001110(qi__41 * c1__94 - (vi64__91 * ki1__107).to(dtype__85), dix__43, diy__44, diz__45, qixx__49, qixy__50, qixz__51, qiyy__52, qiyz__53, qizz__54, rx__23, ry__24, rz__25, c1__94 - ki1__107.to(dtype__85), c2__95 - ki2__108.to(dtype__85), c3__96 - ki3__109.to(dtype__85), -1.0, fkx__207_b, fky__208_b, fkz__209_b)
+        ki1__107_b = ki1__107_b + (-(vi64__91 * _adj__290).to(dtype__85)).to(ki1__107.dtype)
+        vi64__91_b = vi64__91_b + (-(_adj__290 * ki1__107).to(dtype__85)).to(vi64__91.dtype)
+        ki1__107_b = ki1__107_b + (-_adj__291.to(dtype__85)).to(ki1__107.dtype)
+        ki2__108_b = ki2__108_b + (-_adj__292.to(dtype__85)).to(ki2__108.dtype)
+        ki3__109_b = ki3__109_b + (-_adj__293.to(dtype__85)).to(ki3__109.dtype)
     if GROUP != 1:
-        _cot__293 = tl.load(ge_ptr + k__16 * 4 + 3, mask=m__5, other=0.0)
-        e_ct__205_b = e_ct__205_b + (0.5 * _cot__293).to(acc__1).to(e_ct__205.dtype)
-        _cot__294 = tl.load(ge_ptr + 3 + i__15 * 4, mask=same__19 | tail__20 | rest__21, other=0.0)
-        e_ct__205_b = e_ct__205_b + (0.5 * _cot__294).to(acc__1).to(e_ct__205.dtype)
-        _cot__295 = tl.load(ge_ptr + k__16 * 4 + 2, mask=m__5, other=0.0)
-        e_disp__193_b = e_disp__193_b + (0.5 * _cot__295).to(acc__1).to(e_disp__193.dtype)
-        _cot__296 = tl.load(ge_ptr + 2 + i__15 * 4, mask=same__19 | tail__20 | rest__21, other=0.0)
-        e_disp__193_b = e_disp__193_b + (0.5 * _cot__296).to(acc__1).to(e_disp__193.dtype)
-        _cot__297 = tl.load(ge_ptr + k__16 * 4 + 1, mask=m__5, other=0.0)
-        e_rep__171_b = e_rep__171_b + (0.5 * _cot__297).to(acc__1).to(e_rep__171.dtype)
-        _cot__298 = tl.load(ge_ptr + 1 + i__15 * 4, mask=same__19 | tail__20 | rest__21, other=0.0)
-        e_rep__171_b = e_rep__171_b + (0.5 * _cot__298).to(acc__1).to(e_rep__171.dtype)
+        _cot__294 = tl.load(ge_ptr + k__17 * 4 + 3, mask=m__6, other=0.0)
+        e_ct__206_b = e_ct__206_b + (0.5 * _cot__294).to(acc__2).to(e_ct__206.dtype)
+        _cot__295 = tl.load(ge_ptr + 3 + i__16 * 4, mask=same__20 | tail__21 | rest__22, other=0.0)
+        e_ct__206_b = e_ct__206_b + (0.5 * _cot__295).to(acc__2).to(e_ct__206.dtype)
+        _cot__296 = tl.load(ge_ptr + k__17 * 4 + 2, mask=m__6, other=0.0)
+        e_disp__194_b = e_disp__194_b + (0.5 * _cot__296).to(acc__2).to(e_disp__194.dtype)
+        _cot__297 = tl.load(ge_ptr + 2 + i__16 * 4, mask=same__20 | tail__21 | rest__22, other=0.0)
+        e_disp__194_b = e_disp__194_b + (0.5 * _cot__297).to(acc__2).to(e_disp__194.dtype)
+        _cot__298 = tl.load(ge_ptr + k__17 * 4 + 1, mask=m__6, other=0.0)
+        e_rep__172_b = e_rep__172_b + (0.5 * _cot__298).to(acc__2).to(e_rep__172.dtype)
+        _cot__299 = tl.load(ge_ptr + 1 + i__16 * 4, mask=same__20 | tail__21 | rest__22, other=0.0)
+        e_rep__172_b = e_rep__172_b + (0.5 * _cot__299).to(acc__2).to(e_rep__172.dtype)
     if GROUP != 2:
-        _cot__299 = tl.load(ge_ptr + k__16 * 4, mask=m__5, other=0.0)
-        e_mp__145_b = e_mp__145_b + (0.5 * _cot__299).to(acc__1).to(e_mp__145.dtype)
-        _cot__300 = tl.load(ge_ptr + i__15 * 4, mask=same__19 | tail__20 | rest__21, other=0.0)
-        e_mp__145_b = e_mp__145_b + (0.5 * _cot__300).to(acc__1).to(e_mp__145.dtype)
+        _cot__300 = tl.load(ge_ptr + k__17 * 4, mask=m__6, other=0.0)
+        e_mp__146_b = e_mp__146_b + (0.5 * _cot__300).to(acc__2).to(e_mp__146.dtype)
+        _cot__301 = tl.load(ge_ptr + i__16 * 4, mask=same__20 | tail__21 | rest__22, other=0.0)
+        e_mp__146_b = e_mp__146_b + (0.5 * _cot__301).to(acc__2).to(e_mp__146.dtype)
     if GROUP != 1:
         if SW_CT > 0:
-            e_ct__204_b = e_ct__204_b + e_ct__205_b.to(e_ct__204.dtype)
-            e_ct__200_b = e_ct__200_b + (e_ct__204_b * sw__203).to(e_ct__200.dtype)
+            e_ct__205_b = e_ct__205_b + e_ct__206_b.to(e_ct__205.dtype)
+            e_ct__201_b = e_ct__201_b + (e_ct__205_b * sw__204).to(e_ct__201.dtype)
         else:
-            e_ct__200_b = e_ct__200_b + e_ct__205_b.to(e_ct__200.dtype)
-        t1__198_b = t1__198_b + (-e_ct__200_b * s1__25).to(t1__198.dtype)
-        t2__199_b = t2__199_b + (-e_ct__200_b * s1__25).to(t2__199.dtype)
-        eps_k__195_b = eps_k__195_b + tl.where(eta_i__196 > 0.0, t2__199_b * libdevice.exp(-eta_i__196 * R__66), 0.0).to(eps_k__195.dtype)
-        eta_i__196_b = eta_i__196_b + tl.where(eta_i__196 > 0.0, eps_k__195 * (libdevice.exp(-eta_i__196 * R__66) * (-t2__199_b * R__66)), 0.0).to(eta_i__196.dtype)
-        eps_i__194_b = eps_i__194_b + tl.where(eta_k__197 > 0.0, t1__198_b * libdevice.exp(-eta_k__197 * R__66), 0.0).to(eps_i__194.dtype)
-        eta_k__197_b = eta_k__197_b + tl.where(eta_k__197 > 0.0, eps_i__194 * (libdevice.exp(-eta_k__197 * R__66) * (-t1__198_b * R__66)), 0.0).to(eta_k__197.dtype)
-        tl.atomic_add(pk__61_g + 8, eta_k__197_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 8, eta_i__196_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 7, eps_k__195_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 7, eps_i__194_b, mask=m__5, sem='relaxed')
+            e_ct__201_b = e_ct__201_b + e_ct__206_b.to(e_ct__201.dtype)
+        t1__199_b = t1__199_b + (-e_ct__201_b * s1__26).to(t1__199.dtype)
+        t2__200_b = t2__200_b + (-e_ct__201_b * s1__26).to(t2__200.dtype)
+        eps_k__196_b = eps_k__196_b + tl.where(eta_i__197 > 0.0, t2__200_b * libdevice.exp(-eta_i__197 * R__67), 0.0).to(eps_k__196.dtype)
+        eta_i__197_b = eta_i__197_b + tl.where(eta_i__197 > 0.0, eps_k__196 * (libdevice.exp(-eta_i__197 * R__67) * (-t2__200_b * R__67)), 0.0).to(eta_i__197.dtype)
+        eps_i__195_b = eps_i__195_b + tl.where(eta_k__198 > 0.0, t1__199_b * libdevice.exp(-eta_k__198 * R__67), 0.0).to(eps_i__195.dtype)
+        eta_k__198_b = eta_k__198_b + tl.where(eta_k__198 > 0.0, eps_i__195 * (libdevice.exp(-eta_k__198 * R__67) * (-t1__199_b * R__67)), 0.0).to(eta_k__198.dtype)
+        tl.atomic_add(pk__62_g + 8, eta_k__198_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 8, eta_i__197_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 7, eps_k__196_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 7, eps_i__195_b, mask=m__6, sem='relaxed')
         if SW_DISP > 0:
-            e_disp__192_b = e_disp__192_b + e_disp__193_b.to(e_disp__192.dtype)
-            e_disp__188_b = e_disp__188_b + (e_disp__192_b * sw__191).to(e_disp__188.dtype)
+            e_disp__193_b = e_disp__193_b + e_disp__194_b.to(e_disp__193.dtype)
+            e_disp__189_b = e_disp__189_b + (e_disp__193_b * sw__192).to(e_disp__189.dtype)
         else:
-            e_disp__188_b = e_disp__188_b + e_disp__193_b.to(e_disp__188.dtype)
-        c6__177_b = c6__177_b + (-e_disp__188_b * inv2__187 * inv2__187 * inv2__187 * (s5__29 * fm1__183 * (fm1__183 + 2.0) + (s5__29 - 1.0) + g__186) * keep_d__71).to(c6__177.dtype)
-        fm1__183_b = fm1__183_b + (-c6__177 * inv2__187 * inv2__187 * inv2__187 * (s5__29 * e_disp__188_b * (fm1__183 + 2.0) + s5__29 * fm1__183 * e_disp__188_b) * keep_d__71).to(fm1__183.dtype)
-        dd1__179_b = dd1__179_b + (-0.5 * (fm1__183_b * R3__182)).to(dtype__84).to(dd1__179.dtype)
-        dd2__180_b = dd2__180_b + (-0.5 * (fm1__183_b * R3__182 * R64__80 * R64__80)).to(dtype__84).to(dd2__180.dtype)
-        (_adj__301, _adj__302) = overlap_deficit3_r_00011(c_ptr, R64__80, inv64__81, da_i__173.to(R64__80.dtype), da_k__174.to(R64__80.dtype), dd0__178_b, dd1__179_b, dd2__180_b, dd3__181_b)
-        da_i__173_b = da_i__173_b + _adj__301.to(R64__80.dtype).to(da_i__173.dtype)
-        da_k__174_b = da_k__174_b + _adj__302.to(R64__80.dtype).to(da_k__174.dtype)
-        _h__175_b = _h__175_b + (c6__177_b * _h__176).to(_h__175.dtype)
-        _h__176_b = _h__176_b + (_h__175 * c6__177_b).to(_h__176.dtype)
-        tl.atomic_add(pk__61_g + 6, _h__176_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 6, _h__175_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 5, da_k__174_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 5, da_i__173_b, mask=m__5, sem='relaxed')
+            e_disp__189_b = e_disp__189_b + e_disp__194_b.to(e_disp__189.dtype)
+        c6__178_b = c6__178_b + (-e_disp__189_b * inv2__188 * inv2__188 * inv2__188 * (s5__30 * fm1__184 * (fm1__184 + 2.0) + (s5__30 - 1.0) + g__187) * keep_d__72).to(c6__178.dtype)
+        fm1__184_b = fm1__184_b + (-c6__178 * inv2__188 * inv2__188 * inv2__188 * (s5__30 * e_disp__189_b * (fm1__184 + 2.0) + s5__30 * fm1__184 * e_disp__189_b) * keep_d__72).to(fm1__184.dtype)
+        dd1__180_b = dd1__180_b + (-0.5 * (fm1__184_b * R3__183)).to(dtype__85).to(dd1__180.dtype)
+        dd2__181_b = dd2__181_b + (-0.5 * (fm1__184_b * R3__183 * R64__81 * R64__81)).to(dtype__85).to(dd2__181.dtype)
+        _adj__302, _adj__303 = overlap_deficit3_r_00011(c_ptr, R64__81, inv64__82, da_i__174.to(R64__81.dtype), da_k__175.to(R64__81.dtype), dd0__179_b, dd1__180_b, dd2__181_b, dd3__182_b)
+        da_i__174_b = da_i__174_b + _adj__302.to(R64__81.dtype).to(da_i__174.dtype)
+        da_k__175_b = da_k__175_b + _adj__303.to(R64__81.dtype).to(da_k__175.dtype)
+        _h__176_b = _h__176_b + (c6__178_b * _h__177).to(_h__176.dtype)
+        _h__177_b = _h__177_b + (_h__176 * c6__178_b).to(_h__177.dtype)
+        tl.atomic_add(pk__62_g + 6, _h__177_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 6, _h__176_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 5, da_k__175_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 5, da_i__174_b, mask=m__6, sem='relaxed')
         if SW_REP > 0:
-            e_rep__168_b = e_rep__168_b + e_rep__171_b.to(e_rep__168.dtype)
-            e_rep__164_b = e_rep__164_b + (e_rep__168_b * sw__167).to(e_rep__164.dtype)
+            e_rep__169_b = e_rep__169_b + e_rep__172_b.to(e_rep__169.dtype)
+            e_rep__165_b = e_rep__165_b + (e_rep__169_b * sw__168).to(e_rep__165.dtype)
         else:
-            e_rep__164_b = e_rep__164_b + e_rep__171_b.to(e_rep__164.dtype)
-        _h__163_b = _h__163_b + (rep_k_i__146 * rep_k_k__147 * e_rep__164_b * inv__67 * s4__28).to(_h__163.dtype)
-        rep_k_i__146_b = rep_k_i__146_b + (e_rep__164_b * rep_k_k__147 * _h__163 * inv__67 * s4__28).to(rep_k_i__146.dtype)
-        rep_k_k__147_b = rep_k_k__147_b + (rep_k_i__146 * e_rep__164_b * _h__163 * inv__67 * s4__28).to(rep_k_k__147.dtype)
-        (_adj__303, _adj__304, _adj__305, _adj__306, _adj__307, _adj__308, _adj__309, _adj__310, _adj__311) = _energy_r_100000000000000000000011111111(rep_v_i__150 * rep_v_k__151 * sq0__158, -dix__42, -diy__43, -diz__44, -qixx__48, -qixy__49, -qixz__50, -qiyy__51, -qiyz__52, -qizz__53, -dkx__45, -dky__46, -dkz__47, -qkxx__54, -qkxy__55, -qkxz__56, -qkyy__57, -qkyz__58, -qkzz__59, rx__22, ry__23, rz__24, rep_v_k__151 * sq1__159, rep_v_k__151 * sq2__160, rep_v_i__150 * sq1__159, rep_v_i__150 * sq2__160, sq1__159, sq2__160, sq3__161, sq4__162, _h__163_b)
-        rep_v_i__150_b = rep_v_i__150_b + (_adj__303 * rep_v_k__151 * sq0__158).to(rep_v_i__150.dtype)
-        rep_v_k__151_b = rep_v_k__151_b + (rep_v_i__150 * _adj__303 * sq0__158).to(rep_v_k__151.dtype)
-        sq0__158_b = sq0__158_b + (rep_v_i__150 * rep_v_k__151 * _adj__303).to(sq0__158.dtype)
-        rep_v_k__151_b = rep_v_k__151_b + (_adj__304 * sq1__159).to(rep_v_k__151.dtype)
-        sq1__159_b = sq1__159_b + (rep_v_k__151 * _adj__304).to(sq1__159.dtype)
-        rep_v_k__151_b = rep_v_k__151_b + (_adj__305 * sq2__160).to(rep_v_k__151.dtype)
-        sq2__160_b = sq2__160_b + (rep_v_k__151 * _adj__305).to(sq2__160.dtype)
-        rep_v_i__150_b = rep_v_i__150_b + (_adj__306 * sq1__159).to(rep_v_i__150.dtype)
-        sq1__159_b = sq1__159_b + (rep_v_i__150 * _adj__306).to(sq1__159.dtype)
-        rep_v_i__150_b = rep_v_i__150_b + (_adj__307 * sq2__160).to(rep_v_i__150.dtype)
-        sq2__160_b = sq2__160_b + (rep_v_i__150 * _adj__307).to(sq2__160.dtype)
-        sq1__159_b = sq1__159_b + _adj__308.to(sq1__159.dtype)
-        sq2__160_b = sq2__160_b + _adj__309.to(sq2__160.dtype)
-        sq3__161_b = sq3__161_b + _adj__310.to(sq3__161.dtype)
-        sq4__162_b = sq4__162_b + _adj__311.to(sq4__162.dtype)
-        sq4__156_b = sq4__156_b + sq4__162_b.to(dtype__84).to(sq4__156.dtype)
-        sq3__155_b = sq3__155_b + sq3__161_b.to(dtype__84).to(sq3__155.dtype)
-        sq2__154_b = sq2__154_b + sq2__160_b.to(dtype__84).to(sq2__154.dtype)
-        sq1__153_b = sq1__153_b + sq1__159_b.to(dtype__84).to(sq1__153.dtype)
-        sq0__152_b = sq0__152_b + sq0__158_b.to(dtype__84).to(sq0__152.dtype)
-        (_adj__312, _adj__313) = squared_overlap5_r_00011(c_ptr, R64__80, inv64__81, rep_a_i__148.to(R64__80.dtype), rep_a_k__149.to(R64__80.dtype), sq0__152_b, sq1__153_b, sq2__154_b, sq3__155_b, sq4__156_b, sq5__157_b)
-        rep_a_i__148_b = rep_a_i__148_b + _adj__312.to(R64__80.dtype).to(rep_a_i__148.dtype)
-        rep_a_k__149_b = rep_a_k__149_b + _adj__313.to(R64__80.dtype).to(rep_a_k__149.dtype)
-        tl.atomic_add(pk__61_g + 4, rep_v_k__151_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 4, rep_v_i__150_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 3, rep_a_k__149_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 3, rep_a_i__148_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 2, rep_k_k__147_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 2, rep_k_i__146_b, mask=m__5, sem='relaxed')
+            e_rep__165_b = e_rep__165_b + e_rep__172_b.to(e_rep__165.dtype)
+        _h__164_b = _h__164_b + (rep_k_i__147 * rep_k_k__148 * e_rep__165_b * inv__68 * s4__29).to(_h__164.dtype)
+        rep_k_i__147_b = rep_k_i__147_b + (e_rep__165_b * rep_k_k__148 * _h__164 * inv__68 * s4__29).to(rep_k_i__147.dtype)
+        rep_k_k__148_b = rep_k_k__148_b + (rep_k_i__147 * e_rep__165_b * _h__164 * inv__68 * s4__29).to(rep_k_k__148.dtype)
+        _adj__304, _adj__305, _adj__306, _adj__307, _adj__308, _adj__309, _adj__310, _adj__311, _adj__312 = _energy_r_100000000000000000000011111111(rep_v_i__151 * rep_v_k__152 * sq0__159, -dix__43, -diy__44, -diz__45, -qixx__49, -qixy__50, -qixz__51, -qiyy__52, -qiyz__53, -qizz__54, -dkx__46, -dky__47, -dkz__48, -qkxx__55, -qkxy__56, -qkxz__57, -qkyy__58, -qkyz__59, -qkzz__60, rx__23, ry__24, rz__25, rep_v_k__152 * sq1__160, rep_v_k__152 * sq2__161, rep_v_i__151 * sq1__160, rep_v_i__151 * sq2__161, sq1__160, sq2__161, sq3__162, sq4__163, _h__164_b)
+        rep_v_i__151_b = rep_v_i__151_b + (_adj__304 * rep_v_k__152 * sq0__159).to(rep_v_i__151.dtype)
+        rep_v_k__152_b = rep_v_k__152_b + (rep_v_i__151 * _adj__304 * sq0__159).to(rep_v_k__152.dtype)
+        sq0__159_b = sq0__159_b + (rep_v_i__151 * rep_v_k__152 * _adj__304).to(sq0__159.dtype)
+        rep_v_k__152_b = rep_v_k__152_b + (_adj__305 * sq1__160).to(rep_v_k__152.dtype)
+        sq1__160_b = sq1__160_b + (rep_v_k__152 * _adj__305).to(sq1__160.dtype)
+        rep_v_k__152_b = rep_v_k__152_b + (_adj__306 * sq2__161).to(rep_v_k__152.dtype)
+        sq2__161_b = sq2__161_b + (rep_v_k__152 * _adj__306).to(sq2__161.dtype)
+        rep_v_i__151_b = rep_v_i__151_b + (_adj__307 * sq1__160).to(rep_v_i__151.dtype)
+        sq1__160_b = sq1__160_b + (rep_v_i__151 * _adj__307).to(sq1__160.dtype)
+        rep_v_i__151_b = rep_v_i__151_b + (_adj__308 * sq2__161).to(rep_v_i__151.dtype)
+        sq2__161_b = sq2__161_b + (rep_v_i__151 * _adj__308).to(sq2__161.dtype)
+        sq1__160_b = sq1__160_b + _adj__309.to(sq1__160.dtype)
+        sq2__161_b = sq2__161_b + _adj__310.to(sq2__161.dtype)
+        sq3__162_b = sq3__162_b + _adj__311.to(sq3__162.dtype)
+        sq4__163_b = sq4__163_b + _adj__312.to(sq4__163.dtype)
+        sq4__157_b = sq4__157_b + sq4__163_b.to(dtype__85).to(sq4__157.dtype)
+        sq3__156_b = sq3__156_b + sq3__162_b.to(dtype__85).to(sq3__156.dtype)
+        sq2__155_b = sq2__155_b + sq2__161_b.to(dtype__85).to(sq2__155.dtype)
+        sq1__154_b = sq1__154_b + sq1__160_b.to(dtype__85).to(sq1__154.dtype)
+        sq0__153_b = sq0__153_b + sq0__159_b.to(dtype__85).to(sq0__153.dtype)
+        _adj__313, _adj__314 = squared_overlap5_r_00011(c_ptr, R64__81, inv64__82, rep_a_i__149.to(R64__81.dtype), rep_a_k__150.to(R64__81.dtype), sq0__153_b, sq1__154_b, sq2__155_b, sq3__156_b, sq4__157_b, sq5__158_b)
+        rep_a_i__149_b = rep_a_i__149_b + _adj__313.to(R64__81.dtype).to(rep_a_i__149.dtype)
+        rep_a_k__150_b = rep_a_k__150_b + _adj__314.to(R64__81.dtype).to(rep_a_k__150.dtype)
+        tl.atomic_add(pk__62_g + 4, rep_v_k__152_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 4, rep_v_i__151_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 3, rep_a_k__150_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 3, rep_a_i__149_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 2, rep_k_k__148_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 2, rep_k_i__147_b, mask=m__6, sem='relaxed')
     if GROUP != 2:
-        _h__144_b = _h__144_b + (e_mp__145_b * keep__70 * coulomb__35.to(dtype__84)).to(_h__144.dtype)
-        (_adj__314, _adj__315, _adj__316, _adj__317, _adj__318, _adj__319, _adj__320, _adj__321, _adj__322) = _energy_r_100000000000000000000011111111(A__135, dix__42, diy__43, diz__44, qixx__48, qixy__49, qixz__50, qiyy__51, qiyz__52, qizz__53, dkx__45, dky__46, dkz__47, qkxx__54, qkxy__55, qkxz__56, qkyy__57, qkyz__58, qkzz__59, rx__22, ry__23, rz__24, Li1__136, Li2__137, Lk1__138, Lk2__139, L1__140, L2__141, L3__142, L4__143, _h__144_b)
-        A__135_b = A__135_b + _adj__314.to(A__135.dtype)
-        Li1__136_b = Li1__136_b + _adj__315.to(Li1__136.dtype)
-        Li2__137_b = Li2__137_b + _adj__316.to(Li2__137.dtype)
-        Lk1__138_b = Lk1__138_b + _adj__317.to(Lk1__138.dtype)
-        Lk2__139_b = Lk2__139_b + _adj__318.to(Lk2__139.dtype)
-        L1__140_b = L1__140_b + _adj__319.to(L1__140.dtype)
-        L2__141_b = L2__141_b + _adj__320.to(L2__141.dtype)
-        L3__142_b = L3__142_b + _adj__321.to(L3__142.dtype)
-        L4__143_b = L4__143_b + _adj__322.to(L4__143.dtype)
-        ov4__129_b = ov4__129_b + (-(s1__25 * L4__143_b)).to(ov4__129.dtype)
-        ov3__128_b = ov3__128_b + (-(s1__25 * L3__142_b)).to(ov3__128.dtype)
-        ov2__127_b = ov2__127_b + (-(s1__25 * L2__141_b)).to(ov2__127.dtype)
-        ov1__126_b = ov1__126_b + (-(s1__25 * L1__140_b)).to(ov1__126.dtype)
-        Dk2__125_b = Dk2__125_b + (-(s1__25 * Lk2__139_b)).to(Dk2__125.dtype)
-        Dk1__124_b = Dk1__124_b + (-(s1__25 * Lk1__138_b)).to(Dk1__124.dtype)
-        Di2__123_b = Di2__123_b + (-(s1__25 * Li2__137_b)).to(Di2__123.dtype)
-        Di1__122_b = Di1__122_b + (-(s1__25 * Li1__136_b)).to(Di1__122.dtype)
-        D0__121_b = D0__121_b + (-(s1__25 * A__135_b)).to(D0__121.dtype)
-        ov4__119_b = ov4__119_b + ov4__129_b.to(dtype__84).to(ov4__119.dtype)
-        ov3__118_b = ov3__118_b + ov3__128_b.to(dtype__84).to(ov3__118.dtype)
-        ov2__117_b = ov2__117_b + ov2__127_b.to(dtype__84).to(ov2__117.dtype)
-        ov1__116_b = ov1__116_b + ov1__126_b.to(dtype__84).to(ov1__116.dtype)
-        ci__88_b = ci__88_b + (Dk2__125_b * ik2__112).to(dtype__84).to(ci__88.dtype)
-        ik2__112_b = ik2__112_b + (ci__88 * Dk2__125_b).to(dtype__84).to(ik2__112.dtype)
-        ov2__117_b = ov2__117_b + (vi64__90 * Dk2__125_b).to(dtype__84).to(ov2__117.dtype)
-        vi64__90_b = vi64__90_b + (Dk2__125_b * ov2__117).to(dtype__84).to(vi64__90.dtype)
-        ci__88_b = ci__88_b + (Dk1__124_b * ik1__111).to(dtype__84).to(ci__88.dtype)
-        ik1__111_b = ik1__111_b + (ci__88 * Dk1__124_b).to(dtype__84).to(ik1__111.dtype)
-        ov1__116_b = ov1__116_b + (vi64__90 * Dk1__124_b).to(dtype__84).to(ov1__116.dtype)
-        vi64__90_b = vi64__90_b + (Dk1__124_b * ov1__116).to(dtype__84).to(vi64__90.dtype)
-        ck__89_b = ck__89_b + (Di2__123_b * ki2__107).to(dtype__84).to(ck__89.dtype)
-        ki2__107_b = ki2__107_b + (ck__89 * Di2__123_b).to(dtype__84).to(ki2__107.dtype)
-        ov2__117_b = ov2__117_b + (vk64__91 * Di2__123_b).to(dtype__84).to(ov2__117.dtype)
-        vk64__91_b = vk64__91_b + (Di2__123_b * ov2__117).to(dtype__84).to(vk64__91.dtype)
-        ck__89_b = ck__89_b + (Di1__122_b * ki1__106).to(dtype__84).to(ck__89.dtype)
-        ki1__106_b = ki1__106_b + (ck__89 * Di1__122_b).to(dtype__84).to(ki1__106.dtype)
-        ov1__116_b = ov1__116_b + (vk64__91 * Di1__122_b).to(dtype__84).to(ov1__116.dtype)
-        vk64__91_b = vk64__91_b + (Di1__122_b * ov1__116).to(dtype__84).to(vk64__91.dtype)
-        ci__88_b = ci__88_b + (D0__121_b * vk64__91 * ik0__110).to(dtype__84).to(ci__88.dtype)
-        ck__89_b = ck__89_b + (vi64__90 * D0__121_b * ki0__105).to(dtype__84).to(ck__89.dtype)
-        ik0__110_b = ik0__110_b + (ci__88 * vk64__91 * D0__121_b).to(dtype__84).to(ik0__110.dtype)
-        ki0__105_b = ki0__105_b + (vi64__90 * ck__89 * D0__121_b).to(dtype__84).to(ki0__105.dtype)
-        ov0__115_b = ov0__115_b + (vi64__90 * vk64__91 * D0__121_b).to(dtype__84).to(ov0__115.dtype)
-        vi64__90_b = vi64__90_b + (D0__121_b * ck__89 * ki0__105 + D0__121_b * vk64__91 * ov0__115).to(dtype__84).to(vi64__90.dtype)
-        vk64__91_b = vk64__91_b + (ci__88 * D0__121_b * ik0__110 + vi64__90 * D0__121_b * ov0__115).to(dtype__84).to(vk64__91.dtype)
-        (_adj__323, _adj__324) = overlap_deficit5_r_00011(c_ptr, R64__80, inv64__81, zi64__82, zk64__83, ov0__115_b, ov1__116_b, ov2__117_b, ov3__118_b, ov4__119_b, ov5__120_b)
-        zi64__82_b = zi64__82_b + _adj__323.to(zi64__82.dtype)
-        zk64__83_b = zk64__83_b + _adj__324.to(zk64__83.dtype)
-        (_adj__325, _adj__326) = core_valence_deficit4_r_00011(c_ptr, R64__80, inv64__81, zi64__82, zk64__83, ik0__110_b, ik1__111_b, ik2__112_b, ik3__113_b, ik4__114_b)
-        zi64__82_b = zi64__82_b + _adj__325.to(zi64__82.dtype)
-        zk64__83_b = zk64__83_b + _adj__326.to(zk64__83.dtype)
-        (_adj__327, _adj__328) = core_valence_deficit4_r_00011(c_ptr, R64__80, inv64__81, zk64__83, zi64__82, ki0__105_b, ki1__106_b, ki2__107_b, ki3__108_b, ki4__109_b)
-        zk64__83_b = zk64__83_b + _adj__327.to(zk64__83.dtype)
-        zi64__82_b = zi64__82_b + _adj__328.to(zi64__82.dtype)
-    val_k__87_b = val_k__87_b + vk64__91_b.to(R64__80.dtype).to(val_k__87.dtype)
-    val_i__86_b = val_i__86_b + vi64__90_b.to(R64__80.dtype).to(val_i__86.dtype)
-    core_k__63_b = core_k__63_b + ck__89_b.to(R64__80.dtype).to(core_k__63.dtype)
-    core_i__62_b = core_i__62_b + ci__88_b.to(R64__80.dtype).to(core_i__62.dtype)
-    core_k__63_b = core_k__63_b + (-val_k__87_b).to(core_k__63.dtype)
-    core_i__62_b = core_i__62_b + (-val_i__86_b).to(core_i__62.dtype)
+        _h__145_b = _h__145_b + (e_mp__146_b * keep__71 * coulomb__36.to(dtype__85)).to(_h__145.dtype)
+        _adj__315, _adj__316, _adj__317, _adj__318, _adj__319, _adj__320, _adj__321, _adj__322, _adj__323 = _energy_r_100000000000000000000011111111(A__136, dix__43, diy__44, diz__45, qixx__49, qixy__50, qixz__51, qiyy__52, qiyz__53, qizz__54, dkx__46, dky__47, dkz__48, qkxx__55, qkxy__56, qkxz__57, qkyy__58, qkyz__59, qkzz__60, rx__23, ry__24, rz__25, Li1__137, Li2__138, Lk1__139, Lk2__140, L1__141, L2__142, L3__143, L4__144, _h__145_b)
+        A__136_b = A__136_b + _adj__315.to(A__136.dtype)
+        Li1__137_b = Li1__137_b + _adj__316.to(Li1__137.dtype)
+        Li2__138_b = Li2__138_b + _adj__317.to(Li2__138.dtype)
+        Lk1__139_b = Lk1__139_b + _adj__318.to(Lk1__139.dtype)
+        Lk2__140_b = Lk2__140_b + _adj__319.to(Lk2__140.dtype)
+        L1__141_b = L1__141_b + _adj__320.to(L1__141.dtype)
+        L2__142_b = L2__142_b + _adj__321.to(L2__142.dtype)
+        L3__143_b = L3__143_b + _adj__322.to(L3__143.dtype)
+        L4__144_b = L4__144_b + _adj__323.to(L4__144.dtype)
+        ov4__130_b = ov4__130_b + (-(s1__26 * L4__144_b)).to(ov4__130.dtype)
+        ov3__129_b = ov3__129_b + (-(s1__26 * L3__143_b)).to(ov3__129.dtype)
+        ov2__128_b = ov2__128_b + (-(s1__26 * L2__142_b)).to(ov2__128.dtype)
+        ov1__127_b = ov1__127_b + (-(s1__26 * L1__141_b)).to(ov1__127.dtype)
+        Dk2__126_b = Dk2__126_b + (-(s1__26 * Lk2__140_b)).to(Dk2__126.dtype)
+        Dk1__125_b = Dk1__125_b + (-(s1__26 * Lk1__139_b)).to(Dk1__125.dtype)
+        Di2__124_b = Di2__124_b + (-(s1__26 * Li2__138_b)).to(Di2__124.dtype)
+        Di1__123_b = Di1__123_b + (-(s1__26 * Li1__137_b)).to(Di1__123.dtype)
+        D0__122_b = D0__122_b + (-(s1__26 * A__136_b)).to(D0__122.dtype)
+        ov4__120_b = ov4__120_b + ov4__130_b.to(dtype__85).to(ov4__120.dtype)
+        ov3__119_b = ov3__119_b + ov3__129_b.to(dtype__85).to(ov3__119.dtype)
+        ov2__118_b = ov2__118_b + ov2__128_b.to(dtype__85).to(ov2__118.dtype)
+        ov1__117_b = ov1__117_b + ov1__127_b.to(dtype__85).to(ov1__117.dtype)
+        ci__89_b = ci__89_b + (Dk2__126_b * ik2__113).to(dtype__85).to(ci__89.dtype)
+        ik2__113_b = ik2__113_b + (ci__89 * Dk2__126_b).to(dtype__85).to(ik2__113.dtype)
+        ov2__118_b = ov2__118_b + (vi64__91 * Dk2__126_b).to(dtype__85).to(ov2__118.dtype)
+        vi64__91_b = vi64__91_b + (Dk2__126_b * ov2__118).to(dtype__85).to(vi64__91.dtype)
+        ci__89_b = ci__89_b + (Dk1__125_b * ik1__112).to(dtype__85).to(ci__89.dtype)
+        ik1__112_b = ik1__112_b + (ci__89 * Dk1__125_b).to(dtype__85).to(ik1__112.dtype)
+        ov1__117_b = ov1__117_b + (vi64__91 * Dk1__125_b).to(dtype__85).to(ov1__117.dtype)
+        vi64__91_b = vi64__91_b + (Dk1__125_b * ov1__117).to(dtype__85).to(vi64__91.dtype)
+        ck__90_b = ck__90_b + (Di2__124_b * ki2__108).to(dtype__85).to(ck__90.dtype)
+        ki2__108_b = ki2__108_b + (ck__90 * Di2__124_b).to(dtype__85).to(ki2__108.dtype)
+        ov2__118_b = ov2__118_b + (vk64__92 * Di2__124_b).to(dtype__85).to(ov2__118.dtype)
+        vk64__92_b = vk64__92_b + (Di2__124_b * ov2__118).to(dtype__85).to(vk64__92.dtype)
+        ck__90_b = ck__90_b + (Di1__123_b * ki1__107).to(dtype__85).to(ck__90.dtype)
+        ki1__107_b = ki1__107_b + (ck__90 * Di1__123_b).to(dtype__85).to(ki1__107.dtype)
+        ov1__117_b = ov1__117_b + (vk64__92 * Di1__123_b).to(dtype__85).to(ov1__117.dtype)
+        vk64__92_b = vk64__92_b + (Di1__123_b * ov1__117).to(dtype__85).to(vk64__92.dtype)
+        ci__89_b = ci__89_b + (D0__122_b * vk64__92 * ik0__111).to(dtype__85).to(ci__89.dtype)
+        ck__90_b = ck__90_b + (vi64__91 * D0__122_b * ki0__106).to(dtype__85).to(ck__90.dtype)
+        ik0__111_b = ik0__111_b + (ci__89 * vk64__92 * D0__122_b).to(dtype__85).to(ik0__111.dtype)
+        ki0__106_b = ki0__106_b + (vi64__91 * ck__90 * D0__122_b).to(dtype__85).to(ki0__106.dtype)
+        ov0__116_b = ov0__116_b + (vi64__91 * vk64__92 * D0__122_b).to(dtype__85).to(ov0__116.dtype)
+        vi64__91_b = vi64__91_b + (D0__122_b * ck__90 * ki0__106 + D0__122_b * vk64__92 * ov0__116).to(dtype__85).to(vi64__91.dtype)
+        vk64__92_b = vk64__92_b + (ci__89 * D0__122_b * ik0__111 + vi64__91 * D0__122_b * ov0__116).to(dtype__85).to(vk64__92.dtype)
+        _adj__324, _adj__325 = overlap_deficit5_r_00011(c_ptr, R64__81, inv64__82, zi64__83, zk64__84, ov0__116_b, ov1__117_b, ov2__118_b, ov3__119_b, ov4__120_b, ov5__121_b)
+        zi64__83_b = zi64__83_b + _adj__324.to(zi64__83.dtype)
+        zk64__84_b = zk64__84_b + _adj__325.to(zk64__84.dtype)
+        _adj__326, _adj__327 = core_valence_deficit4_r_00011(c_ptr, R64__81, inv64__82, zi64__83, zk64__84, ik0__111_b, ik1__112_b, ik2__113_b, ik3__114_b, ik4__115_b)
+        zi64__83_b = zi64__83_b + _adj__326.to(zi64__83.dtype)
+        zk64__84_b = zk64__84_b + _adj__327.to(zk64__84.dtype)
+        _adj__328, _adj__329 = core_valence_deficit4_r_00011(c_ptr, R64__81, inv64__82, zk64__84, zi64__83, ki0__106_b, ki1__107_b, ki2__108_b, ki3__109_b, ki4__110_b)
+        zk64__84_b = zk64__84_b + _adj__328.to(zk64__84.dtype)
+        zi64__83_b = zi64__83_b + _adj__329.to(zi64__83.dtype)
+    val_k__88_b = val_k__88_b + vk64__92_b.to(R64__81.dtype).to(val_k__88.dtype)
+    val_i__87_b = val_i__87_b + vi64__91_b.to(R64__81.dtype).to(val_i__87.dtype)
+    core_k__64_b = core_k__64_b + ck__90_b.to(R64__81.dtype).to(core_k__64.dtype)
+    core_i__63_b = core_i__63_b + ci__89_b.to(R64__81.dtype).to(core_i__63.dtype)
+    core_k__64_b = core_k__64_b + (-val_k__88_b).to(core_k__64.dtype)
+    core_i__63_b = core_i__63_b + (-val_i__87_b).to(core_i__63.dtype)
     if MIXED:
-        zk64__75_b = zk64__75_b + zk64__83_b.to(zk64__75.dtype)
-        zi64__74_b = zi64__74_b + zi64__82_b.to(zi64__74.dtype)
-        zk__65_b = zk__65_b + zk64__75_b.to(zk__65.dtype)
-        zi__64_b = zi__64_b + zi64__74_b.to(zi__64.dtype)
+        zk64__76_b = zk64__76_b + zk64__84_b.to(zk64__76.dtype)
+        zi64__75_b = zi64__75_b + zi64__83_b.to(zi64__75.dtype)
+        zk__66_b = zk__66_b + zk64__76_b.to(zk__66.dtype)
+        zi__65_b = zi__65_b + zi64__75_b.to(zi__65.dtype)
     else:
-        zk64__79_b = zk64__79_b + zk64__83_b.to(zk64__79.dtype)
-        zi64__78_b = zi64__78_b + zi64__82_b.to(zi64__78.dtype)
-        zk__65_b = zk__65_b + zk64__79_b.to(tl.float64).to(zk__65.dtype)
-        zi__64_b = zi__64_b + zi64__78_b.to(tl.float64).to(zi__64.dtype)
-    tl.atomic_add(pk__61_g + 1, zk__65_b, mask=m__5, sem='relaxed')
-    tl.atomic_add(pi__60_g + 1, zi__64_b, mask=m__5, sem='relaxed')
-    tl.atomic_add(pk__61_g, core_k__63_b, mask=m__5, sem='relaxed')
-    tl.atomic_add(pi__60_g, core_i__62_b, mask=m__5, sem='relaxed')
+        zk64__80_b = zk64__80_b + zk64__84_b.to(zk64__80.dtype)
+        zi64__79_b = zi64__79_b + zi64__83_b.to(zi64__79.dtype)
+        zk__66_b = zk__66_b + zk64__80_b.to(wide__1).to(zk__66.dtype)
+        zi__65_b = zi__65_b + zi64__79_b.to(wide__1).to(zi__65.dtype)
+    tl.atomic_add(pk__62_g + 1, zk__66_b, mask=m__6, sem='relaxed')
+    tl.atomic_add(pi__61_g + 1, zi__65_b, mask=m__6, sem='relaxed')
+    tl.atomic_add(pk__62_g, core_k__64_b, mask=m__6, sem='relaxed')
+    tl.atomic_add(pi__61_g, core_i__63_b, mask=m__6, sem='relaxed')
 
 
 @triton.jit
@@ -8998,269 +9004,271 @@ def _halgren_r_11100(rv, rmin, eps, delta, gamma, out0_b, out1_b):
 @triton.jit
 def _vdw_pair_r_00200000000(r_ptr, off_ptr, par_ptr, sc_ptr, e, i, k, m, NP: tl.constexpr, RADIUS: tl.constexpr, EPSILON: tl.constexpr, par_ptr_g, out0_b, out1_b, out2_b, out3_b, out4_b, out5_b):
     """Adjoint of ``_vdw_pair``: the output adjoints in, those of the varied arguments out."""
-    vx__1 = (tl.load(r_ptr + e * 3, mask=m, other=1.0) + tl.load(off_ptr + k * 3, mask=m, other=0.0) - tl.load(off_ptr + i * 3, mask=m, other=0.0)).to(tl.float64)
-    vy__2 = (tl.load(r_ptr + e * 3 + 1, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 1, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 1, mask=m, other=0.0)).to(tl.float64)
-    vz__3 = (tl.load(r_ptr + e * 3 + 2, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 2, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 2, mask=m, other=0.0)).to(tl.float64)
-    tiny__4 = tl.load(sc_ptr + 9)
-    rv__5 = tl.sqrt(vx__1 * vx__1 + vy__2 * vy__2 + vz__3 * vz__3 + tiny__4)
-    _h__6 = tl.load(par_ptr + i * NP, mask=m, other=1.0)
-    _h__6_b = _h__6 * 0.0
-    ri__7 = _h__6.to(tl.float64)
-    ri__7_b = ri__7 * 0.0
-    _h__8 = tl.load(par_ptr + k * NP, mask=m, other=1.0)
-    _h__8_b = _h__8 * 0.0
-    rk__9 = _h__8.to(tl.float64)
-    rk__9_b = rk__9 * 0.0
-    _h__10 = tl.load(par_ptr + i * NP + 1, mask=m, other=0.0)
-    _h__10_b = _h__10 * 0.0
-    ei__11 = _h__10.to(tl.float64)
-    ei__11_b = ei__11 * 0.0
-    _h__12 = tl.load(par_ptr + k * NP + 1, mask=m, other=0.0)
-    _h__12_b = _h__12 * 0.0
-    ek__13 = _h__12.to(tl.float64)
-    ek__13_b = ek__13 * 0.0
+    wide__1 = sc_ptr.dtype.element_ty
+    vx__2 = (tl.load(r_ptr + e * 3, mask=m, other=1.0) + tl.load(off_ptr + k * 3, mask=m, other=0.0) - tl.load(off_ptr + i * 3, mask=m, other=0.0)).to(wide__1)
+    vy__3 = (tl.load(r_ptr + e * 3 + 1, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 1, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 1, mask=m, other=0.0)).to(wide__1)
+    vz__4 = (tl.load(r_ptr + e * 3 + 2, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 2, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 2, mask=m, other=0.0)).to(wide__1)
+    tiny__5 = tl.load(sc_ptr + 9)
+    rv__6 = tl.sqrt(vx__2 * vx__2 + vy__3 * vy__3 + vz__4 * vz__4 + tiny__5)
+    _h__7 = tl.load(par_ptr + i * NP, mask=m, other=1.0)
+    _h__7_b = _h__7 * 0.0
+    ri__8 = _h__7.to(wide__1)
+    ri__8_b = ri__8 * 0.0
+    _h__9 = tl.load(par_ptr + k * NP, mask=m, other=1.0)
+    _h__9_b = _h__9 * 0.0
+    rk__10 = _h__9.to(wide__1)
+    rk__10_b = rk__10 * 0.0
+    _h__11 = tl.load(par_ptr + i * NP + 1, mask=m, other=0.0)
+    _h__11_b = _h__11 * 0.0
+    ei__12 = _h__11.to(wide__1)
+    ei__12_b = ei__12 * 0.0
+    _h__13 = tl.load(par_ptr + k * NP + 1, mask=m, other=0.0)
+    _h__13_b = _h__13 * 0.0
+    ek__14 = _h__13.to(wide__1)
+    ek__14_b = ek__14 * 0.0
     if RADIUS == 2:
-        rmin__14 = (ri__7 * ri__7 * ri__7 + rk__9 * rk__9 * rk__9) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4)
-        rmin__14_b = rmin__14 * 0.0
-        rmin__18 = rmin__14
-        rmin__18_b = rmin__18 * 0.0
+        rmin__15 = (ri__8 * ri__8 * ri__8 + rk__10 * rk__10 * rk__10) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5)
+        rmin__15_b = rmin__15 * 0.0
+        rmin__19 = rmin__15
+        rmin__19_b = rmin__19 * 0.0
     else:
         if RADIUS == 1:
-            rmin__15 = tl.sqrt(ri__7 * rk__9)
-            rmin__15_b = rmin__15 * 0.0
-            rmin__17 = rmin__15
-            rmin__17_b = rmin__17 * 0.0
-        else:
-            rmin__16 = 0.5 * (ri__7 + rk__9)
+            rmin__16 = tl.sqrt(ri__8 * rk__10)
             rmin__16_b = rmin__16 * 0.0
-            rmin__17 = rmin__16
+            rmin__18 = rmin__16
+            rmin__18_b = rmin__18 * 0.0
+        else:
+            rmin__17 = 0.5 * (ri__8 + rk__10)
             rmin__17_b = rmin__17 * 0.0
-        rmin__18 = rmin__17
-        rmin__18_b = rmin__18 * 0.0
+            rmin__18 = rmin__17
+            rmin__18_b = rmin__18 * 0.0
+        rmin__19 = rmin__18
+        rmin__19_b = rmin__19 * 0.0
     if EPSILON == 2:
-        si__19 = tl.sqrt(tl.maximum(ei__11, 0.0))
-        si__19_b = si__19 * 0.0
-        sk__20 = tl.sqrt(tl.maximum(ek__13, 0.0))
-        sk__20_b = sk__20 * 0.0
-        eps__21 = 4.0 * ei__11 * ek__13 / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4)
-        eps__21_b = eps__21 * 0.0
-        eps__25 = eps__21
-        eps__25_b = eps__25 * 0.0
+        si__20 = tl.sqrt(tl.maximum(ei__12, 0.0))
+        si__20_b = si__20 * 0.0
+        sk__21 = tl.sqrt(tl.maximum(ek__14, 0.0))
+        sk__21_b = sk__21 * 0.0
+        eps__22 = 4.0 * ei__12 * ek__14 / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5)
+        eps__22_b = eps__22 * 0.0
+        eps__26 = eps__22
+        eps__26_b = eps__26 * 0.0
     else:
         if EPSILON == 1:
-            eps__22 = 0.5 * (ei__11 + ek__13)
-            eps__22_b = eps__22 * 0.0
-            eps__24 = eps__22
-            eps__24_b = eps__24 * 0.0
-        else:
-            eps__23 = tl.sqrt(tl.maximum(ei__11 * ek__13, 0.0))
+            eps__23 = 0.5 * (ei__12 + ek__14)
             eps__23_b = eps__23 * 0.0
-            eps__24 = eps__23
+            eps__25 = eps__23
+            eps__25_b = eps__25 * 0.0
+        else:
+            eps__24 = tl.sqrt(tl.maximum(ei__12 * ek__14, 0.0))
             eps__24_b = eps__24 * 0.0
-        eps__25 = eps__24
-        eps__25_b = eps__25 * 0.0
+            eps__25 = eps__24
+            eps__25_b = eps__25 * 0.0
+        eps__26 = eps__25
+        eps__26_b = eps__26 * 0.0
     pass
-    rmin__18_b = rmin__18_b + out4_b.to(rmin__18.dtype)
-    eps__25_b = eps__25_b + out5_b.to(eps__25.dtype)
+    rmin__19_b = rmin__19_b + out4_b.to(rmin__19.dtype)
+    eps__26_b = eps__26_b + out5_b.to(eps__26.dtype)
     if EPSILON == 2:
-        eps__21_b = eps__21_b + eps__25_b.to(eps__21.dtype)
-        ei__11_b = ei__11_b + (4.0 * eps__21_b * ek__13 / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4)).to(ei__11.dtype)
-        ek__13_b = ek__13_b + (4.0 * ei__11 * eps__21_b / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4)).to(ek__13.dtype)
-        si__19_b = si__19_b + (-(4.0 * ei__11 * ek__13 / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4) * (eps__21_b * (si__19 + sk__20) + (si__19 + sk__20) * eps__21_b) / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4))).to(si__19.dtype)
-        sk__20_b = sk__20_b + (-(4.0 * ei__11 * ek__13 / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4) * (eps__21_b * (si__19 + sk__20) + (si__19 + sk__20) * eps__21_b) / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4))).to(sk__20.dtype)
-        ek__13_b = ek__13_b + (0.5 * tl.where(ek__13 > 0.0, sk__20_b, tl.where(0.0 > ek__13, 0.0, 0.5 * (sk__20_b + 0.0))) / tl.sqrt(tl.maximum(ek__13, 0.0))).to(ek__13.dtype)
-        ei__11_b = ei__11_b + (0.5 * tl.where(ei__11 > 0.0, si__19_b, tl.where(0.0 > ei__11, 0.0, 0.5 * (si__19_b + 0.0))) / tl.sqrt(tl.maximum(ei__11, 0.0))).to(ei__11.dtype)
+        eps__22_b = eps__22_b + eps__26_b.to(eps__22.dtype)
+        ei__12_b = ei__12_b + (4.0 * eps__22_b * ek__14 / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5)).to(ei__12.dtype)
+        ek__14_b = ek__14_b + (4.0 * ei__12 * eps__22_b / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5)).to(ek__14.dtype)
+        si__20_b = si__20_b + (-(4.0 * ei__12 * ek__14 / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5) * (eps__22_b * (si__20 + sk__21) + (si__20 + sk__21) * eps__22_b) / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5))).to(si__20.dtype)
+        sk__21_b = sk__21_b + (-(4.0 * ei__12 * ek__14 / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5) * (eps__22_b * (si__20 + sk__21) + (si__20 + sk__21) * eps__22_b) / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5))).to(sk__21.dtype)
+        ek__14_b = ek__14_b + (0.5 * tl.where(ek__14 > 0.0, sk__21_b, tl.where(0.0 > ek__14, 0.0, 0.5 * (sk__21_b + 0.0))) / tl.sqrt(tl.maximum(ek__14, 0.0))).to(ek__14.dtype)
+        ei__12_b = ei__12_b + (0.5 * tl.where(ei__12 > 0.0, si__20_b, tl.where(0.0 > ei__12, 0.0, 0.5 * (si__20_b + 0.0))) / tl.sqrt(tl.maximum(ei__12, 0.0))).to(ei__12.dtype)
     else:
-        eps__24_b = eps__24_b + eps__25_b.to(eps__24.dtype)
+        eps__25_b = eps__25_b + eps__26_b.to(eps__25.dtype)
         if EPSILON == 1:
-            eps__22_b = eps__22_b + eps__24_b.to(eps__22.dtype)
-            ei__11_b = ei__11_b + (0.5 * eps__22_b).to(ei__11.dtype)
-            ek__13_b = ek__13_b + (0.5 * eps__22_b).to(ek__13.dtype)
+            eps__23_b = eps__23_b + eps__25_b.to(eps__23.dtype)
+            ei__12_b = ei__12_b + (0.5 * eps__23_b).to(ei__12.dtype)
+            ek__14_b = ek__14_b + (0.5 * eps__23_b).to(ek__14.dtype)
         else:
-            eps__23_b = eps__23_b + eps__24_b.to(eps__23.dtype)
-            ei__11_b = ei__11_b + (0.5 * tl.where(ei__11 * ek__13 > 0.0, eps__23_b * ek__13, tl.where(0.0 > ei__11 * ek__13, 0.0, 0.5 * (eps__23_b * ek__13 + 0.0))) / tl.sqrt(tl.maximum(ei__11 * ek__13, 0.0))).to(ei__11.dtype)
-            ek__13_b = ek__13_b + (0.5 * tl.where(ei__11 * ek__13 > 0.0, ei__11 * eps__23_b, tl.where(0.0 > ei__11 * ek__13, 0.0, 0.5 * (ei__11 * eps__23_b + 0.0))) / tl.sqrt(tl.maximum(ei__11 * ek__13, 0.0))).to(ek__13.dtype)
+            eps__24_b = eps__24_b + eps__25_b.to(eps__24.dtype)
+            ei__12_b = ei__12_b + (0.5 * tl.where(ei__12 * ek__14 > 0.0, eps__24_b * ek__14, tl.where(0.0 > ei__12 * ek__14, 0.0, 0.5 * (eps__24_b * ek__14 + 0.0))) / tl.sqrt(tl.maximum(ei__12 * ek__14, 0.0))).to(ei__12.dtype)
+            ek__14_b = ek__14_b + (0.5 * tl.where(ei__12 * ek__14 > 0.0, ei__12 * eps__24_b, tl.where(0.0 > ei__12 * ek__14, 0.0, 0.5 * (ei__12 * eps__24_b + 0.0))) / tl.sqrt(tl.maximum(ei__12 * ek__14, 0.0))).to(ek__14.dtype)
     if RADIUS == 2:
-        rmin__14_b = rmin__14_b + rmin__18_b.to(rmin__14.dtype)
-        ri__7_b = ri__7_b + (((rmin__14_b * ri__7 + ri__7 * rmin__14_b) * ri__7 + ri__7 * ri__7 * rmin__14_b) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) - (ri__7 * ri__7 * ri__7 + rk__9 * rk__9 * rk__9) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) * (rmin__14_b * ri__7 + ri__7 * rmin__14_b) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4)).to(ri__7.dtype)
-        rk__9_b = rk__9_b + (((rmin__14_b * rk__9 + rk__9 * rmin__14_b) * rk__9 + rk__9 * rk__9 * rmin__14_b) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) - (ri__7 * ri__7 * ri__7 + rk__9 * rk__9 * rk__9) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) * (rmin__14_b * rk__9 + rk__9 * rmin__14_b) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4)).to(rk__9.dtype)
+        rmin__15_b = rmin__15_b + rmin__19_b.to(rmin__15.dtype)
+        ri__8_b = ri__8_b + (((rmin__15_b * ri__8 + ri__8 * rmin__15_b) * ri__8 + ri__8 * ri__8 * rmin__15_b) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) - (ri__8 * ri__8 * ri__8 + rk__10 * rk__10 * rk__10) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) * (rmin__15_b * ri__8 + ri__8 * rmin__15_b) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5)).to(ri__8.dtype)
+        rk__10_b = rk__10_b + (((rmin__15_b * rk__10 + rk__10 * rmin__15_b) * rk__10 + rk__10 * rk__10 * rmin__15_b) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) - (ri__8 * ri__8 * ri__8 + rk__10 * rk__10 * rk__10) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) * (rmin__15_b * rk__10 + rk__10 * rmin__15_b) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5)).to(rk__10.dtype)
     else:
-        rmin__17_b = rmin__17_b + rmin__18_b.to(rmin__17.dtype)
+        rmin__18_b = rmin__18_b + rmin__19_b.to(rmin__18.dtype)
         if RADIUS == 1:
-            rmin__15_b = rmin__15_b + rmin__17_b.to(rmin__15.dtype)
-            ri__7_b = ri__7_b + (0.5 * (rmin__15_b * rk__9) / tl.sqrt(ri__7 * rk__9)).to(ri__7.dtype)
-            rk__9_b = rk__9_b + (0.5 * (ri__7 * rmin__15_b) / tl.sqrt(ri__7 * rk__9)).to(rk__9.dtype)
+            rmin__16_b = rmin__16_b + rmin__18_b.to(rmin__16.dtype)
+            ri__8_b = ri__8_b + (0.5 * (rmin__16_b * rk__10) / tl.sqrt(ri__8 * rk__10)).to(ri__8.dtype)
+            rk__10_b = rk__10_b + (0.5 * (ri__8 * rmin__16_b) / tl.sqrt(ri__8 * rk__10)).to(rk__10.dtype)
         else:
-            rmin__16_b = rmin__16_b + rmin__17_b.to(rmin__16.dtype)
-            ri__7_b = ri__7_b + (0.5 * rmin__16_b).to(ri__7.dtype)
-            rk__9_b = rk__9_b + (0.5 * rmin__16_b).to(rk__9.dtype)
-    _h__12_b = _h__12_b + ek__13_b.to(tl.float64).to(_h__12.dtype)
-    tl.atomic_add(par_ptr_g + k * NP + 1, _h__12_b, mask=m, sem='relaxed')
-    _h__10_b = _h__10_b + ei__11_b.to(tl.float64).to(_h__10.dtype)
-    tl.atomic_add(par_ptr_g + i * NP + 1, _h__10_b, mask=m, sem='relaxed')
-    _h__8_b = _h__8_b + rk__9_b.to(tl.float64).to(_h__8.dtype)
-    tl.atomic_add(par_ptr_g + k * NP, _h__8_b, mask=m, sem='relaxed')
-    _h__6_b = _h__6_b + ri__7_b.to(tl.float64).to(_h__6.dtype)
-    tl.atomic_add(par_ptr_g + i * NP, _h__6_b, mask=m, sem='relaxed')
+            rmin__17_b = rmin__17_b + rmin__18_b.to(rmin__17.dtype)
+            ri__8_b = ri__8_b + (0.5 * rmin__17_b).to(ri__8.dtype)
+            rk__10_b = rk__10_b + (0.5 * rmin__17_b).to(rk__10.dtype)
+    _h__13_b = _h__13_b + ek__14_b.to(wide__1).to(_h__13.dtype)
+    tl.atomic_add(par_ptr_g + k * NP + 1, _h__13_b, mask=m, sem='relaxed')
+    _h__11_b = _h__11_b + ei__12_b.to(wide__1).to(_h__11.dtype)
+    tl.atomic_add(par_ptr_g + i * NP + 1, _h__11_b, mask=m, sem='relaxed')
+    _h__9_b = _h__9_b + rk__10_b.to(wide__1).to(_h__9.dtype)
+    tl.atomic_add(par_ptr_g + k * NP, _h__9_b, mask=m, sem='relaxed')
+    _h__7_b = _h__7_b + ri__8_b.to(wide__1).to(_h__7.dtype)
+    tl.atomic_add(par_ptr_g + i * NP, _h__7_b, mask=m, sem='relaxed')
 
 
 @triton.jit
 def _amoeba_forward_r(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr, Q_ptr, par_ptr, off_ptr, sc_ptr, enode_ptr, epair_ptr, fd_ptr, fp_ptr, du_ptr, n_ptr, sel_ptr, ge_ptr, gfd_ptr, gfp_ptr, gdu_ptr, par_ptr_g, SELECT: tl.constexpr, KEEP_R: tl.constexpr, POLAR: tl.constexpr, WRITE_PAIRS: tl.constexpr, SW_VDW: tl.constexpr, RADIUS: tl.constexpr, EPSILON: tl.constexpr, NP: tl.constexpr, GROUP: tl.constexpr, BLOCK: tl.constexpr):
     """Adjoint of the kernel ``_amoeba_forward`` with respect to the parameters it loads: their gradients added to ``par_ptr_g``."""
-    acc__1 = enode_ptr.dtype.element_ty
-    start__2 = tl.program_id(0) * BLOCK
-    n__3 = tl.load(n_ptr)
-    if start__2 >= n__3:
+    wide__1 = sc_ptr.dtype.element_ty
+    acc__2 = enode_ptr.dtype.element_ty
+    start__3 = tl.program_id(0) * BLOCK
+    n__4 = tl.load(n_ptr)
+    if start__3 >= n__4:
         return
-    lane__4 = (start__2 + tl.arange(0, BLOCK)).to(tl.int64)
-    m__5 = lane__4 < n__3
-    last__6 = tl.minimum(start__2 + BLOCK - 1, n__3 - 1)
+    lane__5 = (start__3 + tl.arange(0, BLOCK)).to(tl.int64)
+    m__6 = lane__5 < n__4
+    last__7 = tl.minimum(start__3 + BLOCK - 1, n__4 - 1)
     if SELECT:
-        e__7 = tl.load(sel_ptr + lane__4, mask=m__5, other=0)
-        first__8 = tl.load(sel_ptr + start__2)
-        last__9 = tl.load(sel_ptr + last__6)
-        e__12 = e__7
-        first__13 = first__8
-        last__14 = last__9
+        e__8 = tl.load(sel_ptr + lane__5, mask=m__6, other=0)
+        first__9 = tl.load(sel_ptr + start__3)
+        last__10 = tl.load(sel_ptr + last__7)
+        e__13 = e__8
+        first__14 = first__9
+        last__15 = last__10
     else:
-        e__10 = lane__4
-        first__11 = start__2
-        e__12 = e__10
-        first__13 = first__11
-        last__14 = last__6
-    i__15 = tl.load(i_ptr + e__12, mask=m__5, other=0)
-    k__16 = tl.load(k_ptr + e__12, mask=m__5, other=0)
-    i0__17 = tl.load(i_ptr + first__13)
-    i1__18 = tl.load(i_ptr + last__14)
-    same__19 = m__5 & (i__15 == i0__17)
-    tail__20 = m__5 & (i__15 == i1__18) & (i1__18 != i0__17)
-    rest__21 = m__5 & (i__15 != i0__17) & (i__15 != i1__18)
-    rx__22 = tl.load(r_ptr + e__12 * 3, mask=m__5, other=1.0)
-    ry__23 = tl.load(r_ptr + e__12 * 3 + 1, mask=m__5, other=0.0)
-    rz__24 = tl.load(r_ptr + e__12 * 3 + 2, mask=m__5, other=0.0)
-    per__25 = tl.load(per_ptr + e__12, mask=m__5, other=0.0)
-    dtype__26 = rx__22.dtype
+        e__11 = lane__5
+        first__12 = start__3
+        e__13 = e__11
+        first__14 = first__12
+        last__15 = last__7
+    i__16 = tl.load(i_ptr + e__13, mask=m__6, other=0)
+    k__17 = tl.load(k_ptr + e__13, mask=m__6, other=0)
+    i0__18 = tl.load(i_ptr + first__14)
+    i1__19 = tl.load(i_ptr + last__15)
+    same__20 = m__6 & (i__16 == i0__18)
+    tail__21 = m__6 & (i__16 == i1__19) & (i1__19 != i0__18)
+    rest__22 = m__6 & (i__16 != i0__18) & (i__16 != i1__19)
+    rx__23 = tl.load(r_ptr + e__13 * 3, mask=m__6, other=1.0)
+    ry__24 = tl.load(r_ptr + e__13 * 3 + 1, mask=m__6, other=0.0)
+    rz__25 = tl.load(r_ptr + e__13 * 3 + 2, mask=m__6, other=0.0)
+    per__26 = tl.load(per_ptr + e__13, mask=m__6, other=0.0)
+    dtype__27 = rx__23.dtype
     if GROUP != 1:
-        (vx__27, vy__28, vz__29, rv__30, rmin__31, eps__32) = _vdw_pair(r_ptr, off_ptr, par_ptr, sc_ptr, e__12, i__15, k__16, m__5, NP, RADIUS, EPSILON)
-        vx__27_b = vx__27 * 0.0
-        vy__28_b = vy__28 * 0.0
-        vz__29_b = vz__29 * 0.0
-        rv__30_b = rv__30 * 0.0
-        rmin__31_b = rmin__31 * 0.0
-        eps__32_b = eps__32 * 0.0
-        (e_vdw__33, de_vdw__34) = _halgren(rv__30, rmin__31, eps__32, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8))
-        e_vdw__33_b = e_vdw__33 * 0.0
-        de_vdw__34_b = de_vdw__34 * 0.0
-        e_vdw__35 = e_vdw__33 * tl.load(s_ptr + e__12 * 8, mask=m__5, other=0.0).to(tl.float64)
-        e_vdw__35_b = e_vdw__35 * 0.0
+        vx__28, vy__29, vz__30, rv__31, rmin__32, eps__33 = _vdw_pair(r_ptr, off_ptr, par_ptr, sc_ptr, e__13, i__16, k__17, m__6, NP, RADIUS, EPSILON)
+        vx__28_b = vx__28 * 0.0
+        vy__29_b = vy__29 * 0.0
+        vz__30_b = vz__30 * 0.0
+        rv__31_b = rv__31 * 0.0
+        rmin__32_b = rmin__32 * 0.0
+        eps__33_b = eps__33 * 0.0
+        e_vdw__34, de_vdw__35 = _halgren(rv__31, rmin__32, eps__33, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8))
+        e_vdw__34_b = e_vdw__34 * 0.0
+        de_vdw__35_b = de_vdw__35 * 0.0
+        e_vdw__36 = e_vdw__34 * tl.load(s_ptr + e__13 * 8, mask=m__6, other=0.0).to(wide__1)
+        e_vdw__36_b = e_vdw__36 * 0.0
         if SW_VDW > 0:
-            sw__36 = _switch(rv__30, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5))
-            sw__36_b = sw__36 * 0.0
+            sw__37 = _switch(rv__31, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5))
+            sw__37_b = sw__37 * 0.0
             if SW_VDW == 1:
-                sw__37 = tl.where(per__25 > 0.0, sw__36, 1.0)
-                sw__37_b = sw__37 * 0.0
-                sw__38 = sw__37
+                sw__38 = tl.where(per__26 > 0.0, sw__37, 1.0)
                 sw__38_b = sw__38 * 0.0
+                sw__39 = sw__38
+                sw__39_b = sw__39 * 0.0
             else:
-                sw__38 = sw__36
-                sw__38_b = sw__38 * 0.0
-            e_vdw__39 = e_vdw__35 * sw__38
-            e_vdw__39_b = e_vdw__39 * 0.0
-            e_vdw__40 = e_vdw__39
+                sw__39 = sw__37
+                sw__39_b = sw__39 * 0.0
+            e_vdw__40 = e_vdw__36 * sw__39
             e_vdw__40_b = e_vdw__40 * 0.0
+            e_vdw__41 = e_vdw__40
+            e_vdw__41_b = e_vdw__41 * 0.0
         else:
-            e_vdw__40 = e_vdw__35
-            e_vdw__40_b = e_vdw__40 * 0.0
-        e_vdw__41 = e_vdw__40.to(dtype__26)
-        e_vdw__41_b = e_vdw__41 * 0.0
+            e_vdw__41 = e_vdw__36
+            e_vdw__41_b = e_vdw__41 * 0.0
+        e_vdw__42 = e_vdw__41.to(dtype__27)
+        e_vdw__42_b = e_vdw__42 * 0.0
         if WRITE_PAIRS:
             pass
         pass
         pass
     if GROUP != 2:
-        s1__42 = tl.load(s_ptr + e__12 * 8 + 1, mask=m__5, other=0.0)
-        coulomb__43 = tl.load(sc_ptr)
-        inv_sqrt_pi__44 = tl.load(sc_ptr + 1).to(dtype__26)
-        qi__45 = tl.load(q_ptr + i__15, mask=m__5, other=0.0)
-        qk__46 = tl.load(q_ptr + k__16, mask=m__5, other=0.0)
-        dix__47 = tl.load(d_ptr + i__15 * 3, mask=m__5, other=0.0)
-        diy__48 = tl.load(d_ptr + i__15 * 3 + 1, mask=m__5, other=0.0)
-        diz__49 = tl.load(d_ptr + i__15 * 3 + 2, mask=m__5, other=0.0)
-        dkx__50 = tl.load(d_ptr + k__16 * 3, mask=m__5, other=0.0)
-        dky__51 = tl.load(d_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-        dkz__52 = tl.load(d_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-        qixx__53 = tl.load(Q_ptr + i__15 * 9, mask=m__5, other=0.0)
-        qixy__54 = tl.load(Q_ptr + i__15 * 9 + 1, mask=m__5, other=0.0)
-        qixz__55 = tl.load(Q_ptr + i__15 * 9 + 2, mask=m__5, other=0.0)
-        qiyy__56 = tl.load(Q_ptr + i__15 * 9 + 4, mask=m__5, other=0.0)
-        qiyz__57 = tl.load(Q_ptr + i__15 * 9 + 5, mask=m__5, other=0.0)
-        qizz__58 = tl.load(Q_ptr + i__15 * 9 + 8, mask=m__5, other=0.0)
-        qkxx__59 = tl.load(Q_ptr + k__16 * 9, mask=m__5, other=0.0)
-        qkxy__60 = tl.load(Q_ptr + k__16 * 9 + 1, mask=m__5, other=0.0)
-        qkxz__61 = tl.load(Q_ptr + k__16 * 9 + 2, mask=m__5, other=0.0)
-        qkyy__62 = tl.load(Q_ptr + k__16 * 9 + 4, mask=m__5, other=0.0)
-        qkyz__63 = tl.load(Q_ptr + k__16 * 9 + 5, mask=m__5, other=0.0)
-        qkzz__64 = tl.load(Q_ptr + k__16 * 9 + 8, mask=m__5, other=0.0)
-        R__65 = tl.sqrt((rx__22 * rx__22 + ry__23 * ry__23 + rz__24 * rz__24).to(tl.float64)).to(dtype__26)
-        inv__66 = (1.0 / R__65.to(tl.float64)).to(dtype__26)
+        s1__43 = tl.load(s_ptr + e__13 * 8 + 1, mask=m__6, other=0.0)
+        coulomb__44 = tl.load(sc_ptr)
+        inv_sqrt_pi__45 = tl.load(sc_ptr + 1).to(dtype__27)
+        qi__46 = tl.load(q_ptr + i__16, mask=m__6, other=0.0)
+        qk__47 = tl.load(q_ptr + k__17, mask=m__6, other=0.0)
+        dix__48 = tl.load(d_ptr + i__16 * 3, mask=m__6, other=0.0)
+        diy__49 = tl.load(d_ptr + i__16 * 3 + 1, mask=m__6, other=0.0)
+        diz__50 = tl.load(d_ptr + i__16 * 3 + 2, mask=m__6, other=0.0)
+        dkx__51 = tl.load(d_ptr + k__17 * 3, mask=m__6, other=0.0)
+        dky__52 = tl.load(d_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+        dkz__53 = tl.load(d_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+        qixx__54 = tl.load(Q_ptr + i__16 * 9, mask=m__6, other=0.0)
+        qixy__55 = tl.load(Q_ptr + i__16 * 9 + 1, mask=m__6, other=0.0)
+        qixz__56 = tl.load(Q_ptr + i__16 * 9 + 2, mask=m__6, other=0.0)
+        qiyy__57 = tl.load(Q_ptr + i__16 * 9 + 4, mask=m__6, other=0.0)
+        qiyz__58 = tl.load(Q_ptr + i__16 * 9 + 5, mask=m__6, other=0.0)
+        qizz__59 = tl.load(Q_ptr + i__16 * 9 + 8, mask=m__6, other=0.0)
+        qkxx__60 = tl.load(Q_ptr + k__17 * 9, mask=m__6, other=0.0)
+        qkxy__61 = tl.load(Q_ptr + k__17 * 9 + 1, mask=m__6, other=0.0)
+        qkxz__62 = tl.load(Q_ptr + k__17 * 9 + 2, mask=m__6, other=0.0)
+        qkyy__63 = tl.load(Q_ptr + k__17 * 9 + 4, mask=m__6, other=0.0)
+        qkyz__64 = tl.load(Q_ptr + k__17 * 9 + 5, mask=m__6, other=0.0)
+        qkzz__65 = tl.load(Q_ptr + k__17 * 9 + 8, mask=m__6, other=0.0)
+        R__66 = tl.sqrt((rx__23 * rx__23 + ry__24 * ry__24 + rz__25 * rz__25).to(wide__1)).to(dtype__27)
+        inv__67 = (1.0 / R__66.to(wide__1)).to(dtype__27)
         if KEEP_R:
-            keep__67 = tl.where(per__25 > 0.0, tl.where(R__65 < tl.load(sc_ptr + 6).to(dtype__26), 1.0, 0.0), 1.0).to(dtype__26)
-            keep__69 = keep__67
+            keep__68 = tl.where(per__26 > 0.0, tl.where(R__66 < tl.load(sc_ptr + 6).to(dtype__27), 1.0, 0.0), 1.0).to(dtype__27)
+            keep__70 = keep__68
         else:
-            keep__68 = tl.load(keep_ptr + e__12, mask=m__5, other=0.0)
-            keep__69 = keep__68
-        (c0__70, c1__71, c2__72, c3__73, c4__74, c5__75) = _coulomb6(inv__66)
-        ae__76 = (tl.load(sc_ptr + 2) * per__25.to(tl.float64)).to(dtype__26)
-        (e0__77, e1__78, e2__79, e3__80, e4__81, e5__82) = _ewald6(R__65, inv__66, ae__76, inv_sqrt_pi__44)
-        u0__83 = s1__42 * c0__70 + (e0__77 - c0__70) * per__25
-        u1__84 = s1__42 * c1__71 + (e1__78 - c1__71) * per__25
-        u2__85 = s1__42 * c2__72 + (e2__79 - c2__72) * per__25
-        u3__86 = s1__42 * c3__73 + (e3__80 - c3__73) * per__25
-        u4__87 = s1__42 * c4__74 + (e4__81 - c4__74) * per__25
-        _h__88 = _energy(qi__45 * qk__46 * u0__83, dix__47, diy__48, diz__49, qixx__53, qixy__54, qixz__55, qiyy__56, qiyz__57, qizz__58, dkx__50, dky__51, dkz__52, qkxx__59, qkxy__60, qkxz__61, qkyy__62, qkyz__63, qkzz__64, rx__22, ry__23, rz__24, qk__46 * u1__84, qk__46 * u2__85, qi__45 * u1__84, qi__45 * u2__85, u1__84, u2__85, u3__86, u4__87)
-        e_mp__89 = _h__88 * keep__69 * coulomb__43.to(dtype__26)
+            keep__69 = tl.load(keep_ptr + e__13, mask=m__6, other=0.0)
+            keep__70 = keep__69
+        c0__71, c1__72, c2__73, c3__74, c4__75, c5__76 = _coulomb6(inv__67)
+        ae__77 = (tl.load(sc_ptr + 2) * per__26.to(wide__1)).to(dtype__27)
+        e0__78, e1__79, e2__80, e3__81, e4__82, e5__83 = _ewald6(R__66, inv__67, ae__77, inv_sqrt_pi__45)
+        u0__84 = s1__43 * c0__71 + (e0__78 - c0__71) * per__26
+        u1__85 = s1__43 * c1__72 + (e1__79 - c1__72) * per__26
+        u2__86 = s1__43 * c2__73 + (e2__80 - c2__73) * per__26
+        u3__87 = s1__43 * c3__74 + (e3__81 - c3__74) * per__26
+        u4__88 = s1__43 * c4__75 + (e4__82 - c4__75) * per__26
+        _h__89 = _energy(qi__46 * qk__47 * u0__84, dix__48, diy__49, diz__50, qixx__54, qixy__55, qixz__56, qiyy__57, qiyz__58, qizz__59, dkx__51, dky__52, dkz__53, qkxx__60, qkxy__61, qkxz__62, qkyy__63, qkyz__64, qkzz__65, rx__23, ry__24, rz__25, qk__47 * u1__85, qk__47 * u2__86, qi__46 * u1__85, qi__46 * u2__86, u1__85, u2__86, u3__87, u4__88)
+        e_mp__90 = _h__89 * keep__70 * coulomb__44.to(dtype__27)
         if WRITE_PAIRS:
             pass
         pass
         pass
         if POLAR:
-            R64__90 = R__65.to(tl.float64)
-            _h__91 = tl.load(par_ptr + i__15 * NP + 2, mask=m__5, other=0.0)
-            _h__91_b = _h__91 * 0.0
-            _h__92 = tl.load(par_ptr + k__16 * NP + 2, mask=m__5, other=0.0)
+            R64__91 = R__66.to(wide__1)
+            _h__92 = tl.load(par_ptr + i__16 * NP + 2, mask=m__6, other=0.0)
             _h__92_b = _h__92 * 0.0
-            _h__93 = tl.load(par_ptr + i__15 * NP + 3, mask=m__5, other=0.0)
+            _h__93 = tl.load(par_ptr + k__17 * NP + 2, mask=m__6, other=0.0)
             _h__93_b = _h__93 * 0.0
-            _h__94 = tl.load(par_ptr + k__16 * NP + 3, mask=m__5, other=0.0)
+            _h__94 = tl.load(par_ptr + i__16 * NP + 3, mask=m__6, other=0.0)
             _h__94_b = _h__94 * 0.0
-            (l3__95, l5__96, l7__97, l9__98) = _thole(R64__90, _h__91.to(tl.float64), _h__92.to(tl.float64), _h__93.to(tl.float64), _h__94.to(tl.float64), sc_ptr)
-            l3__95_b = l3__95 * 0.0
-            l5__96_b = l5__96 * 0.0
-            l7__97_b = l7__97 * 0.0
-            l9__98_b = l9__98 * 0.0
-            t1__99 = l3__95.to(dtype__26) * c1__71
-            t1__99_b = t1__99 * 0.0
-            t2__100 = l5__96.to(dtype__26) * c2__72
-            t2__100_b = t2__100 * 0.0
-            t3__101 = l7__97.to(dtype__26) * c3__73
-            t3__101_b = t3__101 * 0.0
-            (fkx__102, fky__103, fkz__104) = _field(qi__45 * t1__99, dix__47, diy__48, diz__49, qixx__53, qixy__54, qixz__55, qiyy__56, qiyz__57, qizz__58, rx__22, ry__23, rz__24, t1__99, t2__100, t3__101, -1.0)
-            fkx__102_b = fkx__102 * 0.0
-            fky__103_b = fky__103 * 0.0
-            fkz__104_b = fkz__104 * 0.0
-            (fix__105, fiy__106, fiz__107) = _field(qk__46 * t1__99, dkx__50, dky__51, dkz__52, qkxx__59, qkxy__60, qkxz__61, qkyy__62, qkyz__63, qkzz__64, rx__22, ry__23, rz__24, t1__99, t2__100, t3__101, 1.0)
-            fix__105_b = fix__105 * 0.0
-            fiy__106_b = fiy__106 * 0.0
-            fiz__107_b = fiz__107 * 0.0
-            ap__108 = (tl.load(sc_ptr + 3) * per__25.to(tl.float64)).to(dtype__26)
-            (p0__109, p1__110, p2__111, p3__112, p4__113, p5__114) = _ewald6(R__65, inv__66, ap__108, inv_sqrt_pi__44)
-            v1__115 = (p1__110 - c1__71) * keep__69 * per__25
-            v2__116 = (p2__111 - c2__72) * keep__69 * per__25
-            v3__117 = (p3__112 - c3__73) * keep__69 * per__25
-            (ewkx__118, ewky__119, ewkz__120) = _field(qi__45 * v1__115, dix__47, diy__48, diz__49, qixx__53, qixy__54, qixz__55, qiyy__56, qiyz__57, qizz__58, rx__22, ry__23, rz__24, v1__115, v2__116, v3__117, -1.0)
-            (ewix__121, ewiy__122, ewiz__123) = _field(qk__46 * v1__115, dkx__50, dky__51, dkz__52, qkxx__59, qkxy__60, qkxz__61, qkyy__62, qkyz__63, qkzz__64, rx__22, ry__23, rz__24, v1__115, v2__116, v3__117, 1.0)
-            sd__124 = tl.load(s_ptr + e__12 * 8 + 6, mask=m__5, other=0.0) * keep__69
-            sp__125 = tl.load(s_ptr + e__12 * 8 + 2, mask=m__5, other=0.0) * keep__69
+            _h__95 = tl.load(par_ptr + k__17 * NP + 3, mask=m__6, other=0.0)
+            _h__95_b = _h__95 * 0.0
+            l3__96, l5__97, l7__98, l9__99 = _thole(R64__91, _h__92.to(wide__1), _h__93.to(wide__1), _h__94.to(wide__1), _h__95.to(wide__1), sc_ptr)
+            l3__96_b = l3__96 * 0.0
+            l5__97_b = l5__97 * 0.0
+            l7__98_b = l7__98 * 0.0
+            l9__99_b = l9__99 * 0.0
+            t1__100 = l3__96.to(dtype__27) * c1__72
+            t1__100_b = t1__100 * 0.0
+            t2__101 = l5__97.to(dtype__27) * c2__73
+            t2__101_b = t2__101 * 0.0
+            t3__102 = l7__98.to(dtype__27) * c3__74
+            t3__102_b = t3__102 * 0.0
+            fkx__103, fky__104, fkz__105 = _field(qi__46 * t1__100, dix__48, diy__49, diz__50, qixx__54, qixy__55, qixz__56, qiyy__57, qiyz__58, qizz__59, rx__23, ry__24, rz__25, t1__100, t2__101, t3__102, -1.0)
+            fkx__103_b = fkx__103 * 0.0
+            fky__104_b = fky__104 * 0.0
+            fkz__105_b = fkz__105 * 0.0
+            fix__106, fiy__107, fiz__108 = _field(qk__47 * t1__100, dkx__51, dky__52, dkz__53, qkxx__60, qkxy__61, qkxz__62, qkyy__63, qkyz__64, qkzz__65, rx__23, ry__24, rz__25, t1__100, t2__101, t3__102, 1.0)
+            fix__106_b = fix__106 * 0.0
+            fiy__107_b = fiy__107 * 0.0
+            fiz__108_b = fiz__108 * 0.0
+            ap__109 = (tl.load(sc_ptr + 3) * per__26.to(wide__1)).to(dtype__27)
+            p0__110, p1__111, p2__112, p3__113, p4__114, p5__115 = _ewald6(R__66, inv__67, ap__109, inv_sqrt_pi__45)
+            v1__116 = (p1__111 - c1__72) * keep__70 * per__26
+            v2__117 = (p2__112 - c2__73) * keep__70 * per__26
+            v3__118 = (p3__113 - c3__74) * keep__70 * per__26
+            ewkx__119, ewky__120, ewkz__121 = _field(qi__46 * v1__116, dix__48, diy__49, diz__50, qixx__54, qixy__55, qixz__56, qiyy__57, qiyz__58, qizz__59, rx__23, ry__24, rz__25, v1__116, v2__117, v3__118, -1.0)
+            ewix__122, ewiy__123, ewiz__124 = _field(qk__47 * v1__116, dkx__51, dky__52, dkz__53, qkxx__60, qkxy__61, qkxz__62, qkyy__63, qkyz__64, qkzz__65, rx__23, ry__24, rz__25, v1__116, v2__117, v3__118, 1.0)
+            sd__125 = tl.load(s_ptr + e__13 * 8 + 6, mask=m__6, other=0.0) * keep__70
+            sp__126 = tl.load(s_ptr + e__13 * 8 + 2, mask=m__6, other=0.0) * keep__70
             pass
             pass
             pass
@@ -9273,86 +9281,86 @@ def _amoeba_forward_r(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_pt
             pass
             pass
             pass
-            us__126 = tl.load(s_ptr + e__12 * 8 + 7, mask=m__5, other=0.0) * tl.load(s_ptr + e__12 * 8 + 3, mask=m__5, other=0.0)
+            us__127 = tl.load(s_ptr + e__13 * 8 + 7, mask=m__6, other=0.0) * tl.load(s_ptr + e__13 * 8 + 3, mask=m__6, other=0.0)
             pass
             pass
     if GROUP != 2:
         if POLAR:
-            _cot__127 = tl.load(gdu_ptr + e__12 * 2 + 1, mask=m__5, other=0.0)
-            t2__100_b = t2__100_b + (_cot__127 * us__126 * keep__69).to(t2__100.dtype)
-            _cot__128 = tl.load(gdu_ptr + e__12 * 2, mask=m__5, other=0.0)
-            t1__99_b = t1__99_b + (_cot__128 * us__126 * keep__69).to(t1__99.dtype)
-            _cot__129 = tl.load(gfp_ptr + 2 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fiz__107_b = fiz__107_b + (_cot__129 * sp__125).to(acc__1).to(fiz__107.dtype)
-            _cot__130 = tl.load(gfp_ptr + 1 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fiy__106_b = fiy__106_b + (_cot__130 * sp__125).to(acc__1).to(fiy__106.dtype)
-            _cot__131 = tl.load(gfp_ptr + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fix__105_b = fix__105_b + (_cot__131 * sp__125).to(acc__1).to(fix__105.dtype)
-            _cot__132 = tl.load(gfp_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-            fkz__104_b = fkz__104_b + (_cot__132 * sp__125).to(acc__1).to(fkz__104.dtype)
-            _cot__133 = tl.load(gfp_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-            fky__103_b = fky__103_b + (_cot__133 * sp__125).to(acc__1).to(fky__103.dtype)
-            _cot__134 = tl.load(gfp_ptr + k__16 * 3, mask=m__5, other=0.0)
-            fkx__102_b = fkx__102_b + (_cot__134 * sp__125).to(acc__1).to(fkx__102.dtype)
-            _cot__135 = tl.load(gfd_ptr + 2 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fiz__107_b = fiz__107_b + (_cot__135 * sd__124).to(acc__1).to(fiz__107.dtype)
-            _cot__136 = tl.load(gfd_ptr + 1 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fiy__106_b = fiy__106_b + (_cot__136 * sd__124).to(acc__1).to(fiy__106.dtype)
-            _cot__137 = tl.load(gfd_ptr + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fix__105_b = fix__105_b + (_cot__137 * sd__124).to(acc__1).to(fix__105.dtype)
-            _cot__138 = tl.load(gfd_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-            fkz__104_b = fkz__104_b + (_cot__138 * sd__124).to(acc__1).to(fkz__104.dtype)
-            _cot__139 = tl.load(gfd_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-            fky__103_b = fky__103_b + (_cot__139 * sd__124).to(acc__1).to(fky__103.dtype)
-            _cot__140 = tl.load(gfd_ptr + k__16 * 3, mask=m__5, other=0.0)
-            fkx__102_b = fkx__102_b + (_cot__140 * sd__124).to(acc__1).to(fkx__102.dtype)
-            (_adj__141, _adj__142, _adj__143, _adj__144) = _field_r_10000000000001110(qk__46 * t1__99, dkx__50, dky__51, dkz__52, qkxx__59, qkxy__60, qkxz__61, qkyy__62, qkyz__63, qkzz__64, rx__22, ry__23, rz__24, t1__99, t2__100, t3__101, 1.0, fix__105_b, fiy__106_b, fiz__107_b)
-            t1__99_b = t1__99_b + (qk__46 * _adj__141).to(t1__99.dtype)
-            t1__99_b = t1__99_b + _adj__142.to(t1__99.dtype)
-            t2__100_b = t2__100_b + _adj__143.to(t2__100.dtype)
-            t3__101_b = t3__101_b + _adj__144.to(t3__101.dtype)
-            (_adj__145, _adj__146, _adj__147, _adj__148) = _field_r_10000000000001110(qi__45 * t1__99, dix__47, diy__48, diz__49, qixx__53, qixy__54, qixz__55, qiyy__56, qiyz__57, qizz__58, rx__22, ry__23, rz__24, t1__99, t2__100, t3__101, -1.0, fkx__102_b, fky__103_b, fkz__104_b)
-            t1__99_b = t1__99_b + (qi__45 * _adj__145).to(t1__99.dtype)
-            t1__99_b = t1__99_b + _adj__146.to(t1__99.dtype)
-            t2__100_b = t2__100_b + _adj__147.to(t2__100.dtype)
-            t3__101_b = t3__101_b + _adj__148.to(t3__101.dtype)
-            l7__97_b = l7__97_b + (t3__101_b.to(dtype__26) * c3__73).to(l7__97.dtype)
-            l5__96_b = l5__96_b + (t2__100_b.to(dtype__26) * c2__72).to(l5__96.dtype)
-            l3__95_b = l3__95_b + (t1__99_b.to(dtype__26) * c1__71).to(l3__95.dtype)
-            (_adj__149, _adj__150, _adj__151, _adj__152) = _thole_r_011110(R64__90, _h__91.to(tl.float64), _h__92.to(tl.float64), _h__93.to(tl.float64), _h__94.to(tl.float64), sc_ptr, l3__95_b, l5__96_b, l7__97_b, l9__98_b)
-            _h__91_b = _h__91_b + _adj__149.to(tl.float64).to(_h__91.dtype)
-            _h__92_b = _h__92_b + _adj__150.to(tl.float64).to(_h__92.dtype)
-            _h__93_b = _h__93_b + _adj__151.to(tl.float64).to(_h__93.dtype)
-            _h__94_b = _h__94_b + _adj__152.to(tl.float64).to(_h__94.dtype)
-            tl.atomic_add(par_ptr_g + k__16 * NP + 3, _h__94_b, mask=m__5, sem='relaxed')
-            tl.atomic_add(par_ptr_g + i__15 * NP + 3, _h__93_b, mask=m__5, sem='relaxed')
-            tl.atomic_add(par_ptr_g + k__16 * NP + 2, _h__92_b, mask=m__5, sem='relaxed')
-            tl.atomic_add(par_ptr_g + i__15 * NP + 2, _h__91_b, mask=m__5, sem='relaxed')
+            _cot__128 = tl.load(gdu_ptr + e__13 * 2 + 1, mask=m__6, other=0.0)
+            t2__101_b = t2__101_b + (_cot__128 * us__127 * keep__70).to(t2__101.dtype)
+            _cot__129 = tl.load(gdu_ptr + e__13 * 2, mask=m__6, other=0.0)
+            t1__100_b = t1__100_b + (_cot__129 * us__127 * keep__70).to(t1__100.dtype)
+            _cot__130 = tl.load(gfp_ptr + 2 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fiz__108_b = fiz__108_b + (_cot__130 * sp__126).to(acc__2).to(fiz__108.dtype)
+            _cot__131 = tl.load(gfp_ptr + 1 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fiy__107_b = fiy__107_b + (_cot__131 * sp__126).to(acc__2).to(fiy__107.dtype)
+            _cot__132 = tl.load(gfp_ptr + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fix__106_b = fix__106_b + (_cot__132 * sp__126).to(acc__2).to(fix__106.dtype)
+            _cot__133 = tl.load(gfp_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+            fkz__105_b = fkz__105_b + (_cot__133 * sp__126).to(acc__2).to(fkz__105.dtype)
+            _cot__134 = tl.load(gfp_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+            fky__104_b = fky__104_b + (_cot__134 * sp__126).to(acc__2).to(fky__104.dtype)
+            _cot__135 = tl.load(gfp_ptr + k__17 * 3, mask=m__6, other=0.0)
+            fkx__103_b = fkx__103_b + (_cot__135 * sp__126).to(acc__2).to(fkx__103.dtype)
+            _cot__136 = tl.load(gfd_ptr + 2 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fiz__108_b = fiz__108_b + (_cot__136 * sd__125).to(acc__2).to(fiz__108.dtype)
+            _cot__137 = tl.load(gfd_ptr + 1 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fiy__107_b = fiy__107_b + (_cot__137 * sd__125).to(acc__2).to(fiy__107.dtype)
+            _cot__138 = tl.load(gfd_ptr + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fix__106_b = fix__106_b + (_cot__138 * sd__125).to(acc__2).to(fix__106.dtype)
+            _cot__139 = tl.load(gfd_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+            fkz__105_b = fkz__105_b + (_cot__139 * sd__125).to(acc__2).to(fkz__105.dtype)
+            _cot__140 = tl.load(gfd_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+            fky__104_b = fky__104_b + (_cot__140 * sd__125).to(acc__2).to(fky__104.dtype)
+            _cot__141 = tl.load(gfd_ptr + k__17 * 3, mask=m__6, other=0.0)
+            fkx__103_b = fkx__103_b + (_cot__141 * sd__125).to(acc__2).to(fkx__103.dtype)
+            _adj__142, _adj__143, _adj__144, _adj__145 = _field_r_10000000000001110(qk__47 * t1__100, dkx__51, dky__52, dkz__53, qkxx__60, qkxy__61, qkxz__62, qkyy__63, qkyz__64, qkzz__65, rx__23, ry__24, rz__25, t1__100, t2__101, t3__102, 1.0, fix__106_b, fiy__107_b, fiz__108_b)
+            t1__100_b = t1__100_b + (qk__47 * _adj__142).to(t1__100.dtype)
+            t1__100_b = t1__100_b + _adj__143.to(t1__100.dtype)
+            t2__101_b = t2__101_b + _adj__144.to(t2__101.dtype)
+            t3__102_b = t3__102_b + _adj__145.to(t3__102.dtype)
+            _adj__146, _adj__147, _adj__148, _adj__149 = _field_r_10000000000001110(qi__46 * t1__100, dix__48, diy__49, diz__50, qixx__54, qixy__55, qixz__56, qiyy__57, qiyz__58, qizz__59, rx__23, ry__24, rz__25, t1__100, t2__101, t3__102, -1.0, fkx__103_b, fky__104_b, fkz__105_b)
+            t1__100_b = t1__100_b + (qi__46 * _adj__146).to(t1__100.dtype)
+            t1__100_b = t1__100_b + _adj__147.to(t1__100.dtype)
+            t2__101_b = t2__101_b + _adj__148.to(t2__101.dtype)
+            t3__102_b = t3__102_b + _adj__149.to(t3__102.dtype)
+            l7__98_b = l7__98_b + (t3__102_b.to(dtype__27) * c3__74).to(l7__98.dtype)
+            l5__97_b = l5__97_b + (t2__101_b.to(dtype__27) * c2__73).to(l5__97.dtype)
+            l3__96_b = l3__96_b + (t1__100_b.to(dtype__27) * c1__72).to(l3__96.dtype)
+            _adj__150, _adj__151, _adj__152, _adj__153 = _thole_r_011110(R64__91, _h__92.to(wide__1), _h__93.to(wide__1), _h__94.to(wide__1), _h__95.to(wide__1), sc_ptr, l3__96_b, l5__97_b, l7__98_b, l9__99_b)
+            _h__92_b = _h__92_b + _adj__150.to(wide__1).to(_h__92.dtype)
+            _h__93_b = _h__93_b + _adj__151.to(wide__1).to(_h__93.dtype)
+            _h__94_b = _h__94_b + _adj__152.to(wide__1).to(_h__94.dtype)
+            _h__95_b = _h__95_b + _adj__153.to(wide__1).to(_h__95.dtype)
+            tl.atomic_add(par_ptr_g + k__17 * NP + 3, _h__95_b, mask=m__6, sem='relaxed')
+            tl.atomic_add(par_ptr_g + i__16 * NP + 3, _h__94_b, mask=m__6, sem='relaxed')
+            tl.atomic_add(par_ptr_g + k__17 * NP + 2, _h__93_b, mask=m__6, sem='relaxed')
+            tl.atomic_add(par_ptr_g + i__16 * NP + 2, _h__92_b, mask=m__6, sem='relaxed')
     if GROUP != 1:
-        _cot__153 = tl.load(ge_ptr + k__16 * 2 + 1, mask=m__5, other=0.0)
-        e_vdw__41_b = e_vdw__41_b + (0.5 * _cot__153).to(acc__1).to(e_vdw__41.dtype)
-        _cot__154 = tl.load(ge_ptr + 1 + i__15 * 2, mask=same__19 | tail__20 | rest__21, other=0.0)
-        e_vdw__41_b = e_vdw__41_b + (0.5 * _cot__154).to(acc__1).to(e_vdw__41.dtype)
-        e_vdw__40_b = e_vdw__40_b + e_vdw__41_b.to(dtype__26).to(e_vdw__40.dtype)
+        _cot__154 = tl.load(ge_ptr + k__17 * 2 + 1, mask=m__6, other=0.0)
+        e_vdw__42_b = e_vdw__42_b + (0.5 * _cot__154).to(acc__2).to(e_vdw__42.dtype)
+        _cot__155 = tl.load(ge_ptr + 1 + i__16 * 2, mask=same__20 | tail__21 | rest__22, other=0.0)
+        e_vdw__42_b = e_vdw__42_b + (0.5 * _cot__155).to(acc__2).to(e_vdw__42.dtype)
+        e_vdw__41_b = e_vdw__41_b + e_vdw__42_b.to(dtype__27).to(e_vdw__41.dtype)
         if SW_VDW > 0:
-            e_vdw__39_b = e_vdw__39_b + e_vdw__40_b.to(e_vdw__39.dtype)
-            e_vdw__35_b = e_vdw__35_b + (e_vdw__39_b * sw__38).to(e_vdw__35.dtype)
-            sw__38_b = sw__38_b + (e_vdw__35 * e_vdw__39_b).to(sw__38.dtype)
+            e_vdw__40_b = e_vdw__40_b + e_vdw__41_b.to(e_vdw__40.dtype)
+            e_vdw__36_b = e_vdw__36_b + (e_vdw__40_b * sw__39).to(e_vdw__36.dtype)
+            sw__39_b = sw__39_b + (e_vdw__36 * e_vdw__40_b).to(sw__39.dtype)
             if SW_VDW == 1:
-                sw__37_b = sw__37_b + sw__38_b.to(sw__37.dtype)
-                sw__36_b = sw__36_b + tl.where(per__25 > 0.0, sw__37_b, 0.0).to(sw__36.dtype)
+                sw__38_b = sw__38_b + sw__39_b.to(sw__38.dtype)
+                sw__37_b = sw__37_b + tl.where(per__26 > 0.0, sw__38_b, 0.0).to(sw__37.dtype)
             else:
-                sw__36_b = sw__36_b + sw__38_b.to(sw__36.dtype)
-            _adj__155 = _switch_r_100(rv__30, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), sw__36_b)
-            rv__30_b = rv__30_b + _adj__155.to(rv__30.dtype)
+                sw__37_b = sw__37_b + sw__39_b.to(sw__37.dtype)
+            _adj__156 = _switch_r_100(rv__31, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), sw__37_b)
+            rv__31_b = rv__31_b + _adj__156.to(rv__31.dtype)
         else:
-            e_vdw__35_b = e_vdw__35_b + e_vdw__40_b.to(e_vdw__35.dtype)
-        e_vdw__33_b = e_vdw__33_b + (e_vdw__35_b * tl.load(s_ptr + e__12 * 8, mask=m__5, other=0.0).to(tl.float64)).to(e_vdw__33.dtype)
-        (_adj__156, _adj__157, _adj__158) = _halgren_r_11100(rv__30, rmin__31, eps__32, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8), e_vdw__33_b, de_vdw__34_b)
-        rv__30_b = rv__30_b + _adj__156.to(rv__30.dtype)
-        rmin__31_b = rmin__31_b + _adj__157.to(rmin__31.dtype)
-        eps__32_b = eps__32_b + _adj__158.to(eps__32.dtype)
-        _vdw_pair_r_00200000000(r_ptr, off_ptr, par_ptr, sc_ptr, e__12, i__15, k__16, m__5, NP, RADIUS, EPSILON, par_ptr_g, vx__27_b, vy__28_b, vz__29_b, rv__30_b, rmin__31_b, eps__32_b)
+            e_vdw__36_b = e_vdw__36_b + e_vdw__41_b.to(e_vdw__36.dtype)
+        e_vdw__34_b = e_vdw__34_b + (e_vdw__36_b * tl.load(s_ptr + e__13 * 8, mask=m__6, other=0.0).to(wide__1)).to(e_vdw__34.dtype)
+        _adj__157, _adj__158, _adj__159 = _halgren_r_11100(rv__31, rmin__32, eps__33, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8), e_vdw__34_b, de_vdw__35_b)
+        rv__31_b = rv__31_b + _adj__157.to(rv__31.dtype)
+        rmin__32_b = rmin__32_b + _adj__158.to(rmin__32.dtype)
+        eps__33_b = eps__33_b + _adj__159.to(eps__33.dtype)
+        _vdw_pair_r_00200000000(r_ptr, off_ptr, par_ptr, sc_ptr, e__13, i__16, k__17, m__6, NP, RADIUS, EPSILON, par_ptr_g, vx__28_b, vy__29_b, vz__30_b, rv__31_b, rmin__32_b, eps__33_b)
 
 
 @triton.jit
@@ -10909,14 +10917,14 @@ def overlap_deficit3_r_00011_t_011000110(c_ptr, R, inv, zi, zk, out0_b, out1_b, 
     zk_closed__3 = tl.where(near__1, 1.5 * zi + 1.0, zk)
     zk_closed__3_b = zk_closed__3 * 0.0
     zk_closed__3_b_t = zk_closed__3_b * 0.0
-    (s0__4, s1__5, s2__6, s3__7, s0__4_t, s1__5_t, s2__6_t, s3__7_t) = overlap_deficit_series3_t_01100(c_ptr, R, inv, zi, zk_series__2, R_t, inv_t)
+    s0__4, s1__5, s2__6, s3__7, s0__4_t, s1__5_t, s2__6_t, s3__7_t = overlap_deficit_series3_t_01100(c_ptr, R, inv, zi, zk_series__2, R_t, inv_t)
     s0__4_b = s0__4 * 0.0
     s1__5_b = s1__5 * 0.0
     s1__5_b_t = s1__5_b * 0.0
     s2__6_b = s2__6 * 0.0
     s2__6_b_t = s2__6_b * 0.0
     s3__7_b = s3__7 * 0.0
-    (c0__8, c1__9, c2__10, c3__11, c0__8_t, c1__9_t, c2__10_t, c3__11_t) = overlap_deficit_closed3_t_01100(c_ptr, R, inv, zi, zk_closed__3, R_t, inv_t)
+    c0__8, c1__9, c2__10, c3__11, c0__8_t, c1__9_t, c2__10_t, c3__11_t = overlap_deficit_closed3_t_01100(c_ptr, R, inv, zi, zk_closed__3, R_t, inv_t)
     c0__8_b = c0__8 * 0.0
     c1__9_b = c1__9 * 0.0
     c1__9_b_t = c1__9_b * 0.0
@@ -10956,12 +10964,12 @@ def overlap_deficit3_r_00011_t_011000110(c_ptr, R, inv, zi, zk, out0_b, out1_b, 
     s1__5_b_t = s1__5_b_t + tl.where(near__1, d1__13_b_t, 0.0).to(s1__5.dtype)
     c0__8_b = c0__8_b + tl.where(near__1, 0.0, d0__12_b).to(c0__8.dtype)
     s0__4_b = s0__4_b + tl.where(near__1, d0__12_b, 0.0).to(s0__4.dtype)
-    (_adj__16, _adj__17, _adj__16_t, _adj__17_t) = overlap_deficit_closed3_r_00011_t_011000110(c_ptr, R, inv, zi, zk_closed__3, c0__8_b, c1__9_b, c2__10_b, c3__11_b, R_t, inv_t, c1__9_b_t, c2__10_b_t)
+    _adj__16, _adj__17, _adj__16_t, _adj__17_t = overlap_deficit_closed3_r_00011_t_011000110(c_ptr, R, inv, zi, zk_closed__3, c0__8_b, c1__9_b, c2__10_b, c3__11_b, R_t, inv_t, c1__9_b_t, c2__10_b_t)
     zi_b = zi_b + _adj__16.to(zi.dtype)
     zi_b_t = zi_b_t + _adj__16_t.to(zi.dtype)
     zk_closed__3_b = zk_closed__3_b + _adj__17.to(zk_closed__3.dtype)
     zk_closed__3_b_t = zk_closed__3_b_t + _adj__17_t.to(zk_closed__3.dtype)
-    (_adj__18, _adj__19, _adj__18_t, _adj__19_t) = overlap_deficit_series3_r_00011_t_011000110(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b, R_t, inv_t, s1__5_b_t, s2__6_b_t)
+    _adj__18, _adj__19, _adj__18_t, _adj__19_t = overlap_deficit_series3_r_00011_t_011000110(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b, R_t, inv_t, s1__5_b_t, s2__6_b_t)
     zi_b = zi_b + _adj__18.to(zi.dtype)
     zi_b_t = zi_b_t + _adj__18_t.to(zi.dtype)
     zk_series__2_b = zk_series__2_b + _adj__19.to(zk_series__2.dtype)
@@ -14519,7 +14527,7 @@ def squared_overlap5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk, out0_b, out1_b
     zk_closed__3 = tl.where(near__1, 1.5 * zi + 1.0, zk)
     zk_closed__3_b = zk_closed__3 * 0.0
     zk_closed__3_b_t = zk_closed__3_b * 0.0
-    (s0__4, s1__5, s2__6, s3__7, s4__8, s5__9, s0__4_t, s1__5_t, s2__6_t, s3__7_t, s4__8_t, s5__9_t) = squared_overlap_series5_t_01100(c_ptr, R, inv, zi, zk_series__2, R_t, inv_t)
+    s0__4, s1__5, s2__6, s3__7, s4__8, s5__9, s0__4_t, s1__5_t, s2__6_t, s3__7_t, s4__8_t, s5__9_t = squared_overlap_series5_t_01100(c_ptr, R, inv, zi, zk_series__2, R_t, inv_t)
     s0__4_b = s0__4 * 0.0
     s0__4_b_t = s0__4_b * 0.0
     s1__5_b = s1__5 * 0.0
@@ -14531,7 +14539,7 @@ def squared_overlap5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk, out0_b, out1_b
     s4__8_b = s4__8 * 0.0
     s4__8_b_t = s4__8_b * 0.0
     s5__9_b = s5__9 * 0.0
-    (c0__10, c1__11, c2__12, c3__13, c4__14, c5__15, c0__10_t, c1__11_t, c2__12_t, c3__13_t, c4__14_t, c5__15_t) = squared_overlap_closed5_t_01100(c_ptr, R, inv, zi, zk_closed__3, R_t, inv_t)
+    c0__10, c1__11, c2__12, c3__13, c4__14, c5__15, c0__10_t, c1__11_t, c2__12_t, c3__13_t, c4__14_t, c5__15_t = squared_overlap_closed5_t_01100(c_ptr, R, inv, zi, zk_closed__3, R_t, inv_t)
     c0__10_b = c0__10 * 0.0
     c0__10_b_t = c0__10_b * 0.0
     c1__11_b = c1__11 * 0.0
@@ -14600,12 +14608,12 @@ def squared_overlap5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk, out0_b, out1_b
     c0__10_b_t = c0__10_b_t + tl.where(near__1, 0.0, d0__16_b_t).to(c0__10.dtype)
     s0__4_b = s0__4_b + tl.where(near__1, d0__16_b, 0.0).to(s0__4.dtype)
     s0__4_b_t = s0__4_b_t + tl.where(near__1, d0__16_b_t, 0.0).to(s0__4.dtype)
-    (_adj__22, _adj__23, _adj__22_t, _adj__23_t) = squared_overlap_closed5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk_closed__3, c0__10_b, c1__11_b, c2__12_b, c3__13_b, c4__14_b, c5__15_b, R_t, inv_t, c0__10_b_t, c1__11_b_t, c2__12_b_t, c3__13_b_t, c4__14_b_t)
+    _adj__22, _adj__23, _adj__22_t, _adj__23_t = squared_overlap_closed5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk_closed__3, c0__10_b, c1__11_b, c2__12_b, c3__13_b, c4__14_b, c5__15_b, R_t, inv_t, c0__10_b_t, c1__11_b_t, c2__12_b_t, c3__13_b_t, c4__14_b_t)
     zi_b = zi_b + _adj__22.to(zi.dtype)
     zi_b_t = zi_b_t + _adj__22_t.to(zi.dtype)
     zk_closed__3_b = zk_closed__3_b + _adj__23.to(zk_closed__3.dtype)
     zk_closed__3_b_t = zk_closed__3_b_t + _adj__23_t.to(zk_closed__3.dtype)
-    (_adj__24, _adj__25, _adj__24_t, _adj__25_t) = squared_overlap_series5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b, s4__8_b, s5__9_b, R_t, inv_t, s0__4_b_t, s1__5_b_t, s2__6_b_t, s3__7_b_t, s4__8_b_t)
+    _adj__24, _adj__25, _adj__24_t, _adj__25_t = squared_overlap_series5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b, s4__8_b, s5__9_b, R_t, inv_t, s0__4_b_t, s1__5_b_t, s2__6_b_t, s3__7_b_t, s4__8_b_t)
     zi_b = zi_b + _adj__24.to(zi.dtype)
     zi_b_t = zi_b_t + _adj__24_t.to(zi.dtype)
     zk_series__2_b = zk_series__2_b + _adj__25.to(zk_series__2.dtype)
@@ -16916,7 +16924,7 @@ def overlap_deficit5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk, out0_b, out1_b
     zk_closed__3 = tl.where(near__1, 1.5 * zi + 1.0, zk)
     zk_closed__3_b = zk_closed__3 * 0.0
     zk_closed__3_b_t = zk_closed__3_b * 0.0
-    (s0__4, s1__5, s2__6, s3__7, s4__8, s5__9, s0__4_t, s1__5_t, s2__6_t, s3__7_t, s4__8_t, s5__9_t) = overlap_deficit_series5_t_01100(c_ptr, R, inv, zi, zk_series__2, R_t, inv_t)
+    s0__4, s1__5, s2__6, s3__7, s4__8, s5__9, s0__4_t, s1__5_t, s2__6_t, s3__7_t, s4__8_t, s5__9_t = overlap_deficit_series5_t_01100(c_ptr, R, inv, zi, zk_series__2, R_t, inv_t)
     s0__4_b = s0__4 * 0.0
     s0__4_b_t = s0__4_b * 0.0
     s1__5_b = s1__5 * 0.0
@@ -16928,7 +16936,7 @@ def overlap_deficit5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk, out0_b, out1_b
     s4__8_b = s4__8 * 0.0
     s4__8_b_t = s4__8_b * 0.0
     s5__9_b = s5__9 * 0.0
-    (c0__10, c1__11, c2__12, c3__13, c4__14, c5__15, c0__10_t, c1__11_t, c2__12_t, c3__13_t, c4__14_t, c5__15_t) = overlap_deficit_closed5_t_01100(c_ptr, R, inv, zi, zk_closed__3, R_t, inv_t)
+    c0__10, c1__11, c2__12, c3__13, c4__14, c5__15, c0__10_t, c1__11_t, c2__12_t, c3__13_t, c4__14_t, c5__15_t = overlap_deficit_closed5_t_01100(c_ptr, R, inv, zi, zk_closed__3, R_t, inv_t)
     c0__10_b = c0__10 * 0.0
     c0__10_b_t = c0__10_b * 0.0
     c1__11_b = c1__11 * 0.0
@@ -16997,12 +17005,12 @@ def overlap_deficit5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk, out0_b, out1_b
     c0__10_b_t = c0__10_b_t + tl.where(near__1, 0.0, d0__16_b_t).to(c0__10.dtype)
     s0__4_b = s0__4_b + tl.where(near__1, d0__16_b, 0.0).to(s0__4.dtype)
     s0__4_b_t = s0__4_b_t + tl.where(near__1, d0__16_b_t, 0.0).to(s0__4.dtype)
-    (_adj__22, _adj__23, _adj__22_t, _adj__23_t) = overlap_deficit_closed5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk_closed__3, c0__10_b, c1__11_b, c2__12_b, c3__13_b, c4__14_b, c5__15_b, R_t, inv_t, c0__10_b_t, c1__11_b_t, c2__12_b_t, c3__13_b_t, c4__14_b_t)
+    _adj__22, _adj__23, _adj__22_t, _adj__23_t = overlap_deficit_closed5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk_closed__3, c0__10_b, c1__11_b, c2__12_b, c3__13_b, c4__14_b, c5__15_b, R_t, inv_t, c0__10_b_t, c1__11_b_t, c2__12_b_t, c3__13_b_t, c4__14_b_t)
     zi_b = zi_b + _adj__22.to(zi.dtype)
     zi_b_t = zi_b_t + _adj__22_t.to(zi.dtype)
     zk_closed__3_b = zk_closed__3_b + _adj__23.to(zk_closed__3.dtype)
     zk_closed__3_b_t = zk_closed__3_b_t + _adj__23_t.to(zk_closed__3.dtype)
-    (_adj__24, _adj__25, _adj__24_t, _adj__25_t) = overlap_deficit_series5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b, s4__8_b, s5__9_b, R_t, inv_t, s0__4_b_t, s1__5_b_t, s2__6_b_t, s3__7_b_t, s4__8_b_t)
+    _adj__24, _adj__25, _adj__24_t, _adj__25_t = overlap_deficit_series5_r_00011_t_01100111110(c_ptr, R, inv, zi, zk_series__2, s0__4_b, s1__5_b, s2__6_b, s3__7_b, s4__8_b, s5__9_b, R_t, inv_t, s0__4_b_t, s1__5_b_t, s2__6_b_t, s3__7_b_t, s4__8_b_t)
     zi_b = zi_b + _adj__24.to(zi.dtype)
     zi_b_t = zi_b_t + _adj__24_t.to(zi.dtype)
     zk_series__2_b = zk_series__2_b + _adj__25.to(zk_series__2.dtype)
@@ -17307,502 +17315,503 @@ def core_valence_deficit4_r_00011_t_0110011110(c_ptr, R, inv, zi, zk, out0_b, ou
 @triton.jit
 def _pairs_forward_r_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_ptr, d_ptr, Q_ptr, par_ptr, c_ptr, sc_ptr, enode_ptr, epair_ptr, fd_ptr, fp_ptr, du_ptr, xp_ptr, n_ptr, sel_ptr, ge_ptr, gfd_ptr, gfp_ptr, gdu_ptr, gxp_ptr, par_ptr_g, r_ptr_t, q_ptr_t, d_ptr_t, Q_ptr_t, par_ptr_g_t, SELECT: tl.constexpr, KEEP_R: tl.constexpr, POLAR: tl.constexpr, EXPOL: tl.constexpr, WRITE_PAIRS: tl.constexpr, SW_REP: tl.constexpr, SW_CT: tl.constexpr, SW_DISP: tl.constexpr, NP: tl.constexpr, GROUP: tl.constexpr, MIXED: tl.constexpr, BLOCK: tl.constexpr):
     """Tangent of the kernel ``_pairs_forward_r``: tangents read and written through ``r_ptr_t``, ``q_ptr_t``, ``d_ptr_t``, ``Q_ptr_t``, ``par_ptr_g_t``."""
-    acc__1 = enode_ptr.dtype.element_ty
-    start__2 = tl.program_id(0) * BLOCK
-    n__3 = tl.load(n_ptr)
-    if start__2 >= n__3:
+    wide__1 = sc_ptr.dtype.element_ty
+    acc__2 = enode_ptr.dtype.element_ty
+    start__3 = tl.program_id(0) * BLOCK
+    n__4 = tl.load(n_ptr)
+    if start__3 >= n__4:
         return
-    lane__4 = (start__2 + tl.arange(0, BLOCK)).to(tl.int64)
-    m__5 = lane__4 < n__3
-    last__6 = tl.minimum(start__2 + BLOCK - 1, n__3 - 1)
+    lane__5 = (start__3 + tl.arange(0, BLOCK)).to(tl.int64)
+    m__6 = lane__5 < n__4
+    last__7 = tl.minimum(start__3 + BLOCK - 1, n__4 - 1)
     if SELECT:
-        e__7 = tl.load(sel_ptr + lane__4, mask=m__5, other=0)
-        first__8 = tl.load(sel_ptr + start__2)
-        last__9 = tl.load(sel_ptr + last__6)
-        e__12 = e__7
-        first__13 = first__8
-        last__14 = last__9
+        e__8 = tl.load(sel_ptr + lane__5, mask=m__6, other=0)
+        first__9 = tl.load(sel_ptr + start__3)
+        last__10 = tl.load(sel_ptr + last__7)
+        e__13 = e__8
+        first__14 = first__9
+        last__15 = last__10
     else:
-        e__10 = lane__4
-        first__11 = start__2
-        e__12 = e__10
-        first__13 = first__11
-        last__14 = last__6
-    i__15 = tl.load(i_ptr + e__12, mask=m__5, other=0)
-    k__16 = tl.load(k_ptr + e__12, mask=m__5, other=0)
-    i0__17 = tl.load(i_ptr + first__13)
-    i1__18 = tl.load(i_ptr + last__14)
-    same__19 = m__5 & (i__15 == i0__17)
-    tail__20 = m__5 & (i__15 == i1__18) & (i1__18 != i0__17)
-    rest__21 = m__5 & (i__15 != i0__17) & (i__15 != i1__18)
-    rx__22 = tl.load(r_ptr + e__12 * 3, mask=m__5, other=1.0)
-    rx__22_t = tl.load(r_ptr_t + e__12 * 3, mask=m__5, other=0.0)
-    ry__23 = tl.load(r_ptr + e__12 * 3 + 1, mask=m__5, other=0.0)
-    ry__23_t = tl.load(r_ptr_t + e__12 * 3 + 1, mask=m__5, other=0.0)
-    rz__24 = tl.load(r_ptr + e__12 * 3 + 2, mask=m__5, other=0.0)
-    rz__24_t = tl.load(r_ptr_t + e__12 * 3 + 2, mask=m__5, other=0.0)
-    s1__25 = tl.load(s_ptr + e__12 * 8 + 1, mask=m__5, other=0.0)
-    s2__26 = tl.load(s_ptr + e__12 * 8 + 2, mask=m__5, other=0.0)
-    s3__27 = tl.load(s_ptr + e__12 * 8 + 3, mask=m__5, other=0.0)
-    s4__28 = tl.load(s_ptr + e__12 * 8 + 4, mask=m__5, other=0.0)
-    s5__29 = tl.load(s_ptr + e__12 * 8 + 5, mask=m__5, other=0.0)
-    s6__30 = tl.load(s_ptr + e__12 * 8 + 6, mask=m__5, other=0.0)
-    s7__31 = tl.load(s_ptr + e__12 * 8 + 7, mask=m__5, other=0.0)
+        e__11 = lane__5
+        first__12 = start__3
+        e__13 = e__11
+        first__14 = first__12
+        last__15 = last__7
+    i__16 = tl.load(i_ptr + e__13, mask=m__6, other=0)
+    k__17 = tl.load(k_ptr + e__13, mask=m__6, other=0)
+    i0__18 = tl.load(i_ptr + first__14)
+    i1__19 = tl.load(i_ptr + last__15)
+    same__20 = m__6 & (i__16 == i0__18)
+    tail__21 = m__6 & (i__16 == i1__19) & (i1__19 != i0__18)
+    rest__22 = m__6 & (i__16 != i0__18) & (i__16 != i1__19)
+    rx__23 = tl.load(r_ptr + e__13 * 3, mask=m__6, other=1.0)
+    rx__23_t = tl.load(r_ptr_t + e__13 * 3, mask=m__6, other=0.0)
+    ry__24 = tl.load(r_ptr + e__13 * 3 + 1, mask=m__6, other=0.0)
+    ry__24_t = tl.load(r_ptr_t + e__13 * 3 + 1, mask=m__6, other=0.0)
+    rz__25 = tl.load(r_ptr + e__13 * 3 + 2, mask=m__6, other=0.0)
+    rz__25_t = tl.load(r_ptr_t + e__13 * 3 + 2, mask=m__6, other=0.0)
+    s1__26 = tl.load(s_ptr + e__13 * 8 + 1, mask=m__6, other=0.0)
+    s2__27 = tl.load(s_ptr + e__13 * 8 + 2, mask=m__6, other=0.0)
+    s3__28 = tl.load(s_ptr + e__13 * 8 + 3, mask=m__6, other=0.0)
+    s4__29 = tl.load(s_ptr + e__13 * 8 + 4, mask=m__6, other=0.0)
+    s5__30 = tl.load(s_ptr + e__13 * 8 + 5, mask=m__6, other=0.0)
+    s6__31 = tl.load(s_ptr + e__13 * 8 + 6, mask=m__6, other=0.0)
+    s7__32 = tl.load(s_ptr + e__13 * 8 + 7, mask=m__6, other=0.0)
     if not KEEP_R:
-        keep__32 = tl.load(keep_ptr + e__12, mask=m__5, other=0.0)
-        keep_d__33 = tl.load(keepd_ptr + e__12, mask=m__5, other=0.0)
-    per__34 = tl.load(per_ptr + e__12, mask=m__5, other=0.0)
-    coulomb__35 = tl.load(sc_ptr)
-    inv_sqrt_pi__36 = tl.load(sc_ptr + 1)
-    alpha_e__37 = tl.load(sc_ptr + 2)
-    alpha_p__38 = tl.load(sc_ptr + 3)
-    alpha_d__39 = tl.load(sc_ptr + 4)
-    qi__40 = tl.load(q_ptr + i__15, mask=m__5, other=0.0)
-    qi__40_t = tl.load(q_ptr_t + i__15, mask=m__5, other=0.0)
-    qk__41 = tl.load(q_ptr + k__16, mask=m__5, other=0.0)
-    qk__41_t = tl.load(q_ptr_t + k__16, mask=m__5, other=0.0)
-    dix__42 = tl.load(d_ptr + i__15 * 3, mask=m__5, other=0.0)
-    dix__42_t = tl.load(d_ptr_t + i__15 * 3, mask=m__5, other=0.0)
-    diy__43 = tl.load(d_ptr + i__15 * 3 + 1, mask=m__5, other=0.0)
-    diy__43_t = tl.load(d_ptr_t + i__15 * 3 + 1, mask=m__5, other=0.0)
-    diz__44 = tl.load(d_ptr + i__15 * 3 + 2, mask=m__5, other=0.0)
-    diz__44_t = tl.load(d_ptr_t + i__15 * 3 + 2, mask=m__5, other=0.0)
-    dkx__45 = tl.load(d_ptr + k__16 * 3, mask=m__5, other=0.0)
-    dkx__45_t = tl.load(d_ptr_t + k__16 * 3, mask=m__5, other=0.0)
-    dky__46 = tl.load(d_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-    dky__46_t = tl.load(d_ptr_t + k__16 * 3 + 1, mask=m__5, other=0.0)
-    dkz__47 = tl.load(d_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-    dkz__47_t = tl.load(d_ptr_t + k__16 * 3 + 2, mask=m__5, other=0.0)
-    qixx__48 = tl.load(Q_ptr + i__15 * 9, mask=m__5, other=0.0)
-    qixx__48_t = tl.load(Q_ptr_t + i__15 * 9, mask=m__5, other=0.0)
-    qixy__49 = tl.load(Q_ptr + i__15 * 9 + 1, mask=m__5, other=0.0)
-    qixy__49_t = tl.load(Q_ptr_t + i__15 * 9 + 1, mask=m__5, other=0.0)
-    qixz__50 = tl.load(Q_ptr + i__15 * 9 + 2, mask=m__5, other=0.0)
-    qixz__50_t = tl.load(Q_ptr_t + i__15 * 9 + 2, mask=m__5, other=0.0)
-    qiyy__51 = tl.load(Q_ptr + i__15 * 9 + 4, mask=m__5, other=0.0)
-    qiyy__51_t = tl.load(Q_ptr_t + i__15 * 9 + 4, mask=m__5, other=0.0)
-    qiyz__52 = tl.load(Q_ptr + i__15 * 9 + 5, mask=m__5, other=0.0)
-    qiyz__52_t = tl.load(Q_ptr_t + i__15 * 9 + 5, mask=m__5, other=0.0)
-    qizz__53 = tl.load(Q_ptr + i__15 * 9 + 8, mask=m__5, other=0.0)
-    qizz__53_t = tl.load(Q_ptr_t + i__15 * 9 + 8, mask=m__5, other=0.0)
-    qkxx__54 = tl.load(Q_ptr + k__16 * 9, mask=m__5, other=0.0)
-    qkxx__54_t = tl.load(Q_ptr_t + k__16 * 9, mask=m__5, other=0.0)
-    qkxy__55 = tl.load(Q_ptr + k__16 * 9 + 1, mask=m__5, other=0.0)
-    qkxy__55_t = tl.load(Q_ptr_t + k__16 * 9 + 1, mask=m__5, other=0.0)
-    qkxz__56 = tl.load(Q_ptr + k__16 * 9 + 2, mask=m__5, other=0.0)
-    qkxz__56_t = tl.load(Q_ptr_t + k__16 * 9 + 2, mask=m__5, other=0.0)
-    qkyy__57 = tl.load(Q_ptr + k__16 * 9 + 4, mask=m__5, other=0.0)
-    qkyy__57_t = tl.load(Q_ptr_t + k__16 * 9 + 4, mask=m__5, other=0.0)
-    qkyz__58 = tl.load(Q_ptr + k__16 * 9 + 5, mask=m__5, other=0.0)
-    qkyz__58_t = tl.load(Q_ptr_t + k__16 * 9 + 5, mask=m__5, other=0.0)
-    qkzz__59 = tl.load(Q_ptr + k__16 * 9 + 8, mask=m__5, other=0.0)
-    qkzz__59_t = tl.load(Q_ptr_t + k__16 * 9 + 8, mask=m__5, other=0.0)
-    pi__60 = par_ptr + i__15 * NP
-    pi__60_g = par_ptr_g + i__15 * NP
-    pi__60_g_t = par_ptr_g_t + i__15 * NP
-    pk__61 = par_ptr + k__16 * NP
-    pk__61_g = par_ptr_g + k__16 * NP
-    pk__61_g_t = par_ptr_g_t + k__16 * NP
-    core_i__62 = tl.load(pi__60, mask=m__5, other=0.0)
-    core_i__62_b = core_i__62 * 0.0
-    core_i__62_b_t = core_i__62_b * 0.0
-    core_k__63 = tl.load(pk__61, mask=m__5, other=0.0)
-    core_k__63_b = core_k__63 * 0.0
-    core_k__63_b_t = core_k__63_b * 0.0
-    zi__64 = tl.load(pi__60 + 1, mask=m__5, other=1.0)
-    zi__64_b = zi__64 * 0.0
-    zi__64_b_t = zi__64_b * 0.0
-    zk__65 = tl.load(pk__61 + 1, mask=m__5, other=2.0)
-    zk__65_b = zk__65 * 0.0
-    zk__65_b_t = zk__65_b * 0.0
-    R__66 = tl.sqrt((rx__22 * rx__22 + ry__23 * ry__23 + rz__24 * rz__24).to(tl.float64)).to(rx__22.dtype)
-    R__66_t = (0.5 * (rx__22_t * rx__22 + rx__22 * rx__22_t + (ry__23_t * ry__23 + ry__23 * ry__23_t) + (rz__24_t * rz__24 + rz__24 * rz__24_t)).to(tl.float64) / tl.sqrt((rx__22 * rx__22 + ry__23 * ry__23 + rz__24 * rz__24).to(tl.float64))).to(rx__22.dtype)
-    inv__67 = (1.0 / R__66.to(tl.float64)).to(rx__22.dtype)
-    inv__67_t = (-(1.0 / R__66.to(tl.float64) * R__66_t.to(tl.float64) / R__66.to(tl.float64))).to(rx__22.dtype)
+        keep__33 = tl.load(keep_ptr + e__13, mask=m__6, other=0.0)
+        keep_d__34 = tl.load(keepd_ptr + e__13, mask=m__6, other=0.0)
+    per__35 = tl.load(per_ptr + e__13, mask=m__6, other=0.0)
+    coulomb__36 = tl.load(sc_ptr)
+    inv_sqrt_pi__37 = tl.load(sc_ptr + 1)
+    alpha_e__38 = tl.load(sc_ptr + 2)
+    alpha_p__39 = tl.load(sc_ptr + 3)
+    alpha_d__40 = tl.load(sc_ptr + 4)
+    qi__41 = tl.load(q_ptr + i__16, mask=m__6, other=0.0)
+    qi__41_t = tl.load(q_ptr_t + i__16, mask=m__6, other=0.0)
+    qk__42 = tl.load(q_ptr + k__17, mask=m__6, other=0.0)
+    qk__42_t = tl.load(q_ptr_t + k__17, mask=m__6, other=0.0)
+    dix__43 = tl.load(d_ptr + i__16 * 3, mask=m__6, other=0.0)
+    dix__43_t = tl.load(d_ptr_t + i__16 * 3, mask=m__6, other=0.0)
+    diy__44 = tl.load(d_ptr + i__16 * 3 + 1, mask=m__6, other=0.0)
+    diy__44_t = tl.load(d_ptr_t + i__16 * 3 + 1, mask=m__6, other=0.0)
+    diz__45 = tl.load(d_ptr + i__16 * 3 + 2, mask=m__6, other=0.0)
+    diz__45_t = tl.load(d_ptr_t + i__16 * 3 + 2, mask=m__6, other=0.0)
+    dkx__46 = tl.load(d_ptr + k__17 * 3, mask=m__6, other=0.0)
+    dkx__46_t = tl.load(d_ptr_t + k__17 * 3, mask=m__6, other=0.0)
+    dky__47 = tl.load(d_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+    dky__47_t = tl.load(d_ptr_t + k__17 * 3 + 1, mask=m__6, other=0.0)
+    dkz__48 = tl.load(d_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+    dkz__48_t = tl.load(d_ptr_t + k__17 * 3 + 2, mask=m__6, other=0.0)
+    qixx__49 = tl.load(Q_ptr + i__16 * 9, mask=m__6, other=0.0)
+    qixx__49_t = tl.load(Q_ptr_t + i__16 * 9, mask=m__6, other=0.0)
+    qixy__50 = tl.load(Q_ptr + i__16 * 9 + 1, mask=m__6, other=0.0)
+    qixy__50_t = tl.load(Q_ptr_t + i__16 * 9 + 1, mask=m__6, other=0.0)
+    qixz__51 = tl.load(Q_ptr + i__16 * 9 + 2, mask=m__6, other=0.0)
+    qixz__51_t = tl.load(Q_ptr_t + i__16 * 9 + 2, mask=m__6, other=0.0)
+    qiyy__52 = tl.load(Q_ptr + i__16 * 9 + 4, mask=m__6, other=0.0)
+    qiyy__52_t = tl.load(Q_ptr_t + i__16 * 9 + 4, mask=m__6, other=0.0)
+    qiyz__53 = tl.load(Q_ptr + i__16 * 9 + 5, mask=m__6, other=0.0)
+    qiyz__53_t = tl.load(Q_ptr_t + i__16 * 9 + 5, mask=m__6, other=0.0)
+    qizz__54 = tl.load(Q_ptr + i__16 * 9 + 8, mask=m__6, other=0.0)
+    qizz__54_t = tl.load(Q_ptr_t + i__16 * 9 + 8, mask=m__6, other=0.0)
+    qkxx__55 = tl.load(Q_ptr + k__17 * 9, mask=m__6, other=0.0)
+    qkxx__55_t = tl.load(Q_ptr_t + k__17 * 9, mask=m__6, other=0.0)
+    qkxy__56 = tl.load(Q_ptr + k__17 * 9 + 1, mask=m__6, other=0.0)
+    qkxy__56_t = tl.load(Q_ptr_t + k__17 * 9 + 1, mask=m__6, other=0.0)
+    qkxz__57 = tl.load(Q_ptr + k__17 * 9 + 2, mask=m__6, other=0.0)
+    qkxz__57_t = tl.load(Q_ptr_t + k__17 * 9 + 2, mask=m__6, other=0.0)
+    qkyy__58 = tl.load(Q_ptr + k__17 * 9 + 4, mask=m__6, other=0.0)
+    qkyy__58_t = tl.load(Q_ptr_t + k__17 * 9 + 4, mask=m__6, other=0.0)
+    qkyz__59 = tl.load(Q_ptr + k__17 * 9 + 5, mask=m__6, other=0.0)
+    qkyz__59_t = tl.load(Q_ptr_t + k__17 * 9 + 5, mask=m__6, other=0.0)
+    qkzz__60 = tl.load(Q_ptr + k__17 * 9 + 8, mask=m__6, other=0.0)
+    qkzz__60_t = tl.load(Q_ptr_t + k__17 * 9 + 8, mask=m__6, other=0.0)
+    pi__61 = par_ptr + i__16 * NP
+    pi__61_g = par_ptr_g + i__16 * NP
+    pi__61_g_t = par_ptr_g_t + i__16 * NP
+    pk__62 = par_ptr + k__17 * NP
+    pk__62_g = par_ptr_g + k__17 * NP
+    pk__62_g_t = par_ptr_g_t + k__17 * NP
+    core_i__63 = tl.load(pi__61, mask=m__6, other=0.0)
+    core_i__63_b = core_i__63 * 0.0
+    core_i__63_b_t = core_i__63_b * 0.0
+    core_k__64 = tl.load(pk__62, mask=m__6, other=0.0)
+    core_k__64_b = core_k__64 * 0.0
+    core_k__64_b_t = core_k__64_b * 0.0
+    zi__65 = tl.load(pi__61 + 1, mask=m__6, other=1.0)
+    zi__65_b = zi__65 * 0.0
+    zi__65_b_t = zi__65_b * 0.0
+    zk__66 = tl.load(pk__62 + 1, mask=m__6, other=2.0)
+    zk__66_b = zk__66 * 0.0
+    zk__66_b_t = zk__66_b * 0.0
+    R__67 = tl.sqrt((rx__23 * rx__23 + ry__24 * ry__24 + rz__25 * rz__25).to(wide__1)).to(rx__23.dtype)
+    R__67_t = (0.5 * (rx__23_t * rx__23 + rx__23 * rx__23_t + (ry__24_t * ry__24 + ry__24 * ry__24_t) + (rz__25_t * rz__25 + rz__25 * rz__25_t)).to(wide__1) / tl.sqrt((rx__23 * rx__23 + ry__24 * ry__24 + rz__25 * rz__25).to(wide__1))).to(rx__23.dtype)
+    inv__68 = (1.0 / R__67.to(wide__1)).to(rx__23.dtype)
+    inv__68_t = (-(1.0 / R__67.to(wide__1) * R__67_t.to(wide__1) / R__67.to(wide__1))).to(rx__23.dtype)
     if KEEP_R:
-        keep__68 = tl.where(per__34 > 0.0, tl.where(R__66 < tl.load(sc_ptr + 12).to(R__66.dtype), 1.0, 0.0), 1.0).to(R__66.dtype)
-        keep_d__69 = tl.where(per__34 > 0.0, tl.where(R__66 < tl.load(sc_ptr + 13).to(R__66.dtype), 1.0, 0.0), 1.0).to(R__66.dtype)
-        keep__70 = keep__68
-        keep_d__71 = keep_d__69
+        keep__69 = tl.where(per__35 > 0.0, tl.where(R__67 < tl.load(sc_ptr + 12).to(R__67.dtype), 1.0, 0.0), 1.0).to(R__67.dtype)
+        keep_d__70 = tl.where(per__35 > 0.0, tl.where(R__67 < tl.load(sc_ptr + 13).to(R__67.dtype), 1.0, 0.0), 1.0).to(R__67.dtype)
+        keep__71 = keep__69
+        keep_d__72 = keep_d__70
     else:
-        keep__70 = keep__32
-        keep_d__71 = keep_d__33
+        keep__71 = keep__33
+        keep_d__72 = keep_d__34
     if MIXED:
-        R64__72 = R__66
-        R64__72_t = R__66_t
-        inv64__73 = inv__67
-        inv64__73_t = inv__67_t
-        zi64__74 = zi__64
-        zi64__74_b = zi64__74 * 0.0
-        zi64__74_b_t = zi64__74_b * 0.0
-        zk64__75 = zk__65
-        zk64__75_b = zk64__75 * 0.0
-        zk64__75_b_t = zk64__75_b * 0.0
-        R64__80 = R64__72
-        R64__80_t = R64__72_t
-        inv64__81 = inv64__73
-        inv64__81_t = inv64__73_t
-        zi64__82 = zi64__74
-        zi64__82_b = zi64__82 * 0.0
-        zi64__82_b_t = zi64__82_b * 0.0
-        zk64__83 = zk64__75
-        zk64__83_b = zk64__83 * 0.0
-        zk64__83_b_t = zk64__83_b * 0.0
+        R64__73 = R__67
+        R64__73_t = R__67_t
+        inv64__74 = inv__68
+        inv64__74_t = inv__68_t
+        zi64__75 = zi__65
+        zi64__75_b = zi64__75 * 0.0
+        zi64__75_b_t = zi64__75_b * 0.0
+        zk64__76 = zk__66
+        zk64__76_b = zk64__76 * 0.0
+        zk64__76_b_t = zk64__76_b * 0.0
+        R64__81 = R64__73
+        R64__81_t = R64__73_t
+        inv64__82 = inv64__74
+        inv64__82_t = inv64__74_t
+        zi64__83 = zi64__75
+        zi64__83_b = zi64__83 * 0.0
+        zi64__83_b_t = zi64__83_b * 0.0
+        zk64__84 = zk64__76
+        zk64__84_b = zk64__84 * 0.0
+        zk64__84_b_t = zk64__84_b * 0.0
     else:
-        R64__76 = R__66.to(tl.float64)
-        R64__76_t = R__66_t.to(tl.float64)
-        inv64__77 = 1.0 / R64__76
-        inv64__77_t = -(1.0 / R64__76 * R64__76_t / R64__76)
-        zi64__78 = zi__64.to(tl.float64)
-        zi64__78_b = zi64__78 * 0.0
-        zi64__78_b_t = zi64__78_b * 0.0
-        zk64__79 = zk__65.to(tl.float64)
-        zk64__79_b = zk64__79 * 0.0
-        zk64__79_b_t = zk64__79_b * 0.0
-        R64__80 = R64__76
-        R64__80_t = R64__76_t
-        inv64__81 = inv64__77
-        inv64__81_t = inv64__77_t
-        zi64__82 = zi64__78
-        zi64__82_b = zi64__82 * 0.0
-        zi64__82_b_t = zi64__82_b * 0.0
-        zk64__83 = zk64__79
-        zk64__83_b = zk64__83 * 0.0
-        zk64__83_b_t = zk64__83_b * 0.0
-    dtype__84 = rx__22.dtype
-    zero__85 = rx__22 * 0.0
-    val_i__86 = qi__40 - core_i__62
-    val_i__86_t = qi__40_t
-    val_i__86_b = val_i__86 * 0.0
-    val_i__86_b_t = val_i__86_b * 0.0
-    val_k__87 = qk__41 - core_k__63
-    val_k__87_t = qk__41_t
-    val_k__87_b = val_k__87 * 0.0
-    val_k__87_b_t = val_k__87_b * 0.0
-    ci__88 = core_i__62.to(R64__80.dtype)
-    ci__88_b = ci__88 * 0.0
-    ci__88_b_t = ci__88_b * 0.0
-    ck__89 = core_k__63.to(R64__80.dtype)
-    ck__89_b = ck__89 * 0.0
-    ck__89_b_t = ck__89_b * 0.0
-    vi64__90 = val_i__86.to(R64__80.dtype)
-    vi64__90_t = val_i__86_t.to(R64__80.dtype)
-    vi64__90_b = vi64__90 * 0.0
-    vi64__90_b_t = vi64__90_b * 0.0
-    vk64__91 = val_k__87.to(R64__80.dtype)
-    vk64__91_t = val_k__87_t.to(R64__80.dtype)
-    vk64__91_b = vk64__91 * 0.0
-    vk64__91_b_t = vk64__91_b * 0.0
+        R64__77 = R__67.to(wide__1)
+        R64__77_t = R__67_t.to(wide__1)
+        inv64__78 = 1.0 / R64__77
+        inv64__78_t = -(1.0 / R64__77 * R64__77_t / R64__77)
+        zi64__79 = zi__65.to(wide__1)
+        zi64__79_b = zi64__79 * 0.0
+        zi64__79_b_t = zi64__79_b * 0.0
+        zk64__80 = zk__66.to(wide__1)
+        zk64__80_b = zk64__80 * 0.0
+        zk64__80_b_t = zk64__80_b * 0.0
+        R64__81 = R64__77
+        R64__81_t = R64__77_t
+        inv64__82 = inv64__78
+        inv64__82_t = inv64__78_t
+        zi64__83 = zi64__79
+        zi64__83_b = zi64__83 * 0.0
+        zi64__83_b_t = zi64__83_b * 0.0
+        zk64__84 = zk64__80
+        zk64__84_b = zk64__84 * 0.0
+        zk64__84_b_t = zk64__84_b * 0.0
+    dtype__85 = rx__23.dtype
+    zero__86 = rx__23 * 0.0
+    val_i__87 = qi__41 - core_i__63
+    val_i__87_t = qi__41_t
+    val_i__87_b = val_i__87 * 0.0
+    val_i__87_b_t = val_i__87_b * 0.0
+    val_k__88 = qk__42 - core_k__64
+    val_k__88_t = qk__42_t
+    val_k__88_b = val_k__88 * 0.0
+    val_k__88_b_t = val_k__88_b * 0.0
+    ci__89 = core_i__63.to(R64__81.dtype)
+    ci__89_b = ci__89 * 0.0
+    ci__89_b_t = ci__89_b * 0.0
+    ck__90 = core_k__64.to(R64__81.dtype)
+    ck__90_b = ck__90 * 0.0
+    ck__90_b_t = ck__90_b * 0.0
+    vi64__91 = val_i__87.to(R64__81.dtype)
+    vi64__91_t = val_i__87_t.to(R64__81.dtype)
+    vi64__91_b = vi64__91 * 0.0
+    vi64__91_b_t = vi64__91_b * 0.0
+    vk64__92 = val_k__88.to(R64__81.dtype)
+    vk64__92_t = val_k__88_t.to(R64__81.dtype)
+    vk64__92_b = vk64__92 * 0.0
+    vk64__92_b_t = vk64__92_b * 0.0
     if GROUP != 2:
-        (c0__92, c1__93, c2__94, c3__95, c4__96, c5__97, c0__92_t, c1__93_t, c2__94_t, c3__95_t, c4__96_t, c5__97_t) = _coulomb6_t_1(inv__67, inv__67_t)
-        ae__98 = (alpha_e__37 * per__34.to(tl.float64)).to(dtype__84)
-        (e0__99, e1__100, e2__101, e3__102, e4__103, e5__104, e0__99_t, e1__100_t, e2__101_t, e3__102_t, e4__103_t, e5__104_t) = _ewald6_t_1100(R__66, inv__67, ae__98, inv_sqrt_pi__36.to(dtype__84), R__66_t, inv__67_t)
-        (ki0__105, ki1__106, ki2__107, ki3__108, ki4__109, ki0__105_t, ki1__106_t, ki2__107_t, ki3__108_t, ki4__109_t) = core_valence_deficit4_t_01100(c_ptr, R64__80, inv64__81, zk64__83, zi64__82, R64__80_t, inv64__81_t)
-        ki0__105_b = ki0__105 * 0.0
-        ki0__105_b_t = ki0__105_b * 0.0
-        ki1__106_b = ki1__106 * 0.0
-        ki1__106_b_t = ki1__106_b * 0.0
-        ki2__107_b = ki2__107 * 0.0
-        ki2__107_b_t = ki2__107_b * 0.0
-        ki3__108_b = ki3__108 * 0.0
-        ki3__108_b_t = ki3__108_b * 0.0
-        ki4__109_b = ki4__109 * 0.0
-        (ik0__110, ik1__111, ik2__112, ik3__113, ik4__114, ik0__110_t, ik1__111_t, ik2__112_t, ik3__113_t, ik4__114_t) = core_valence_deficit4_t_01100(c_ptr, R64__80, inv64__81, zi64__82, zk64__83, R64__80_t, inv64__81_t)
-        ik0__110_b = ik0__110 * 0.0
-        ik0__110_b_t = ik0__110_b * 0.0
-        ik1__111_b = ik1__111 * 0.0
-        ik1__111_b_t = ik1__111_b * 0.0
-        ik2__112_b = ik2__112 * 0.0
-        ik2__112_b_t = ik2__112_b * 0.0
-        ik3__113_b = ik3__113 * 0.0
-        ik3__113_b_t = ik3__113_b * 0.0
-        ik4__114_b = ik4__114 * 0.0
-        (ov0__115, ov1__116, ov2__117, ov3__118, ov4__119, ov5__120, ov0__115_t, ov1__116_t, ov2__117_t, ov3__118_t, ov4__119_t, ov5__120_t) = overlap_deficit5_t_01100(c_ptr, R64__80, inv64__81, zi64__82, zk64__83, R64__80_t, inv64__81_t)
-        ov0__115_b = ov0__115 * 0.0
-        ov0__115_b_t = ov0__115_b * 0.0
-        ov1__116_b = ov1__116 * 0.0
-        ov1__116_b_t = ov1__116_b * 0.0
-        ov2__117_b = ov2__117 * 0.0
-        ov2__117_b_t = ov2__117_b * 0.0
-        ov3__118_b = ov3__118 * 0.0
-        ov3__118_b_t = ov3__118_b * 0.0
-        ov4__119_b = ov4__119 * 0.0
-        ov4__119_b_t = ov4__119_b * 0.0
-        ov5__120_b = ov5__120 * 0.0
-        D0__121 = (vi64__90 * ck__89 * ki0__105 + ci__88 * vk64__91 * ik0__110 + vi64__90 * vk64__91 * ov0__115).to(dtype__84)
-        D0__121_t = (vi64__90_t * ck__89 * ki0__105 + vi64__90 * ck__89 * ki0__105_t + (ci__88 * vk64__91_t * ik0__110 + ci__88 * vk64__91 * ik0__110_t) + ((vi64__90_t * vk64__91 + vi64__90 * vk64__91_t) * ov0__115 + vi64__90 * vk64__91 * ov0__115_t)).to(dtype__84)
-        D0__121_b = D0__121 * 0.0
-        Di1__122 = (ck__89 * ki1__106 + vk64__91 * ov1__116).to(dtype__84)
-        Di1__122_t = (ck__89 * ki1__106_t + (vk64__91_t * ov1__116 + vk64__91 * ov1__116_t)).to(dtype__84)
-        Di1__122_b = Di1__122 * 0.0
-        Di1__122_b_t = Di1__122_b * 0.0
-        Di2__123 = (ck__89 * ki2__107 + vk64__91 * ov2__117).to(dtype__84)
-        Di2__123_t = (ck__89 * ki2__107_t + (vk64__91_t * ov2__117 + vk64__91 * ov2__117_t)).to(dtype__84)
-        Di2__123_b = Di2__123 * 0.0
-        Di2__123_b_t = Di2__123_b * 0.0
-        Dk1__124 = (ci__88 * ik1__111 + vi64__90 * ov1__116).to(dtype__84)
-        Dk1__124_t = (ci__88 * ik1__111_t + (vi64__90_t * ov1__116 + vi64__90 * ov1__116_t)).to(dtype__84)
-        Dk1__124_b = Dk1__124 * 0.0
-        Dk1__124_b_t = Dk1__124_b * 0.0
-        Dk2__125 = (ci__88 * ik2__112 + vi64__90 * ov2__117).to(dtype__84)
-        Dk2__125_t = (ci__88 * ik2__112_t + (vi64__90_t * ov2__117 + vi64__90 * ov2__117_t)).to(dtype__84)
-        Dk2__125_b = Dk2__125 * 0.0
-        Dk2__125_b_t = Dk2__125_b * 0.0
-        ov1__126 = ov1__116.to(dtype__84)
-        ov1__126_t = ov1__116_t.to(dtype__84)
-        ov1__126_b = ov1__126 * 0.0
-        ov1__126_b_t = ov1__126_b * 0.0
-        ov2__127 = ov2__117.to(dtype__84)
-        ov2__127_t = ov2__117_t.to(dtype__84)
-        ov2__127_b = ov2__127 * 0.0
-        ov2__127_b_t = ov2__127_b * 0.0
-        ov3__128 = ov3__118.to(dtype__84)
-        ov3__128_t = ov3__118_t.to(dtype__84)
-        ov3__128_b = ov3__128 * 0.0
-        ov3__128_b_t = ov3__128_b * 0.0
-        ov4__129 = ov4__119.to(dtype__84)
-        ov4__129_t = ov4__119_t.to(dtype__84)
-        ov4__129_b = ov4__129 * 0.0
-        ov4__129_b_t = ov4__129_b * 0.0
-        u0__130 = s1__25 * c0__92 + (e0__99 - c0__92) * per__34
-        u0__130_t = s1__25 * c0__92_t + (e0__99_t - c0__92_t) * per__34
-        u1__131 = s1__25 * c1__93 + (e1__100 - c1__93) * per__34
-        u1__131_t = s1__25 * c1__93_t + (e1__100_t - c1__93_t) * per__34
-        u2__132 = s1__25 * c2__94 + (e2__101 - c2__94) * per__34
-        u2__132_t = s1__25 * c2__94_t + (e2__101_t - c2__94_t) * per__34
-        u3__133 = s1__25 * c3__95 + (e3__102 - c3__95) * per__34
-        u3__133_t = s1__25 * c3__95_t + (e3__102_t - c3__95_t) * per__34
-        u4__134 = s1__25 * c4__96 + (e4__103 - c4__96) * per__34
-        u4__134_t = s1__25 * c4__96_t + (e4__103_t - c4__96_t) * per__34
-        A__135 = qi__40 * qk__41 * u0__130 - s1__25 * D0__121
-        A__135_t = (qi__40_t * qk__41 + qi__40 * qk__41_t) * u0__130 + qi__40 * qk__41 * u0__130_t - s1__25 * D0__121_t
-        A__135_b = A__135 * 0.0
-        Li1__136 = qk__41 * u1__131 - s1__25 * Di1__122
-        Li1__136_t = qk__41_t * u1__131 + qk__41 * u1__131_t - s1__25 * Di1__122_t
-        Li1__136_b = Li1__136 * 0.0
-        Li1__136_b_t = Li1__136_b * 0.0
-        Li2__137 = qk__41 * u2__132 - s1__25 * Di2__123
-        Li2__137_t = qk__41_t * u2__132 + qk__41 * u2__132_t - s1__25 * Di2__123_t
-        Li2__137_b = Li2__137 * 0.0
-        Li2__137_b_t = Li2__137_b * 0.0
-        Lk1__138 = qi__40 * u1__131 - s1__25 * Dk1__124
-        Lk1__138_t = qi__40_t * u1__131 + qi__40 * u1__131_t - s1__25 * Dk1__124_t
-        Lk1__138_b = Lk1__138 * 0.0
-        Lk1__138_b_t = Lk1__138_b * 0.0
-        Lk2__139 = qi__40 * u2__132 - s1__25 * Dk2__125
-        Lk2__139_t = qi__40_t * u2__132 + qi__40 * u2__132_t - s1__25 * Dk2__125_t
-        Lk2__139_b = Lk2__139 * 0.0
-        Lk2__139_b_t = Lk2__139_b * 0.0
-        L1__140 = u1__131 - s1__25 * ov1__126
-        L1__140_t = u1__131_t - s1__25 * ov1__126_t
-        L1__140_b = L1__140 * 0.0
-        L1__140_b_t = L1__140_b * 0.0
-        L2__141 = u2__132 - s1__25 * ov2__127
-        L2__141_t = u2__132_t - s1__25 * ov2__127_t
-        L2__141_b = L2__141 * 0.0
-        L2__141_b_t = L2__141_b * 0.0
-        L3__142 = u3__133 - s1__25 * ov3__128
-        L3__142_t = u3__133_t - s1__25 * ov3__128_t
-        L3__142_b = L3__142 * 0.0
-        L3__142_b_t = L3__142_b * 0.0
-        L4__143 = u4__134 - s1__25 * ov4__129
-        L4__143_t = u4__134_t - s1__25 * ov4__129_t
-        L4__143_b = L4__143 * 0.0
-        L4__143_b_t = L4__143_b * 0.0
-        (_h__144, _h__144_t) = _energy_t_111111111111111111111111111111(A__135, dix__42, diy__43, diz__44, qixx__48, qixy__49, qixz__50, qiyy__51, qiyz__52, qizz__53, dkx__45, dky__46, dkz__47, qkxx__54, qkxy__55, qkxz__56, qkyy__57, qkyz__58, qkzz__59, rx__22, ry__23, rz__24, Li1__136, Li2__137, Lk1__138, Lk2__139, L1__140, L2__141, L3__142, L4__143, A__135_t, dix__42_t, diy__43_t, diz__44_t, qixx__48_t, qixy__49_t, qixz__50_t, qiyy__51_t, qiyz__52_t, qizz__53_t, dkx__45_t, dky__46_t, dkz__47_t, qkxx__54_t, qkxy__55_t, qkxz__56_t, qkyy__57_t, qkyz__58_t, qkzz__59_t, rx__22_t, ry__23_t, rz__24_t, Li1__136_t, Li2__137_t, Lk1__138_t, Lk2__139_t, L1__140_t, L2__141_t, L3__142_t, L4__143_t)
-        _h__144_b = _h__144 * 0.0
-        e_mp__145 = _h__144 * keep__70 * coulomb__35.to(dtype__84)
-        e_mp__145_t = _h__144_t * keep__70 * coulomb__35.to(dtype__84)
-        e_mp__145_b = e_mp__145 * 0.0
+        c0__93, c1__94, c2__95, c3__96, c4__97, c5__98, c0__93_t, c1__94_t, c2__95_t, c3__96_t, c4__97_t, c5__98_t = _coulomb6_t_1(inv__68, inv__68_t)
+        ae__99 = (alpha_e__38 * per__35.to(wide__1)).to(dtype__85)
+        e0__100, e1__101, e2__102, e3__103, e4__104, e5__105, e0__100_t, e1__101_t, e2__102_t, e3__103_t, e4__104_t, e5__105_t = _ewald6_t_1100(R__67, inv__68, ae__99, inv_sqrt_pi__37.to(dtype__85), R__67_t, inv__68_t)
+        ki0__106, ki1__107, ki2__108, ki3__109, ki4__110, ki0__106_t, ki1__107_t, ki2__108_t, ki3__109_t, ki4__110_t = core_valence_deficit4_t_01100(c_ptr, R64__81, inv64__82, zk64__84, zi64__83, R64__81_t, inv64__82_t)
+        ki0__106_b = ki0__106 * 0.0
+        ki0__106_b_t = ki0__106_b * 0.0
+        ki1__107_b = ki1__107 * 0.0
+        ki1__107_b_t = ki1__107_b * 0.0
+        ki2__108_b = ki2__108 * 0.0
+        ki2__108_b_t = ki2__108_b * 0.0
+        ki3__109_b = ki3__109 * 0.0
+        ki3__109_b_t = ki3__109_b * 0.0
+        ki4__110_b = ki4__110 * 0.0
+        ik0__111, ik1__112, ik2__113, ik3__114, ik4__115, ik0__111_t, ik1__112_t, ik2__113_t, ik3__114_t, ik4__115_t = core_valence_deficit4_t_01100(c_ptr, R64__81, inv64__82, zi64__83, zk64__84, R64__81_t, inv64__82_t)
+        ik0__111_b = ik0__111 * 0.0
+        ik0__111_b_t = ik0__111_b * 0.0
+        ik1__112_b = ik1__112 * 0.0
+        ik1__112_b_t = ik1__112_b * 0.0
+        ik2__113_b = ik2__113 * 0.0
+        ik2__113_b_t = ik2__113_b * 0.0
+        ik3__114_b = ik3__114 * 0.0
+        ik3__114_b_t = ik3__114_b * 0.0
+        ik4__115_b = ik4__115 * 0.0
+        ov0__116, ov1__117, ov2__118, ov3__119, ov4__120, ov5__121, ov0__116_t, ov1__117_t, ov2__118_t, ov3__119_t, ov4__120_t, ov5__121_t = overlap_deficit5_t_01100(c_ptr, R64__81, inv64__82, zi64__83, zk64__84, R64__81_t, inv64__82_t)
+        ov0__116_b = ov0__116 * 0.0
+        ov0__116_b_t = ov0__116_b * 0.0
+        ov1__117_b = ov1__117 * 0.0
+        ov1__117_b_t = ov1__117_b * 0.0
+        ov2__118_b = ov2__118 * 0.0
+        ov2__118_b_t = ov2__118_b * 0.0
+        ov3__119_b = ov3__119 * 0.0
+        ov3__119_b_t = ov3__119_b * 0.0
+        ov4__120_b = ov4__120 * 0.0
+        ov4__120_b_t = ov4__120_b * 0.0
+        ov5__121_b = ov5__121 * 0.0
+        D0__122 = (vi64__91 * ck__90 * ki0__106 + ci__89 * vk64__92 * ik0__111 + vi64__91 * vk64__92 * ov0__116).to(dtype__85)
+        D0__122_t = (vi64__91_t * ck__90 * ki0__106 + vi64__91 * ck__90 * ki0__106_t + (ci__89 * vk64__92_t * ik0__111 + ci__89 * vk64__92 * ik0__111_t) + ((vi64__91_t * vk64__92 + vi64__91 * vk64__92_t) * ov0__116 + vi64__91 * vk64__92 * ov0__116_t)).to(dtype__85)
+        D0__122_b = D0__122 * 0.0
+        Di1__123 = (ck__90 * ki1__107 + vk64__92 * ov1__117).to(dtype__85)
+        Di1__123_t = (ck__90 * ki1__107_t + (vk64__92_t * ov1__117 + vk64__92 * ov1__117_t)).to(dtype__85)
+        Di1__123_b = Di1__123 * 0.0
+        Di1__123_b_t = Di1__123_b * 0.0
+        Di2__124 = (ck__90 * ki2__108 + vk64__92 * ov2__118).to(dtype__85)
+        Di2__124_t = (ck__90 * ki2__108_t + (vk64__92_t * ov2__118 + vk64__92 * ov2__118_t)).to(dtype__85)
+        Di2__124_b = Di2__124 * 0.0
+        Di2__124_b_t = Di2__124_b * 0.0
+        Dk1__125 = (ci__89 * ik1__112 + vi64__91 * ov1__117).to(dtype__85)
+        Dk1__125_t = (ci__89 * ik1__112_t + (vi64__91_t * ov1__117 + vi64__91 * ov1__117_t)).to(dtype__85)
+        Dk1__125_b = Dk1__125 * 0.0
+        Dk1__125_b_t = Dk1__125_b * 0.0
+        Dk2__126 = (ci__89 * ik2__113 + vi64__91 * ov2__118).to(dtype__85)
+        Dk2__126_t = (ci__89 * ik2__113_t + (vi64__91_t * ov2__118 + vi64__91 * ov2__118_t)).to(dtype__85)
+        Dk2__126_b = Dk2__126 * 0.0
+        Dk2__126_b_t = Dk2__126_b * 0.0
+        ov1__127 = ov1__117.to(dtype__85)
+        ov1__127_t = ov1__117_t.to(dtype__85)
+        ov1__127_b = ov1__127 * 0.0
+        ov1__127_b_t = ov1__127_b * 0.0
+        ov2__128 = ov2__118.to(dtype__85)
+        ov2__128_t = ov2__118_t.to(dtype__85)
+        ov2__128_b = ov2__128 * 0.0
+        ov2__128_b_t = ov2__128_b * 0.0
+        ov3__129 = ov3__119.to(dtype__85)
+        ov3__129_t = ov3__119_t.to(dtype__85)
+        ov3__129_b = ov3__129 * 0.0
+        ov3__129_b_t = ov3__129_b * 0.0
+        ov4__130 = ov4__120.to(dtype__85)
+        ov4__130_t = ov4__120_t.to(dtype__85)
+        ov4__130_b = ov4__130 * 0.0
+        ov4__130_b_t = ov4__130_b * 0.0
+        u0__131 = s1__26 * c0__93 + (e0__100 - c0__93) * per__35
+        u0__131_t = s1__26 * c0__93_t + (e0__100_t - c0__93_t) * per__35
+        u1__132 = s1__26 * c1__94 + (e1__101 - c1__94) * per__35
+        u1__132_t = s1__26 * c1__94_t + (e1__101_t - c1__94_t) * per__35
+        u2__133 = s1__26 * c2__95 + (e2__102 - c2__95) * per__35
+        u2__133_t = s1__26 * c2__95_t + (e2__102_t - c2__95_t) * per__35
+        u3__134 = s1__26 * c3__96 + (e3__103 - c3__96) * per__35
+        u3__134_t = s1__26 * c3__96_t + (e3__103_t - c3__96_t) * per__35
+        u4__135 = s1__26 * c4__97 + (e4__104 - c4__97) * per__35
+        u4__135_t = s1__26 * c4__97_t + (e4__104_t - c4__97_t) * per__35
+        A__136 = qi__41 * qk__42 * u0__131 - s1__26 * D0__122
+        A__136_t = (qi__41_t * qk__42 + qi__41 * qk__42_t) * u0__131 + qi__41 * qk__42 * u0__131_t - s1__26 * D0__122_t
+        A__136_b = A__136 * 0.0
+        Li1__137 = qk__42 * u1__132 - s1__26 * Di1__123
+        Li1__137_t = qk__42_t * u1__132 + qk__42 * u1__132_t - s1__26 * Di1__123_t
+        Li1__137_b = Li1__137 * 0.0
+        Li1__137_b_t = Li1__137_b * 0.0
+        Li2__138 = qk__42 * u2__133 - s1__26 * Di2__124
+        Li2__138_t = qk__42_t * u2__133 + qk__42 * u2__133_t - s1__26 * Di2__124_t
+        Li2__138_b = Li2__138 * 0.0
+        Li2__138_b_t = Li2__138_b * 0.0
+        Lk1__139 = qi__41 * u1__132 - s1__26 * Dk1__125
+        Lk1__139_t = qi__41_t * u1__132 + qi__41 * u1__132_t - s1__26 * Dk1__125_t
+        Lk1__139_b = Lk1__139 * 0.0
+        Lk1__139_b_t = Lk1__139_b * 0.0
+        Lk2__140 = qi__41 * u2__133 - s1__26 * Dk2__126
+        Lk2__140_t = qi__41_t * u2__133 + qi__41 * u2__133_t - s1__26 * Dk2__126_t
+        Lk2__140_b = Lk2__140 * 0.0
+        Lk2__140_b_t = Lk2__140_b * 0.0
+        L1__141 = u1__132 - s1__26 * ov1__127
+        L1__141_t = u1__132_t - s1__26 * ov1__127_t
+        L1__141_b = L1__141 * 0.0
+        L1__141_b_t = L1__141_b * 0.0
+        L2__142 = u2__133 - s1__26 * ov2__128
+        L2__142_t = u2__133_t - s1__26 * ov2__128_t
+        L2__142_b = L2__142 * 0.0
+        L2__142_b_t = L2__142_b * 0.0
+        L3__143 = u3__134 - s1__26 * ov3__129
+        L3__143_t = u3__134_t - s1__26 * ov3__129_t
+        L3__143_b = L3__143 * 0.0
+        L3__143_b_t = L3__143_b * 0.0
+        L4__144 = u4__135 - s1__26 * ov4__130
+        L4__144_t = u4__135_t - s1__26 * ov4__130_t
+        L4__144_b = L4__144 * 0.0
+        L4__144_b_t = L4__144_b * 0.0
+        _h__145, _h__145_t = _energy_t_111111111111111111111111111111(A__136, dix__43, diy__44, diz__45, qixx__49, qixy__50, qixz__51, qiyy__52, qiyz__53, qizz__54, dkx__46, dky__47, dkz__48, qkxx__55, qkxy__56, qkxz__57, qkyy__58, qkyz__59, qkzz__60, rx__23, ry__24, rz__25, Li1__137, Li2__138, Lk1__139, Lk2__140, L1__141, L2__142, L3__143, L4__144, A__136_t, dix__43_t, diy__44_t, diz__45_t, qixx__49_t, qixy__50_t, qixz__51_t, qiyy__52_t, qiyz__53_t, qizz__54_t, dkx__46_t, dky__47_t, dkz__48_t, qkxx__55_t, qkxy__56_t, qkxz__57_t, qkyy__58_t, qkyz__59_t, qkzz__60_t, rx__23_t, ry__24_t, rz__25_t, Li1__137_t, Li2__138_t, Lk1__139_t, Lk2__140_t, L1__141_t, L2__142_t, L3__143_t, L4__144_t)
+        _h__145_b = _h__145 * 0.0
+        e_mp__146 = _h__145 * keep__71 * coulomb__36.to(dtype__85)
+        e_mp__146_t = _h__145_t * keep__71 * coulomb__36.to(dtype__85)
+        e_mp__146_b = e_mp__146 * 0.0
     if GROUP != 1:
-        rep_k_i__146 = tl.load(pi__60 + 2, mask=m__5, other=0.0)
-        rep_k_i__146_b = rep_k_i__146 * 0.0
-        rep_k_i__146_b_t = rep_k_i__146_b * 0.0
-        rep_k_k__147 = tl.load(pk__61 + 2, mask=m__5, other=0.0)
-        rep_k_k__147_b = rep_k_k__147 * 0.0
-        rep_k_k__147_b_t = rep_k_k__147_b * 0.0
-        rep_a_i__148 = tl.load(pi__60 + 3, mask=m__5, other=1.0)
-        rep_a_i__148_b = rep_a_i__148 * 0.0
-        rep_a_i__148_b_t = rep_a_i__148_b * 0.0
-        rep_a_k__149 = tl.load(pk__61 + 3, mask=m__5, other=2.0)
-        rep_a_k__149_b = rep_a_k__149 * 0.0
-        rep_a_k__149_b_t = rep_a_k__149_b * 0.0
-        rep_v_i__150 = tl.load(pi__60 + 4, mask=m__5, other=0.0)
-        rep_v_i__150_b = rep_v_i__150 * 0.0
-        rep_v_i__150_b_t = rep_v_i__150_b * 0.0
-        rep_v_k__151 = tl.load(pk__61 + 4, mask=m__5, other=0.0)
-        rep_v_k__151_b = rep_v_k__151 * 0.0
-        rep_v_k__151_b_t = rep_v_k__151_b * 0.0
-        (sq0__152, sq1__153, sq2__154, sq3__155, sq4__156, sq5__157, sq0__152_t, sq1__153_t, sq2__154_t, sq3__155_t, sq4__156_t, sq5__157_t) = squared_overlap5_t_01100(c_ptr, R64__80, inv64__81, rep_a_i__148.to(R64__80.dtype), rep_a_k__149.to(R64__80.dtype), R64__80_t, inv64__81_t)
-        sq0__152_b = sq0__152 * 0.0
-        sq0__152_b_t = sq0__152_b * 0.0
-        sq1__153_b = sq1__153 * 0.0
-        sq1__153_b_t = sq1__153_b * 0.0
-        sq2__154_b = sq2__154 * 0.0
-        sq2__154_b_t = sq2__154_b * 0.0
-        sq3__155_b = sq3__155 * 0.0
-        sq3__155_b_t = sq3__155_b * 0.0
-        sq4__156_b = sq4__156 * 0.0
-        sq4__156_b_t = sq4__156_b * 0.0
-        sq5__157_b = sq5__157 * 0.0
-        sq0__158 = sq0__152.to(dtype__84)
-        sq0__158_t = sq0__152_t.to(dtype__84)
-        sq0__158_b = sq0__158 * 0.0
-        sq0__158_b_t = sq0__158_b * 0.0
-        sq1__159 = sq1__153.to(dtype__84)
-        sq1__159_t = sq1__153_t.to(dtype__84)
-        sq1__159_b = sq1__159 * 0.0
-        sq1__159_b_t = sq1__159_b * 0.0
-        sq2__160 = sq2__154.to(dtype__84)
-        sq2__160_t = sq2__154_t.to(dtype__84)
-        sq2__160_b = sq2__160 * 0.0
-        sq2__160_b_t = sq2__160_b * 0.0
-        sq3__161 = sq3__155.to(dtype__84)
-        sq3__161_t = sq3__155_t.to(dtype__84)
-        sq3__161_b = sq3__161 * 0.0
-        sq3__161_b_t = sq3__161_b * 0.0
-        sq4__162 = sq4__156.to(dtype__84)
-        sq4__162_t = sq4__156_t.to(dtype__84)
-        sq4__162_b = sq4__162 * 0.0
-        sq4__162_b_t = sq4__162_b * 0.0
-        (_h__163, _h__163_t) = _energy_t_111111111111111111111111111111(rep_v_i__150 * rep_v_k__151 * sq0__158, -dix__42, -diy__43, -diz__44, -qixx__48, -qixy__49, -qixz__50, -qiyy__51, -qiyz__52, -qizz__53, -dkx__45, -dky__46, -dkz__47, -qkxx__54, -qkxy__55, -qkxz__56, -qkyy__57, -qkyz__58, -qkzz__59, rx__22, ry__23, rz__24, rep_v_k__151 * sq1__159, rep_v_k__151 * sq2__160, rep_v_i__150 * sq1__159, rep_v_i__150 * sq2__160, sq1__159, sq2__160, sq3__161, sq4__162, rep_v_i__150 * rep_v_k__151 * sq0__158_t, -dix__42_t, -diy__43_t, -diz__44_t, -qixx__48_t, -qixy__49_t, -qixz__50_t, -qiyy__51_t, -qiyz__52_t, -qizz__53_t, -dkx__45_t, -dky__46_t, -dkz__47_t, -qkxx__54_t, -qkxy__55_t, -qkxz__56_t, -qkyy__57_t, -qkyz__58_t, -qkzz__59_t, rx__22_t, ry__23_t, rz__24_t, rep_v_k__151 * sq1__159_t, rep_v_k__151 * sq2__160_t, rep_v_i__150 * sq1__159_t, rep_v_i__150 * sq2__160_t, sq1__159_t, sq2__160_t, sq3__161_t, sq4__162_t)
-        _h__163_b = _h__163 * 0.0
-        _h__163_b_t = _h__163_b * 0.0
-        e_rep__164 = rep_k_i__146 * rep_k_k__147 * _h__163 * inv__67 * s4__28
-        e_rep__164_t = (rep_k_i__146 * rep_k_k__147 * _h__163_t * inv__67 + rep_k_i__146 * rep_k_k__147 * _h__163 * inv__67_t) * s4__28
-        e_rep__164_b = e_rep__164 * 0.0
-        e_rep__164_b_t = e_rep__164_b * 0.0
+        rep_k_i__147 = tl.load(pi__61 + 2, mask=m__6, other=0.0)
+        rep_k_i__147_b = rep_k_i__147 * 0.0
+        rep_k_i__147_b_t = rep_k_i__147_b * 0.0
+        rep_k_k__148 = tl.load(pk__62 + 2, mask=m__6, other=0.0)
+        rep_k_k__148_b = rep_k_k__148 * 0.0
+        rep_k_k__148_b_t = rep_k_k__148_b * 0.0
+        rep_a_i__149 = tl.load(pi__61 + 3, mask=m__6, other=1.0)
+        rep_a_i__149_b = rep_a_i__149 * 0.0
+        rep_a_i__149_b_t = rep_a_i__149_b * 0.0
+        rep_a_k__150 = tl.load(pk__62 + 3, mask=m__6, other=2.0)
+        rep_a_k__150_b = rep_a_k__150 * 0.0
+        rep_a_k__150_b_t = rep_a_k__150_b * 0.0
+        rep_v_i__151 = tl.load(pi__61 + 4, mask=m__6, other=0.0)
+        rep_v_i__151_b = rep_v_i__151 * 0.0
+        rep_v_i__151_b_t = rep_v_i__151_b * 0.0
+        rep_v_k__152 = tl.load(pk__62 + 4, mask=m__6, other=0.0)
+        rep_v_k__152_b = rep_v_k__152 * 0.0
+        rep_v_k__152_b_t = rep_v_k__152_b * 0.0
+        sq0__153, sq1__154, sq2__155, sq3__156, sq4__157, sq5__158, sq0__153_t, sq1__154_t, sq2__155_t, sq3__156_t, sq4__157_t, sq5__158_t = squared_overlap5_t_01100(c_ptr, R64__81, inv64__82, rep_a_i__149.to(R64__81.dtype), rep_a_k__150.to(R64__81.dtype), R64__81_t, inv64__82_t)
+        sq0__153_b = sq0__153 * 0.0
+        sq0__153_b_t = sq0__153_b * 0.0
+        sq1__154_b = sq1__154 * 0.0
+        sq1__154_b_t = sq1__154_b * 0.0
+        sq2__155_b = sq2__155 * 0.0
+        sq2__155_b_t = sq2__155_b * 0.0
+        sq3__156_b = sq3__156 * 0.0
+        sq3__156_b_t = sq3__156_b * 0.0
+        sq4__157_b = sq4__157 * 0.0
+        sq4__157_b_t = sq4__157_b * 0.0
+        sq5__158_b = sq5__158 * 0.0
+        sq0__159 = sq0__153.to(dtype__85)
+        sq0__159_t = sq0__153_t.to(dtype__85)
+        sq0__159_b = sq0__159 * 0.0
+        sq0__159_b_t = sq0__159_b * 0.0
+        sq1__160 = sq1__154.to(dtype__85)
+        sq1__160_t = sq1__154_t.to(dtype__85)
+        sq1__160_b = sq1__160 * 0.0
+        sq1__160_b_t = sq1__160_b * 0.0
+        sq2__161 = sq2__155.to(dtype__85)
+        sq2__161_t = sq2__155_t.to(dtype__85)
+        sq2__161_b = sq2__161 * 0.0
+        sq2__161_b_t = sq2__161_b * 0.0
+        sq3__162 = sq3__156.to(dtype__85)
+        sq3__162_t = sq3__156_t.to(dtype__85)
+        sq3__162_b = sq3__162 * 0.0
+        sq3__162_b_t = sq3__162_b * 0.0
+        sq4__163 = sq4__157.to(dtype__85)
+        sq4__163_t = sq4__157_t.to(dtype__85)
+        sq4__163_b = sq4__163 * 0.0
+        sq4__163_b_t = sq4__163_b * 0.0
+        _h__164, _h__164_t = _energy_t_111111111111111111111111111111(rep_v_i__151 * rep_v_k__152 * sq0__159, -dix__43, -diy__44, -diz__45, -qixx__49, -qixy__50, -qixz__51, -qiyy__52, -qiyz__53, -qizz__54, -dkx__46, -dky__47, -dkz__48, -qkxx__55, -qkxy__56, -qkxz__57, -qkyy__58, -qkyz__59, -qkzz__60, rx__23, ry__24, rz__25, rep_v_k__152 * sq1__160, rep_v_k__152 * sq2__161, rep_v_i__151 * sq1__160, rep_v_i__151 * sq2__161, sq1__160, sq2__161, sq3__162, sq4__163, rep_v_i__151 * rep_v_k__152 * sq0__159_t, -dix__43_t, -diy__44_t, -diz__45_t, -qixx__49_t, -qixy__50_t, -qixz__51_t, -qiyy__52_t, -qiyz__53_t, -qizz__54_t, -dkx__46_t, -dky__47_t, -dkz__48_t, -qkxx__55_t, -qkxy__56_t, -qkxz__57_t, -qkyy__58_t, -qkyz__59_t, -qkzz__60_t, rx__23_t, ry__24_t, rz__25_t, rep_v_k__152 * sq1__160_t, rep_v_k__152 * sq2__161_t, rep_v_i__151 * sq1__160_t, rep_v_i__151 * sq2__161_t, sq1__160_t, sq2__161_t, sq3__162_t, sq4__163_t)
+        _h__164_b = _h__164 * 0.0
+        _h__164_b_t = _h__164_b * 0.0
+        e_rep__165 = rep_k_i__147 * rep_k_k__148 * _h__164 * inv__68 * s4__29
+        e_rep__165_t = (rep_k_i__147 * rep_k_k__148 * _h__164_t * inv__68 + rep_k_i__147 * rep_k_k__148 * _h__164 * inv__68_t) * s4__29
+        e_rep__165_b = e_rep__165 * 0.0
+        e_rep__165_b_t = e_rep__165_b * 0.0
         if SW_REP > 0:
-            (sw__165, sw__165_t) = _switch_t_100(R__66, tl.load(sc_ptr + 5).to(dtype__84), tl.load(sc_ptr + 6).to(dtype__84), R__66_t)
+            sw__166, sw__166_t = _switch_t_100(R__67, tl.load(sc_ptr + 5).to(dtype__85), tl.load(sc_ptr + 6).to(dtype__85), R__67_t)
             if SW_REP == 1:
-                sw__166 = tl.where(per__34 > 0.0, sw__165, 1.0)
-                sw__166_t = tl.where(per__34 > 0.0, sw__165_t, 0.0)
-                sw__167 = sw__166
-                sw__167_t = sw__166_t
+                sw__167 = tl.where(per__35 > 0.0, sw__166, 1.0)
+                sw__167_t = tl.where(per__35 > 0.0, sw__166_t, 0.0)
+                sw__168 = sw__167
+                sw__168_t = sw__167_t
             else:
-                sw__167 = sw__165
-                sw__167_t = sw__165_t
-            e_rep__168 = e_rep__164 * sw__167
-            e_rep__168_t = e_rep__164_t * sw__167 + e_rep__164 * sw__167_t
-            e_rep__168_b = e_rep__168 * 0.0
-            sw_rep__169 = sw__167
-            sw_rep__169_t = sw__167_t
-            e_rep__171 = e_rep__168
-            e_rep__171_t = e_rep__168_t
-            e_rep__171_b = e_rep__171 * 0.0
-            sw_rep__172 = sw_rep__169
-            sw_rep__172_t = sw_rep__169_t
+                sw__168 = sw__166
+                sw__168_t = sw__166_t
+            e_rep__169 = e_rep__165 * sw__168
+            e_rep__169_t = e_rep__165_t * sw__168 + e_rep__165 * sw__168_t
+            e_rep__169_b = e_rep__169 * 0.0
+            sw_rep__170 = sw__168
+            sw_rep__170_t = sw__168_t
+            e_rep__172 = e_rep__169
+            e_rep__172_t = e_rep__169_t
+            e_rep__172_b = e_rep__172 * 0.0
+            sw_rep__173 = sw_rep__170
+            sw_rep__173_t = sw_rep__170_t
         else:
-            sw_rep__170 = zero__85 + 1.0
-            e_rep__171 = e_rep__164
-            e_rep__171_t = e_rep__164_t
-            e_rep__171_b = e_rep__171 * 0.0
-            sw_rep__172 = sw_rep__170
-            sw_rep__172_t = sw_rep__172 * 0.0
-        da_i__173 = tl.load(pi__60 + 5, mask=m__5, other=1.0)
-        da_i__173_b = da_i__173 * 0.0
-        da_i__173_b_t = da_i__173_b * 0.0
-        da_k__174 = tl.load(pk__61 + 5, mask=m__5, other=2.0)
-        da_k__174_b = da_k__174 * 0.0
-        da_k__174_b_t = da_k__174_b * 0.0
-        _h__175 = tl.load(pi__60 + 6, mask=m__5, other=0.0)
-        _h__175_b = _h__175 * 0.0
-        _h__175_b_t = _h__175_b * 0.0
-        _h__176 = tl.load(pk__61 + 6, mask=m__5, other=0.0)
+            sw_rep__171 = zero__86 + 1.0
+            e_rep__172 = e_rep__165
+            e_rep__172_t = e_rep__165_t
+            e_rep__172_b = e_rep__172 * 0.0
+            sw_rep__173 = sw_rep__171
+            sw_rep__173_t = sw_rep__173 * 0.0
+        da_i__174 = tl.load(pi__61 + 5, mask=m__6, other=1.0)
+        da_i__174_b = da_i__174 * 0.0
+        da_i__174_b_t = da_i__174_b * 0.0
+        da_k__175 = tl.load(pk__62 + 5, mask=m__6, other=2.0)
+        da_k__175_b = da_k__175 * 0.0
+        da_k__175_b_t = da_k__175_b * 0.0
+        _h__176 = tl.load(pi__61 + 6, mask=m__6, other=0.0)
         _h__176_b = _h__176 * 0.0
         _h__176_b_t = _h__176_b * 0.0
-        c6__177 = _h__175 * _h__176
-        c6__177_b = c6__177 * 0.0
-        c6__177_b_t = c6__177_b * 0.0
-        (dd0__178, dd1__179, dd2__180, dd3__181, dd0__178_t, dd1__179_t, dd2__180_t, dd3__181_t) = overlap_deficit3_t_01100(c_ptr, R64__80, inv64__81, da_i__173.to(R64__80.dtype), da_k__174.to(R64__80.dtype), R64__80_t, inv64__81_t)
-        dd0__178_b = dd0__178 * 0.0
-        dd1__179_b = dd1__179 * 0.0
-        dd1__179_b_t = dd1__179_b * 0.0
-        dd2__180_b = dd2__180 * 0.0
-        dd2__180_b_t = dd2__180_b * 0.0
-        dd3__181_b = dd3__181 * 0.0
-        R3__182 = R64__80 * R64__80 * R64__80
-        R3__182_t = (R64__80_t * R64__80 + R64__80 * R64__80_t) * R64__80 + R64__80 * R64__80 * R64__80_t
-        fm1__183 = (-0.5 * (dd2__180 * R3__182 * R64__80 * R64__80 + dd1__179 * R3__182)).to(dtype__84)
-        fm1__183_t = (-0.5 * (((dd2__180_t * R3__182 + dd2__180 * R3__182_t) * R64__80 + dd2__180 * R3__182 * R64__80_t) * R64__80 + dd2__180 * R3__182 * R64__80 * R64__80_t + (dd1__179_t * R3__182 + dd1__179 * R3__182_t))).to(dtype__84)
-        fm1__183_b = fm1__183 * 0.0
-        fm1__183_b_t = fm1__183_b * 0.0
-        xd__184 = (alpha_d__39 * per__34.to(tl.float64)).to(dtype__84) * R__66
-        xd__184_t = (alpha_d__39 * per__34.to(tl.float64)).to(dtype__84) * R__66_t
-        xd2__185 = xd__184 * xd__184
-        xd2__185_t = xd__184_t * xd__184 + xd__184 * xd__184_t
-        g__186 = libdevice.exp(-xd2__185) * (1.0 + xd2__185 + 0.5 * xd2__185 * xd2__185)
-        g__186_t = libdevice.exp(-xd2__185) * -xd2__185_t * (1.0 + xd2__185 + 0.5 * xd2__185 * xd2__185) + libdevice.exp(-xd2__185) * (xd2__185_t + (0.5 * xd2__185_t * xd2__185 + 0.5 * xd2__185 * xd2__185_t))
-        inv2__187 = inv__67 * inv__67
-        inv2__187_t = inv__67_t * inv__67 + inv__67 * inv__67_t
-        e_disp__188 = -c6__177 * inv2__187 * inv2__187 * inv2__187 * (s5__29 * fm1__183 * (fm1__183 + 2.0) + (s5__29 - 1.0) + g__186) * keep_d__71
-        e_disp__188_t = (((-c6__177 * inv2__187_t * inv2__187 + -c6__177 * inv2__187 * inv2__187_t) * inv2__187 + -c6__177 * inv2__187 * inv2__187 * inv2__187_t) * (s5__29 * fm1__183 * (fm1__183 + 2.0) + (s5__29 - 1.0) + g__186) + -c6__177 * inv2__187 * inv2__187 * inv2__187 * (s5__29 * fm1__183_t * (fm1__183 + 2.0) + s5__29 * fm1__183 * fm1__183_t + g__186_t)) * keep_d__71
-        e_disp__188_b = e_disp__188 * 0.0
-        e_disp__188_b_t = e_disp__188_b * 0.0
+        _h__177 = tl.load(pk__62 + 6, mask=m__6, other=0.0)
+        _h__177_b = _h__177 * 0.0
+        _h__177_b_t = _h__177_b * 0.0
+        c6__178 = _h__176 * _h__177
+        c6__178_b = c6__178 * 0.0
+        c6__178_b_t = c6__178_b * 0.0
+        dd0__179, dd1__180, dd2__181, dd3__182, dd0__179_t, dd1__180_t, dd2__181_t, dd3__182_t = overlap_deficit3_t_01100(c_ptr, R64__81, inv64__82, da_i__174.to(R64__81.dtype), da_k__175.to(R64__81.dtype), R64__81_t, inv64__82_t)
+        dd0__179_b = dd0__179 * 0.0
+        dd1__180_b = dd1__180 * 0.0
+        dd1__180_b_t = dd1__180_b * 0.0
+        dd2__181_b = dd2__181 * 0.0
+        dd2__181_b_t = dd2__181_b * 0.0
+        dd3__182_b = dd3__182 * 0.0
+        R3__183 = R64__81 * R64__81 * R64__81
+        R3__183_t = (R64__81_t * R64__81 + R64__81 * R64__81_t) * R64__81 + R64__81 * R64__81 * R64__81_t
+        fm1__184 = (-0.5 * (dd2__181 * R3__183 * R64__81 * R64__81 + dd1__180 * R3__183)).to(dtype__85)
+        fm1__184_t = (-0.5 * (((dd2__181_t * R3__183 + dd2__181 * R3__183_t) * R64__81 + dd2__181 * R3__183 * R64__81_t) * R64__81 + dd2__181 * R3__183 * R64__81 * R64__81_t + (dd1__180_t * R3__183 + dd1__180 * R3__183_t))).to(dtype__85)
+        fm1__184_b = fm1__184 * 0.0
+        fm1__184_b_t = fm1__184_b * 0.0
+        xd__185 = (alpha_d__40 * per__35.to(wide__1)).to(dtype__85) * R__67
+        xd__185_t = (alpha_d__40 * per__35.to(wide__1)).to(dtype__85) * R__67_t
+        xd2__186 = xd__185 * xd__185
+        xd2__186_t = xd__185_t * xd__185 + xd__185 * xd__185_t
+        g__187 = libdevice.exp(-xd2__186) * (1.0 + xd2__186 + 0.5 * xd2__186 * xd2__186)
+        g__187_t = libdevice.exp(-xd2__186) * -xd2__186_t * (1.0 + xd2__186 + 0.5 * xd2__186 * xd2__186) + libdevice.exp(-xd2__186) * (xd2__186_t + (0.5 * xd2__186_t * xd2__186 + 0.5 * xd2__186 * xd2__186_t))
+        inv2__188 = inv__68 * inv__68
+        inv2__188_t = inv__68_t * inv__68 + inv__68 * inv__68_t
+        e_disp__189 = -c6__178 * inv2__188 * inv2__188 * inv2__188 * (s5__30 * fm1__184 * (fm1__184 + 2.0) + (s5__30 - 1.0) + g__187) * keep_d__72
+        e_disp__189_t = (((-c6__178 * inv2__188_t * inv2__188 + -c6__178 * inv2__188 * inv2__188_t) * inv2__188 + -c6__178 * inv2__188 * inv2__188 * inv2__188_t) * (s5__30 * fm1__184 * (fm1__184 + 2.0) + (s5__30 - 1.0) + g__187) + -c6__178 * inv2__188 * inv2__188 * inv2__188 * (s5__30 * fm1__184_t * (fm1__184 + 2.0) + s5__30 * fm1__184 * fm1__184_t + g__187_t)) * keep_d__72
+        e_disp__189_b = e_disp__189 * 0.0
+        e_disp__189_b_t = e_disp__189_b * 0.0
         if SW_DISP > 0:
-            (sw__189, sw__189_t) = _switch_t_100(R__66, tl.load(sc_ptr + 9).to(dtype__84), tl.load(sc_ptr + 10).to(dtype__84), R__66_t)
+            sw__190, sw__190_t = _switch_t_100(R__67, tl.load(sc_ptr + 9).to(dtype__85), tl.load(sc_ptr + 10).to(dtype__85), R__67_t)
             if SW_DISP == 1:
-                sw__190 = tl.where(per__34 > 0.0, sw__189, 1.0)
-                sw__190_t = tl.where(per__34 > 0.0, sw__189_t, 0.0)
-                sw__191 = sw__190
-                sw__191_t = sw__190_t
+                sw__191 = tl.where(per__35 > 0.0, sw__190, 1.0)
+                sw__191_t = tl.where(per__35 > 0.0, sw__190_t, 0.0)
+                sw__192 = sw__191
+                sw__192_t = sw__191_t
             else:
-                sw__191 = sw__189
-                sw__191_t = sw__189_t
-            e_disp__192 = e_disp__188 * sw__191
-            e_disp__192_t = e_disp__188_t * sw__191 + e_disp__188 * sw__191_t
-            e_disp__192_b = e_disp__192 * 0.0
-            e_disp__193 = e_disp__192
-            e_disp__193_t = e_disp__192_t
+                sw__192 = sw__190
+                sw__192_t = sw__190_t
+            e_disp__193 = e_disp__189 * sw__192
+            e_disp__193_t = e_disp__189_t * sw__192 + e_disp__189 * sw__192_t
             e_disp__193_b = e_disp__193 * 0.0
+            e_disp__194 = e_disp__193
+            e_disp__194_t = e_disp__193_t
+            e_disp__194_b = e_disp__194 * 0.0
         else:
-            e_disp__193 = e_disp__188
-            e_disp__193_t = e_disp__188_t
-            e_disp__193_b = e_disp__193 * 0.0
-        eps_i__194 = tl.load(pi__60 + 7, mask=m__5, other=0.0)
-        eps_i__194_b = eps_i__194 * 0.0
-        eps_i__194_b_t = eps_i__194_b * 0.0
-        eps_k__195 = tl.load(pk__61 + 7, mask=m__5, other=0.0)
-        eps_k__195_b = eps_k__195 * 0.0
-        eps_k__195_b_t = eps_k__195_b * 0.0
-        eta_i__196 = tl.load(pi__60 + 8, mask=m__5, other=0.0)
-        eta_i__196_b = eta_i__196 * 0.0
-        eta_i__196_b_t = eta_i__196_b * 0.0
-        eta_k__197 = tl.load(pk__61 + 8, mask=m__5, other=0.0)
-        eta_k__197_b = eta_k__197 * 0.0
-        eta_k__197_b_t = eta_k__197_b * 0.0
-        t1__198 = tl.where(eta_k__197 > 0.0, eps_i__194 * libdevice.exp(-eta_k__197 * R__66), zero__85)
-        t1__198_t = tl.where(eta_k__197 > 0.0, eps_i__194 * (libdevice.exp(-eta_k__197 * R__66) * (-eta_k__197 * R__66_t)), 0.0)
-        t1__198_b = t1__198 * 0.0
-        t1__198_b_t = t1__198_b * 0.0
-        t2__199 = tl.where(eta_i__196 > 0.0, eps_k__195 * libdevice.exp(-eta_i__196 * R__66), zero__85)
-        t2__199_t = tl.where(eta_i__196 > 0.0, eps_k__195 * (libdevice.exp(-eta_i__196 * R__66) * (-eta_i__196 * R__66_t)), 0.0)
-        t2__199_b = t2__199 * 0.0
-        t2__199_b_t = t2__199_b * 0.0
-        e_ct__200 = -(t1__198 + t2__199) * s1__25
-        e_ct__200_t = -(t1__198_t + t2__199_t) * s1__25
-        e_ct__200_b = e_ct__200 * 0.0
-        e_ct__200_b_t = e_ct__200_b * 0.0
+            e_disp__194 = e_disp__189
+            e_disp__194_t = e_disp__189_t
+            e_disp__194_b = e_disp__194 * 0.0
+        eps_i__195 = tl.load(pi__61 + 7, mask=m__6, other=0.0)
+        eps_i__195_b = eps_i__195 * 0.0
+        eps_i__195_b_t = eps_i__195_b * 0.0
+        eps_k__196 = tl.load(pk__62 + 7, mask=m__6, other=0.0)
+        eps_k__196_b = eps_k__196 * 0.0
+        eps_k__196_b_t = eps_k__196_b * 0.0
+        eta_i__197 = tl.load(pi__61 + 8, mask=m__6, other=0.0)
+        eta_i__197_b = eta_i__197 * 0.0
+        eta_i__197_b_t = eta_i__197_b * 0.0
+        eta_k__198 = tl.load(pk__62 + 8, mask=m__6, other=0.0)
+        eta_k__198_b = eta_k__198 * 0.0
+        eta_k__198_b_t = eta_k__198_b * 0.0
+        t1__199 = tl.where(eta_k__198 > 0.0, eps_i__195 * libdevice.exp(-eta_k__198 * R__67), zero__86)
+        t1__199_t = tl.where(eta_k__198 > 0.0, eps_i__195 * (libdevice.exp(-eta_k__198 * R__67) * (-eta_k__198 * R__67_t)), 0.0)
+        t1__199_b = t1__199 * 0.0
+        t1__199_b_t = t1__199_b * 0.0
+        t2__200 = tl.where(eta_i__197 > 0.0, eps_k__196 * libdevice.exp(-eta_i__197 * R__67), zero__86)
+        t2__200_t = tl.where(eta_i__197 > 0.0, eps_k__196 * (libdevice.exp(-eta_i__197 * R__67) * (-eta_i__197 * R__67_t)), 0.0)
+        t2__200_b = t2__200 * 0.0
+        t2__200_b_t = t2__200_b * 0.0
+        e_ct__201 = -(t1__199 + t2__200) * s1__26
+        e_ct__201_t = -(t1__199_t + t2__200_t) * s1__26
+        e_ct__201_b = e_ct__201 * 0.0
+        e_ct__201_b_t = e_ct__201_b * 0.0
         if SW_CT > 0:
-            (sw__201, sw__201_t) = _switch_t_100(R__66, tl.load(sc_ptr + 7).to(dtype__84), tl.load(sc_ptr + 8).to(dtype__84), R__66_t)
+            sw__202, sw__202_t = _switch_t_100(R__67, tl.load(sc_ptr + 7).to(dtype__85), tl.load(sc_ptr + 8).to(dtype__85), R__67_t)
             if SW_CT == 1:
-                sw__202 = tl.where(per__34 > 0.0, sw__201, 1.0)
-                sw__202_t = tl.where(per__34 > 0.0, sw__201_t, 0.0)
-                sw__203 = sw__202
-                sw__203_t = sw__202_t
+                sw__203 = tl.where(per__35 > 0.0, sw__202, 1.0)
+                sw__203_t = tl.where(per__35 > 0.0, sw__202_t, 0.0)
+                sw__204 = sw__203
+                sw__204_t = sw__203_t
             else:
-                sw__203 = sw__201
-                sw__203_t = sw__201_t
-            e_ct__204 = e_ct__200 * sw__203
-            e_ct__204_t = e_ct__200_t * sw__203 + e_ct__200 * sw__203_t
-            e_ct__204_b = e_ct__204 * 0.0
-            e_ct__205 = e_ct__204
-            e_ct__205_t = e_ct__204_t
+                sw__204 = sw__202
+                sw__204_t = sw__202_t
+            e_ct__205 = e_ct__201 * sw__204
+            e_ct__205_t = e_ct__201_t * sw__204 + e_ct__201 * sw__204_t
             e_ct__205_b = e_ct__205 * 0.0
+            e_ct__206 = e_ct__205
+            e_ct__206_t = e_ct__205_t
+            e_ct__206_b = e_ct__206 * 0.0
         else:
-            e_ct__205 = e_ct__200
-            e_ct__205_t = e_ct__200_t
-            e_ct__205_b = e_ct__205 * 0.0
+            e_ct__206 = e_ct__201
+            e_ct__206_t = e_ct__201_t
+            e_ct__206_b = e_ct__206 * 0.0
     if GROUP != 2:
         if WRITE_PAIRS:
             pass
@@ -17820,26 +17829,26 @@ def _pairs_forward_r_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr,
         pass
         pass
     if POLAR and GROUP != 2:
-        (fkx__206, fky__207, fkz__208, fkx__206_t, fky__207_t, fkz__208_t) = _field_t_11111111111111110(qi__40 * c1__93 - (vi64__90 * ki1__106).to(dtype__84), dix__42, diy__43, diz__44, qixx__48, qixy__49, qixz__50, qiyy__51, qiyz__52, qizz__53, rx__22, ry__23, rz__24, c1__93 - ki1__106.to(dtype__84), c2__94 - ki2__107.to(dtype__84), c3__95 - ki3__108.to(dtype__84), -1.0, qi__40_t * c1__93 + qi__40 * c1__93_t - (vi64__90_t * ki1__106 + vi64__90 * ki1__106_t).to(dtype__84), dix__42_t, diy__43_t, diz__44_t, qixx__48_t, qixy__49_t, qixz__50_t, qiyy__51_t, qiyz__52_t, qizz__53_t, rx__22_t, ry__23_t, rz__24_t, c1__93_t - ki1__106_t.to(dtype__84), c2__94_t - ki2__107_t.to(dtype__84), c3__95_t - ki3__108_t.to(dtype__84))
-        fkx__206_b = fkx__206 * 0.0
-        fky__207_b = fky__207 * 0.0
-        fkz__208_b = fkz__208 * 0.0
-        (fix__209, fiy__210, fiz__211, fix__209_t, fiy__210_t, fiz__211_t) = _field_t_11111111111111110(qk__41 * c1__93 - (vk64__91 * ik1__111).to(dtype__84), dkx__45, dky__46, dkz__47, qkxx__54, qkxy__55, qkxz__56, qkyy__57, qkyz__58, qkzz__59, rx__22, ry__23, rz__24, c1__93 - ik1__111.to(dtype__84), c2__94 - ik2__112.to(dtype__84), c3__95 - ik3__113.to(dtype__84), 1.0, qk__41_t * c1__93 + qk__41 * c1__93_t - (vk64__91_t * ik1__111 + vk64__91 * ik1__111_t).to(dtype__84), dkx__45_t, dky__46_t, dkz__47_t, qkxx__54_t, qkxy__55_t, qkxz__56_t, qkyy__57_t, qkyz__58_t, qkzz__59_t, rx__22_t, ry__23_t, rz__24_t, c1__93_t - ik1__111_t.to(dtype__84), c2__94_t - ik2__112_t.to(dtype__84), c3__95_t - ik3__113_t.to(dtype__84))
-        fix__209_b = fix__209 * 0.0
-        fiy__210_b = fiy__210 * 0.0
-        fiz__211_b = fiz__211 * 0.0
-        ap__212 = (alpha_p__38 * per__34.to(tl.float64)).to(dtype__84)
-        (p0__213, p1__214, p2__215, p3__216, p4__217, p5__218, p0__213_t, p1__214_t, p2__215_t, p3__216_t, p4__217_t, p5__218_t) = _ewald6_t_1100(R__66, inv__67, ap__212, inv_sqrt_pi__36.to(dtype__84), R__66_t, inv__67_t)
-        v1__219 = (p1__214 - c1__93) * keep__70 * per__34
-        v1__219_t = (p1__214_t - c1__93_t) * keep__70 * per__34
-        v2__220 = (p2__215 - c2__94) * keep__70 * per__34
-        v2__220_t = (p2__215_t - c2__94_t) * keep__70 * per__34
-        v3__221 = (p3__216 - c3__95) * keep__70 * per__34
-        v3__221_t = (p3__216_t - c3__95_t) * keep__70 * per__34
-        (ewkx__222, ewky__223, ewkz__224, ewkx__222_t, ewky__223_t, ewkz__224_t) = _field_t_11111111111111110(qi__40 * v1__219, dix__42, diy__43, diz__44, qixx__48, qixy__49, qixz__50, qiyy__51, qiyz__52, qizz__53, rx__22, ry__23, rz__24, v1__219, v2__220, v3__221, -1.0, qi__40_t * v1__219 + qi__40 * v1__219_t, dix__42_t, diy__43_t, diz__44_t, qixx__48_t, qixy__49_t, qixz__50_t, qiyy__51_t, qiyz__52_t, qizz__53_t, rx__22_t, ry__23_t, rz__24_t, v1__219_t, v2__220_t, v3__221_t)
-        (ewix__225, ewiy__226, ewiz__227, ewix__225_t, ewiy__226_t, ewiz__227_t) = _field_t_11111111111111110(qk__41 * v1__219, dkx__45, dky__46, dkz__47, qkxx__54, qkxy__55, qkxz__56, qkyy__57, qkyz__58, qkzz__59, rx__22, ry__23, rz__24, v1__219, v2__220, v3__221, 1.0, qk__41_t * v1__219 + qk__41 * v1__219_t, dkx__45_t, dky__46_t, dkz__47_t, qkxx__54_t, qkxy__55_t, qkxz__56_t, qkyy__57_t, qkyz__58_t, qkzz__59_t, rx__22_t, ry__23_t, rz__24_t, v1__219_t, v2__220_t, v3__221_t)
-        sd__228 = s6__30 * keep__70
-        sp__229 = s2__26 * keep__70
+        fkx__207, fky__208, fkz__209, fkx__207_t, fky__208_t, fkz__209_t = _field_t_11111111111111110(qi__41 * c1__94 - (vi64__91 * ki1__107).to(dtype__85), dix__43, diy__44, diz__45, qixx__49, qixy__50, qixz__51, qiyy__52, qiyz__53, qizz__54, rx__23, ry__24, rz__25, c1__94 - ki1__107.to(dtype__85), c2__95 - ki2__108.to(dtype__85), c3__96 - ki3__109.to(dtype__85), -1.0, qi__41_t * c1__94 + qi__41 * c1__94_t - (vi64__91_t * ki1__107 + vi64__91 * ki1__107_t).to(dtype__85), dix__43_t, diy__44_t, diz__45_t, qixx__49_t, qixy__50_t, qixz__51_t, qiyy__52_t, qiyz__53_t, qizz__54_t, rx__23_t, ry__24_t, rz__25_t, c1__94_t - ki1__107_t.to(dtype__85), c2__95_t - ki2__108_t.to(dtype__85), c3__96_t - ki3__109_t.to(dtype__85))
+        fkx__207_b = fkx__207 * 0.0
+        fky__208_b = fky__208 * 0.0
+        fkz__209_b = fkz__209 * 0.0
+        fix__210, fiy__211, fiz__212, fix__210_t, fiy__211_t, fiz__212_t = _field_t_11111111111111110(qk__42 * c1__94 - (vk64__92 * ik1__112).to(dtype__85), dkx__46, dky__47, dkz__48, qkxx__55, qkxy__56, qkxz__57, qkyy__58, qkyz__59, qkzz__60, rx__23, ry__24, rz__25, c1__94 - ik1__112.to(dtype__85), c2__95 - ik2__113.to(dtype__85), c3__96 - ik3__114.to(dtype__85), 1.0, qk__42_t * c1__94 + qk__42 * c1__94_t - (vk64__92_t * ik1__112 + vk64__92 * ik1__112_t).to(dtype__85), dkx__46_t, dky__47_t, dkz__48_t, qkxx__55_t, qkxy__56_t, qkxz__57_t, qkyy__58_t, qkyz__59_t, qkzz__60_t, rx__23_t, ry__24_t, rz__25_t, c1__94_t - ik1__112_t.to(dtype__85), c2__95_t - ik2__113_t.to(dtype__85), c3__96_t - ik3__114_t.to(dtype__85))
+        fix__210_b = fix__210 * 0.0
+        fiy__211_b = fiy__211 * 0.0
+        fiz__212_b = fiz__212 * 0.0
+        ap__213 = (alpha_p__39 * per__35.to(wide__1)).to(dtype__85)
+        p0__214, p1__215, p2__216, p3__217, p4__218, p5__219, p0__214_t, p1__215_t, p2__216_t, p3__217_t, p4__218_t, p5__219_t = _ewald6_t_1100(R__67, inv__68, ap__213, inv_sqrt_pi__37.to(dtype__85), R__67_t, inv__68_t)
+        v1__220 = (p1__215 - c1__94) * keep__71 * per__35
+        v1__220_t = (p1__215_t - c1__94_t) * keep__71 * per__35
+        v2__221 = (p2__216 - c2__95) * keep__71 * per__35
+        v2__221_t = (p2__216_t - c2__95_t) * keep__71 * per__35
+        v3__222 = (p3__217 - c3__96) * keep__71 * per__35
+        v3__222_t = (p3__217_t - c3__96_t) * keep__71 * per__35
+        ewkx__223, ewky__224, ewkz__225, ewkx__223_t, ewky__224_t, ewkz__225_t = _field_t_11111111111111110(qi__41 * v1__220, dix__43, diy__44, diz__45, qixx__49, qixy__50, qixz__51, qiyy__52, qiyz__53, qizz__54, rx__23, ry__24, rz__25, v1__220, v2__221, v3__222, -1.0, qi__41_t * v1__220 + qi__41 * v1__220_t, dix__43_t, diy__44_t, diz__45_t, qixx__49_t, qixy__50_t, qixz__51_t, qiyy__52_t, qiyz__53_t, qizz__54_t, rx__23_t, ry__24_t, rz__25_t, v1__220_t, v2__221_t, v3__222_t)
+        ewix__226, ewiy__227, ewiz__228, ewix__226_t, ewiy__227_t, ewiz__228_t = _field_t_11111111111111110(qk__42 * v1__220, dkx__46, dky__47, dkz__48, qkxx__55, qkxy__56, qkxz__57, qkyy__58, qkyz__59, qkzz__60, rx__23, ry__24, rz__25, v1__220, v2__221, v3__222, 1.0, qk__42_t * v1__220 + qk__42 * v1__220_t, dkx__46_t, dky__47_t, dkz__48_t, qkxx__55_t, qkxy__56_t, qkxz__57_t, qkyy__58_t, qkyz__59_t, qkzz__60_t, rx__23_t, ry__24_t, rz__25_t, v1__220_t, v2__221_t, v3__222_t)
+        sd__229 = s6__31 * keep__71
+        sp__230 = s2__27 * keep__71
         pass
         pass
         pass
@@ -17852,75 +17861,75 @@ def _pairs_forward_r_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr,
         pass
         pass
         pass
-        u_scale__230 = s7__31 * s3__27
+        u_scale__231 = s7__32 * s3__28
         pass
         pass
     if POLAR and (EXPOL and GROUP != 1):
-        spring_i__231 = tl.load(pi__60 + 9, mask=m__5, other=0.0)
-        spring_i__231_b = spring_i__231 * 0.0
-        spring_i__231_b_t = spring_i__231_b * 0.0
-        spring_k__232 = tl.load(pk__61 + 9, mask=m__5, other=0.0)
-        spring_k__232_b = spring_k__232 * 0.0
-        spring_k__232_b_t = spring_k__232_b * 0.0
-        size_i__233 = tl.load(pi__60 + 10, mask=m__5, other=0.0)
-        size_i__233_b = size_i__233 * 0.0
-        size_i__233_b_t = size_i__233_b * 0.0
-        size_k__234 = tl.load(pk__61 + 10, mask=m__5, other=0.0)
-        size_k__234_b = size_k__234 * 0.0
-        size_k__234_b_t = size_k__234_b * 0.0
-        damp_i__235 = tl.load(pi__60 + 11, mask=m__5, other=0.0)
-        damp_i__235_b = damp_i__235 * 0.0
-        damp_i__235_b_t = damp_i__235_b * 0.0
-        damp_k__236 = tl.load(pk__61 + 11, mask=m__5, other=0.0)
-        damp_k__236_b = damp_k__236 * 0.0
-        damp_k__236_b_t = damp_k__236_b * 0.0
-        _h__237 = tl.load(pi__60 + 12, mask=m__5, other=0.0)
-        _h__237_b = _h__237 * 0.0
-        _h__237_b_t = _h__237_b * 0.0
-        _h__238 = tl.load(pk__61 + 12, mask=m__5, other=0.0)
+        spring_i__232 = tl.load(pi__61 + 9, mask=m__6, other=0.0)
+        spring_i__232_b = spring_i__232 * 0.0
+        spring_i__232_b_t = spring_i__232_b * 0.0
+        spring_k__233 = tl.load(pk__62 + 9, mask=m__6, other=0.0)
+        spring_k__233_b = spring_k__233 * 0.0
+        spring_k__233_b_t = spring_k__233_b * 0.0
+        size_i__234 = tl.load(pi__61 + 10, mask=m__6, other=0.0)
+        size_i__234_b = size_i__234 * 0.0
+        size_i__234_b_t = size_i__234_b * 0.0
+        size_k__235 = tl.load(pk__62 + 10, mask=m__6, other=0.0)
+        size_k__235_b = size_k__235 * 0.0
+        size_k__235_b_t = size_k__235_b * 0.0
+        damp_i__236 = tl.load(pi__61 + 11, mask=m__6, other=0.0)
+        damp_i__236_b = damp_i__236 * 0.0
+        damp_i__236_b_t = damp_i__236_b * 0.0
+        damp_k__237 = tl.load(pk__62 + 11, mask=m__6, other=0.0)
+        damp_k__237_b = damp_k__237 * 0.0
+        damp_k__237_b_t = damp_k__237_b * 0.0
+        _h__238 = tl.load(pi__61 + 12, mask=m__6, other=0.0)
         _h__238_b = _h__238 * 0.0
         _h__238_b_t = _h__238_b * 0.0
-        use__239 = tl.maximum(_h__237, _h__238)
-        use__239_b = use__239 * 0.0
-        use__239_b_t = use__239_b * 0.0
-        weight__240 = s2__26 * use__239 * tl.where(R__66 < tl.load(sc_ptr + 11).to(dtype__84), 1.0, 0.0) * sw_rep__172
-        weight__240_t = s2__26 * use__239 * tl.where(R__66 < tl.load(sc_ptr + 11).to(dtype__84), 1.0, 0.0) * sw_rep__172_t
-        weight__240_b = weight__240 * 0.0
-        weight__240_b_t = weight__240_b * 0.0
-        x__241 = 0.5 * tl.sqrt(damp_i__235 * damp_k__236) * R__66
-        x__241_t = 0.5 * tl.sqrt(damp_i__235 * damp_k__236) * R__66_t
-        x__241_b = x__241 * 0.0
-        x__241_b_t = x__241_b * 0.0
-        poly__242 = 1.0 + x__241 + x__241 * x__241 / 3.0
-        poly__242_t = x__241_t + (x__241_t * x__241 + x__241 * x__241_t) / 3.0
-        poly__242_b = poly__242 * 0.0
-        poly__242_b_t = poly__242_b * 0.0
-        s2x__243 = size_i__233 * size_k__234 * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * weight__240
-        s2x__243_t = ((size_i__233 * size_k__234 * poly__242_t * poly__242 + size_i__233 * size_k__234 * poly__242 * poly__242_t) * libdevice.exp(-2.0 * x__241) + size_i__233 * size_k__234 * poly__242 * poly__242 * (libdevice.exp(-2.0 * x__241) * (-2.0 * x__241_t))) * weight__240 + size_i__233 * size_k__234 * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * weight__240_t
-        s2x__243_b = s2x__243 * 0.0
-        s2x__243_b_t = s2x__243_b * 0.0
-        ux__244 = rx__22 * inv__67
-        ux__244_t = rx__22_t * inv__67 + rx__22 * inv__67_t
-        uy__245 = ry__23 * inv__67
-        uy__245_t = ry__23_t * inv__67 + ry__23 * inv__67_t
-        uz__246 = rz__24 * inv__67
-        uz__246_t = rz__24_t * inv__67 + rz__24 * inv__67_t
-        wi__247 = spring_i__231 * s2x__243
-        wi__247_t = spring_i__231 * s2x__243_t
-        wi__247_b = wi__247 * 0.0
-        wi__247_b_t = wi__247_b * 0.0
-        wk__248 = spring_k__232 * s2x__243
-        wk__248_t = spring_k__232 * s2x__243_t
-        wk__248_b = wk__248 * 0.0
-        wk__248_b_t = wk__248_b * 0.0
-        mx__249 = m__5 & (use__239 > 0.0)
-        mx__249_b = mx__249 * 0.0
-        samex__250 = mx__249 & (i__15 == i0__17)
-        samex__250_b = samex__250 * 0.0
-        tailx__251 = mx__249 & (i__15 == i1__18) & (i1__18 != i0__17)
-        tailx__251_b = tailx__251 * 0.0
-        restx__252 = mx__249 & (i__15 != i0__17) & (i__15 != i1__18)
-        restx__252_b = restx__252 * 0.0
+        _h__239 = tl.load(pk__62 + 12, mask=m__6, other=0.0)
+        _h__239_b = _h__239 * 0.0
+        _h__239_b_t = _h__239_b * 0.0
+        use__240 = tl.maximum(_h__238, _h__239)
+        use__240_b = use__240 * 0.0
+        use__240_b_t = use__240_b * 0.0
+        weight__241 = s2__27 * use__240 * tl.where(R__67 < tl.load(sc_ptr + 11).to(dtype__85), 1.0, 0.0) * sw_rep__173
+        weight__241_t = s2__27 * use__240 * tl.where(R__67 < tl.load(sc_ptr + 11).to(dtype__85), 1.0, 0.0) * sw_rep__173_t
+        weight__241_b = weight__241 * 0.0
+        weight__241_b_t = weight__241_b * 0.0
+        x__242 = 0.5 * tl.sqrt(damp_i__236 * damp_k__237) * R__67
+        x__242_t = 0.5 * tl.sqrt(damp_i__236 * damp_k__237) * R__67_t
+        x__242_b = x__242 * 0.0
+        x__242_b_t = x__242_b * 0.0
+        poly__243 = 1.0 + x__242 + x__242 * x__242 / 3.0
+        poly__243_t = x__242_t + (x__242_t * x__242 + x__242 * x__242_t) / 3.0
+        poly__243_b = poly__243 * 0.0
+        poly__243_b_t = poly__243_b * 0.0
+        s2x__244 = size_i__234 * size_k__235 * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * weight__241
+        s2x__244_t = ((size_i__234 * size_k__235 * poly__243_t * poly__243 + size_i__234 * size_k__235 * poly__243 * poly__243_t) * libdevice.exp(-2.0 * x__242) + size_i__234 * size_k__235 * poly__243 * poly__243 * (libdevice.exp(-2.0 * x__242) * (-2.0 * x__242_t))) * weight__241 + size_i__234 * size_k__235 * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * weight__241_t
+        s2x__244_b = s2x__244 * 0.0
+        s2x__244_b_t = s2x__244_b * 0.0
+        ux__245 = rx__23 * inv__68
+        ux__245_t = rx__23_t * inv__68 + rx__23 * inv__68_t
+        uy__246 = ry__24 * inv__68
+        uy__246_t = ry__24_t * inv__68 + ry__24 * inv__68_t
+        uz__247 = rz__25 * inv__68
+        uz__247_t = rz__25_t * inv__68 + rz__25 * inv__68_t
+        wi__248 = spring_i__232 * s2x__244
+        wi__248_t = spring_i__232 * s2x__244_t
+        wi__248_b = wi__248 * 0.0
+        wi__248_b_t = wi__248_b * 0.0
+        wk__249 = spring_k__233 * s2x__244
+        wk__249_t = spring_k__233 * s2x__244_t
+        wk__249_b = wk__249 * 0.0
+        wk__249_b_t = wk__249_b * 0.0
+        mx__250 = m__6 & (use__240 > 0.0)
+        mx__250_b = mx__250 * 0.0
+        samex__251 = mx__250 & (i__16 == i0__18)
+        samex__251_b = samex__251 * 0.0
+        tailx__252 = mx__250 & (i__16 == i1__19) & (i1__19 != i0__18)
+        tailx__252_b = tailx__252 * 0.0
+        restx__253 = mx__250 & (i__16 != i0__18) & (i__16 != i1__19)
+        restx__253_b = restx__253 * 0.0
         pass
         pass
         pass
@@ -17940,452 +17949,452 @@ def _pairs_forward_r_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr,
         pass
         pass
     if POLAR and (EXPOL and GROUP != 1):
-        _cot__253 = tl.load(gxp_ptr + k__16 * 9 + 8, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__253 * uz__246 * uz__246).to(acc__1).to(wk__248.dtype)
-        wk__248_b_t = wk__248_b_t + (_cot__253 * uz__246_t * uz__246 + _cot__253 * uz__246 * uz__246_t).to(acc__1).to(wk__248.dtype)
-        _cot__254 = tl.load(gxp_ptr + k__16 * 9 + 7, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__254 * uz__246 * uy__245).to(acc__1).to(wk__248.dtype)
-        wk__248_b_t = wk__248_b_t + (_cot__254 * uz__246_t * uy__245 + _cot__254 * uz__246 * uy__245_t).to(acc__1).to(wk__248.dtype)
-        _cot__255 = tl.load(gxp_ptr + k__16 * 9 + 6, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__255 * uz__246 * ux__244).to(acc__1).to(wk__248.dtype)
-        wk__248_b_t = wk__248_b_t + (_cot__255 * uz__246_t * ux__244 + _cot__255 * uz__246 * ux__244_t).to(acc__1).to(wk__248.dtype)
-        _cot__256 = tl.load(gxp_ptr + k__16 * 9 + 5, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__256 * uy__245 * uz__246).to(acc__1).to(wk__248.dtype)
-        wk__248_b_t = wk__248_b_t + (_cot__256 * uy__245_t * uz__246 + _cot__256 * uy__245 * uz__246_t).to(acc__1).to(wk__248.dtype)
-        _cot__257 = tl.load(gxp_ptr + k__16 * 9 + 4, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__257 * uy__245 * uy__245).to(acc__1).to(wk__248.dtype)
-        wk__248_b_t = wk__248_b_t + (_cot__257 * uy__245_t * uy__245 + _cot__257 * uy__245 * uy__245_t).to(acc__1).to(wk__248.dtype)
-        _cot__258 = tl.load(gxp_ptr + k__16 * 9 + 3, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__258 * uy__245 * ux__244).to(acc__1).to(wk__248.dtype)
-        wk__248_b_t = wk__248_b_t + (_cot__258 * uy__245_t * ux__244 + _cot__258 * uy__245 * ux__244_t).to(acc__1).to(wk__248.dtype)
-        _cot__259 = tl.load(gxp_ptr + k__16 * 9 + 2, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__259 * ux__244 * uz__246).to(acc__1).to(wk__248.dtype)
-        wk__248_b_t = wk__248_b_t + (_cot__259 * ux__244_t * uz__246 + _cot__259 * ux__244 * uz__246_t).to(acc__1).to(wk__248.dtype)
-        _cot__260 = tl.load(gxp_ptr + k__16 * 9 + 1, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__260 * ux__244 * uy__245).to(acc__1).to(wk__248.dtype)
-        wk__248_b_t = wk__248_b_t + (_cot__260 * ux__244_t * uy__245 + _cot__260 * ux__244 * uy__245_t).to(acc__1).to(wk__248.dtype)
-        _cot__261 = tl.load(gxp_ptr + k__16 * 9, mask=mx__249, other=0.0)
-        wk__248_b = wk__248_b + (_cot__261 * ux__244 * ux__244).to(acc__1).to(wk__248.dtype)
-        wk__248_b_t = wk__248_b_t + (_cot__261 * ux__244_t * ux__244 + _cot__261 * ux__244 * ux__244_t).to(acc__1).to(wk__248.dtype)
-        _cot__262 = tl.load(gxp_ptr + 8 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__262 * uz__246 * uz__246).to(acc__1).to(wi__247.dtype)
-        wi__247_b_t = wi__247_b_t + (_cot__262 * uz__246_t * uz__246 + _cot__262 * uz__246 * uz__246_t).to(acc__1).to(wi__247.dtype)
-        _cot__263 = tl.load(gxp_ptr + 7 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__263 * uz__246 * uy__245).to(acc__1).to(wi__247.dtype)
-        wi__247_b_t = wi__247_b_t + (_cot__263 * uz__246_t * uy__245 + _cot__263 * uz__246 * uy__245_t).to(acc__1).to(wi__247.dtype)
-        _cot__264 = tl.load(gxp_ptr + 6 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__264 * uz__246 * ux__244).to(acc__1).to(wi__247.dtype)
-        wi__247_b_t = wi__247_b_t + (_cot__264 * uz__246_t * ux__244 + _cot__264 * uz__246 * ux__244_t).to(acc__1).to(wi__247.dtype)
-        _cot__265 = tl.load(gxp_ptr + 5 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__265 * uy__245 * uz__246).to(acc__1).to(wi__247.dtype)
-        wi__247_b_t = wi__247_b_t + (_cot__265 * uy__245_t * uz__246 + _cot__265 * uy__245 * uz__246_t).to(acc__1).to(wi__247.dtype)
-        _cot__266 = tl.load(gxp_ptr + 4 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__266 * uy__245 * uy__245).to(acc__1).to(wi__247.dtype)
-        wi__247_b_t = wi__247_b_t + (_cot__266 * uy__245_t * uy__245 + _cot__266 * uy__245 * uy__245_t).to(acc__1).to(wi__247.dtype)
-        _cot__267 = tl.load(gxp_ptr + 3 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__267 * uy__245 * ux__244).to(acc__1).to(wi__247.dtype)
-        wi__247_b_t = wi__247_b_t + (_cot__267 * uy__245_t * ux__244 + _cot__267 * uy__245 * ux__244_t).to(acc__1).to(wi__247.dtype)
-        _cot__268 = tl.load(gxp_ptr + 2 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__268 * ux__244 * uz__246).to(acc__1).to(wi__247.dtype)
-        wi__247_b_t = wi__247_b_t + (_cot__268 * ux__244_t * uz__246 + _cot__268 * ux__244 * uz__246_t).to(acc__1).to(wi__247.dtype)
-        _cot__269 = tl.load(gxp_ptr + 1 + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__269 * ux__244 * uy__245).to(acc__1).to(wi__247.dtype)
-        wi__247_b_t = wi__247_b_t + (_cot__269 * ux__244_t * uy__245 + _cot__269 * ux__244 * uy__245_t).to(acc__1).to(wi__247.dtype)
-        _cot__270 = tl.load(gxp_ptr + i__15 * 9, mask=samex__250 | tailx__251 | restx__252, other=0.0)
-        wi__247_b = wi__247_b + (_cot__270 * ux__244 * ux__244).to(acc__1).to(wi__247.dtype)
-        wi__247_b_t = wi__247_b_t + (_cot__270 * ux__244_t * ux__244 + _cot__270 * ux__244 * ux__244_t).to(acc__1).to(wi__247.dtype)
-        s2x__243_b = s2x__243_b + (spring_k__232 * wk__248_b).to(s2x__243.dtype)
-        s2x__243_b_t = s2x__243_b_t + (spring_k__232 * wk__248_b_t).to(s2x__243.dtype)
-        spring_k__232_b = spring_k__232_b + (wk__248_b * s2x__243).to(spring_k__232.dtype)
-        spring_k__232_b_t = spring_k__232_b_t + (wk__248_b_t * s2x__243 + wk__248_b * s2x__243_t).to(spring_k__232.dtype)
-        s2x__243_b = s2x__243_b + (spring_i__231 * wi__247_b).to(s2x__243.dtype)
-        s2x__243_b_t = s2x__243_b_t + (spring_i__231 * wi__247_b_t).to(s2x__243.dtype)
-        spring_i__231_b = spring_i__231_b + (wi__247_b * s2x__243).to(spring_i__231.dtype)
-        spring_i__231_b_t = spring_i__231_b_t + (wi__247_b_t * s2x__243 + wi__247_b * s2x__243_t).to(spring_i__231.dtype)
-        poly__242_b = poly__242_b + ((size_i__233 * size_k__234 * s2x__243_b * poly__242 + size_i__233 * size_k__234 * poly__242 * s2x__243_b) * libdevice.exp(-2.0 * x__241) * weight__240).to(poly__242.dtype)
-        poly__242_b_t = poly__242_b_t + (((size_i__233 * size_k__234 * s2x__243_b_t * poly__242 + size_i__233 * size_k__234 * s2x__243_b * poly__242_t + (size_i__233 * size_k__234 * poly__242_t * s2x__243_b + size_i__233 * size_k__234 * poly__242 * s2x__243_b_t)) * libdevice.exp(-2.0 * x__241) + (size_i__233 * size_k__234 * s2x__243_b * poly__242 + size_i__233 * size_k__234 * poly__242 * s2x__243_b) * (libdevice.exp(-2.0 * x__241) * (-2.0 * x__241_t))) * weight__240 + (size_i__233 * size_k__234 * s2x__243_b * poly__242 + size_i__233 * size_k__234 * poly__242 * s2x__243_b) * libdevice.exp(-2.0 * x__241) * weight__240_t).to(poly__242.dtype)
-        size_i__233_b = size_i__233_b + (s2x__243_b * size_k__234 * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * weight__240).to(size_i__233.dtype)
-        size_i__233_b_t = size_i__233_b_t + ((((s2x__243_b_t * size_k__234 * poly__242 + s2x__243_b * size_k__234 * poly__242_t) * poly__242 + s2x__243_b * size_k__234 * poly__242 * poly__242_t) * libdevice.exp(-2.0 * x__241) + s2x__243_b * size_k__234 * poly__242 * poly__242 * (libdevice.exp(-2.0 * x__241) * (-2.0 * x__241_t))) * weight__240 + s2x__243_b * size_k__234 * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * weight__240_t).to(size_i__233.dtype)
-        size_k__234_b = size_k__234_b + (size_i__233 * s2x__243_b * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * weight__240).to(size_k__234.dtype)
-        size_k__234_b_t = size_k__234_b_t + ((((size_i__233 * s2x__243_b_t * poly__242 + size_i__233 * s2x__243_b * poly__242_t) * poly__242 + size_i__233 * s2x__243_b * poly__242 * poly__242_t) * libdevice.exp(-2.0 * x__241) + size_i__233 * s2x__243_b * poly__242 * poly__242 * (libdevice.exp(-2.0 * x__241) * (-2.0 * x__241_t))) * weight__240 + size_i__233 * s2x__243_b * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * weight__240_t).to(size_k__234.dtype)
-        weight__240_b = weight__240_b + (size_i__233 * size_k__234 * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * s2x__243_b).to(weight__240.dtype)
-        weight__240_b_t = weight__240_b_t + (((size_i__233 * size_k__234 * poly__242_t * poly__242 + size_i__233 * size_k__234 * poly__242 * poly__242_t) * libdevice.exp(-2.0 * x__241) + size_i__233 * size_k__234 * poly__242 * poly__242 * (libdevice.exp(-2.0 * x__241) * (-2.0 * x__241_t))) * s2x__243_b + size_i__233 * size_k__234 * poly__242 * poly__242 * libdevice.exp(-2.0 * x__241) * s2x__243_b_t).to(weight__240.dtype)
-        x__241_b = x__241_b + (size_i__233 * size_k__234 * poly__242 * poly__242 * (libdevice.exp(-2.0 * x__241) * (-2.0 * s2x__243_b)) * weight__240).to(x__241.dtype)
-        x__241_b_t = x__241_b_t + (((size_i__233 * size_k__234 * poly__242_t * poly__242 + size_i__233 * size_k__234 * poly__242 * poly__242_t) * (libdevice.exp(-2.0 * x__241) * (-2.0 * s2x__243_b)) + size_i__233 * size_k__234 * poly__242 * poly__242 * (libdevice.exp(-2.0 * x__241) * (-2.0 * x__241_t) * (-2.0 * s2x__243_b) + libdevice.exp(-2.0 * x__241) * (-2.0 * s2x__243_b_t))) * weight__240 + size_i__233 * size_k__234 * poly__242 * poly__242 * (libdevice.exp(-2.0 * x__241) * (-2.0 * s2x__243_b)) * weight__240_t).to(x__241.dtype)
-        x__241_b = x__241_b + (poly__242_b + (poly__242_b * x__241 + x__241 * poly__242_b) / 3.0).to(x__241.dtype)
-        x__241_b_t = x__241_b_t + (poly__242_b_t + (poly__242_b_t * x__241 + poly__242_b * x__241_t + (x__241_t * poly__242_b + x__241 * poly__242_b_t)) / 3.0).to(x__241.dtype)
-        damp_i__235_b = damp_i__235_b + (0.5 * (0.5 * (x__241_b * damp_k__236) / tl.sqrt(damp_i__235 * damp_k__236)) * R__66).to(damp_i__235.dtype)
-        damp_i__235_b_t = damp_i__235_b_t + (0.5 * (0.5 * (x__241_b_t * damp_k__236) / tl.sqrt(damp_i__235 * damp_k__236)) * R__66 + 0.5 * (0.5 * (x__241_b * damp_k__236) / tl.sqrt(damp_i__235 * damp_k__236)) * R__66_t).to(damp_i__235.dtype)
-        damp_k__236_b = damp_k__236_b + (0.5 * (0.5 * (damp_i__235 * x__241_b) / tl.sqrt(damp_i__235 * damp_k__236)) * R__66).to(damp_k__236.dtype)
-        damp_k__236_b_t = damp_k__236_b_t + (0.5 * (0.5 * (damp_i__235 * x__241_b_t) / tl.sqrt(damp_i__235 * damp_k__236)) * R__66 + 0.5 * (0.5 * (damp_i__235 * x__241_b) / tl.sqrt(damp_i__235 * damp_k__236)) * R__66_t).to(damp_k__236.dtype)
-        use__239_b = use__239_b + (s2__26 * weight__240_b * tl.where(R__66 < tl.load(sc_ptr + 11).to(dtype__84), 1.0, 0.0) * sw_rep__172).to(use__239.dtype)
-        use__239_b_t = use__239_b_t + (s2__26 * weight__240_b_t * tl.where(R__66 < tl.load(sc_ptr + 11).to(dtype__84), 1.0, 0.0) * sw_rep__172 + s2__26 * weight__240_b * tl.where(R__66 < tl.load(sc_ptr + 11).to(dtype__84), 1.0, 0.0) * sw_rep__172_t).to(use__239.dtype)
-        _h__237_b = _h__237_b + tl.where(_h__237 > _h__238, use__239_b, tl.where(_h__238 > _h__237, 0.0, 0.5 * (use__239_b + 0.0))).to(_h__237.dtype)
-        _h__237_b_t = _h__237_b_t + tl.where(_h__237 > _h__238, use__239_b_t, tl.where(_h__238 > _h__237, 0.0, 0.5 * use__239_b_t)).to(_h__237.dtype)
-        _h__238_b = _h__238_b + tl.where(_h__237 > _h__238, 0.0, tl.where(_h__238 > _h__237, use__239_b, 0.5 * (0.0 + use__239_b))).to(_h__238.dtype)
-        _h__238_b_t = _h__238_b_t + tl.where(_h__237 > _h__238, 0.0, tl.where(_h__238 > _h__237, use__239_b_t, 0.5 * use__239_b_t)).to(_h__238.dtype)
-        tl.atomic_add(pk__61_g + 12, _h__238_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g_t + 12, _h__238_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 12, _h__237_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g_t + 12, _h__237_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 11, damp_k__236_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g_t + 11, damp_k__236_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 11, damp_i__235_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g_t + 11, damp_i__235_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 10, size_k__234_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g_t + 10, size_k__234_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 10, size_i__233_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g_t + 10, size_i__233_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 9, spring_k__232_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g_t + 9, spring_k__232_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 9, spring_i__231_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g_t + 9, spring_i__231_b_t, mask=m__5, sem='relaxed')
+        _cot__254 = tl.load(gxp_ptr + k__17 * 9 + 8, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__254 * uz__247 * uz__247).to(acc__2).to(wk__249.dtype)
+        wk__249_b_t = wk__249_b_t + (_cot__254 * uz__247_t * uz__247 + _cot__254 * uz__247 * uz__247_t).to(acc__2).to(wk__249.dtype)
+        _cot__255 = tl.load(gxp_ptr + k__17 * 9 + 7, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__255 * uz__247 * uy__246).to(acc__2).to(wk__249.dtype)
+        wk__249_b_t = wk__249_b_t + (_cot__255 * uz__247_t * uy__246 + _cot__255 * uz__247 * uy__246_t).to(acc__2).to(wk__249.dtype)
+        _cot__256 = tl.load(gxp_ptr + k__17 * 9 + 6, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__256 * uz__247 * ux__245).to(acc__2).to(wk__249.dtype)
+        wk__249_b_t = wk__249_b_t + (_cot__256 * uz__247_t * ux__245 + _cot__256 * uz__247 * ux__245_t).to(acc__2).to(wk__249.dtype)
+        _cot__257 = tl.load(gxp_ptr + k__17 * 9 + 5, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__257 * uy__246 * uz__247).to(acc__2).to(wk__249.dtype)
+        wk__249_b_t = wk__249_b_t + (_cot__257 * uy__246_t * uz__247 + _cot__257 * uy__246 * uz__247_t).to(acc__2).to(wk__249.dtype)
+        _cot__258 = tl.load(gxp_ptr + k__17 * 9 + 4, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__258 * uy__246 * uy__246).to(acc__2).to(wk__249.dtype)
+        wk__249_b_t = wk__249_b_t + (_cot__258 * uy__246_t * uy__246 + _cot__258 * uy__246 * uy__246_t).to(acc__2).to(wk__249.dtype)
+        _cot__259 = tl.load(gxp_ptr + k__17 * 9 + 3, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__259 * uy__246 * ux__245).to(acc__2).to(wk__249.dtype)
+        wk__249_b_t = wk__249_b_t + (_cot__259 * uy__246_t * ux__245 + _cot__259 * uy__246 * ux__245_t).to(acc__2).to(wk__249.dtype)
+        _cot__260 = tl.load(gxp_ptr + k__17 * 9 + 2, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__260 * ux__245 * uz__247).to(acc__2).to(wk__249.dtype)
+        wk__249_b_t = wk__249_b_t + (_cot__260 * ux__245_t * uz__247 + _cot__260 * ux__245 * uz__247_t).to(acc__2).to(wk__249.dtype)
+        _cot__261 = tl.load(gxp_ptr + k__17 * 9 + 1, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__261 * ux__245 * uy__246).to(acc__2).to(wk__249.dtype)
+        wk__249_b_t = wk__249_b_t + (_cot__261 * ux__245_t * uy__246 + _cot__261 * ux__245 * uy__246_t).to(acc__2).to(wk__249.dtype)
+        _cot__262 = tl.load(gxp_ptr + k__17 * 9, mask=mx__250, other=0.0)
+        wk__249_b = wk__249_b + (_cot__262 * ux__245 * ux__245).to(acc__2).to(wk__249.dtype)
+        wk__249_b_t = wk__249_b_t + (_cot__262 * ux__245_t * ux__245 + _cot__262 * ux__245 * ux__245_t).to(acc__2).to(wk__249.dtype)
+        _cot__263 = tl.load(gxp_ptr + 8 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__263 * uz__247 * uz__247).to(acc__2).to(wi__248.dtype)
+        wi__248_b_t = wi__248_b_t + (_cot__263 * uz__247_t * uz__247 + _cot__263 * uz__247 * uz__247_t).to(acc__2).to(wi__248.dtype)
+        _cot__264 = tl.load(gxp_ptr + 7 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__264 * uz__247 * uy__246).to(acc__2).to(wi__248.dtype)
+        wi__248_b_t = wi__248_b_t + (_cot__264 * uz__247_t * uy__246 + _cot__264 * uz__247 * uy__246_t).to(acc__2).to(wi__248.dtype)
+        _cot__265 = tl.load(gxp_ptr + 6 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__265 * uz__247 * ux__245).to(acc__2).to(wi__248.dtype)
+        wi__248_b_t = wi__248_b_t + (_cot__265 * uz__247_t * ux__245 + _cot__265 * uz__247 * ux__245_t).to(acc__2).to(wi__248.dtype)
+        _cot__266 = tl.load(gxp_ptr + 5 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__266 * uy__246 * uz__247).to(acc__2).to(wi__248.dtype)
+        wi__248_b_t = wi__248_b_t + (_cot__266 * uy__246_t * uz__247 + _cot__266 * uy__246 * uz__247_t).to(acc__2).to(wi__248.dtype)
+        _cot__267 = tl.load(gxp_ptr + 4 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__267 * uy__246 * uy__246).to(acc__2).to(wi__248.dtype)
+        wi__248_b_t = wi__248_b_t + (_cot__267 * uy__246_t * uy__246 + _cot__267 * uy__246 * uy__246_t).to(acc__2).to(wi__248.dtype)
+        _cot__268 = tl.load(gxp_ptr + 3 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__268 * uy__246 * ux__245).to(acc__2).to(wi__248.dtype)
+        wi__248_b_t = wi__248_b_t + (_cot__268 * uy__246_t * ux__245 + _cot__268 * uy__246 * ux__245_t).to(acc__2).to(wi__248.dtype)
+        _cot__269 = tl.load(gxp_ptr + 2 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__269 * ux__245 * uz__247).to(acc__2).to(wi__248.dtype)
+        wi__248_b_t = wi__248_b_t + (_cot__269 * ux__245_t * uz__247 + _cot__269 * ux__245 * uz__247_t).to(acc__2).to(wi__248.dtype)
+        _cot__270 = tl.load(gxp_ptr + 1 + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__270 * ux__245 * uy__246).to(acc__2).to(wi__248.dtype)
+        wi__248_b_t = wi__248_b_t + (_cot__270 * ux__245_t * uy__246 + _cot__270 * ux__245 * uy__246_t).to(acc__2).to(wi__248.dtype)
+        _cot__271 = tl.load(gxp_ptr + i__16 * 9, mask=samex__251 | tailx__252 | restx__253, other=0.0)
+        wi__248_b = wi__248_b + (_cot__271 * ux__245 * ux__245).to(acc__2).to(wi__248.dtype)
+        wi__248_b_t = wi__248_b_t + (_cot__271 * ux__245_t * ux__245 + _cot__271 * ux__245 * ux__245_t).to(acc__2).to(wi__248.dtype)
+        s2x__244_b = s2x__244_b + (spring_k__233 * wk__249_b).to(s2x__244.dtype)
+        s2x__244_b_t = s2x__244_b_t + (spring_k__233 * wk__249_b_t).to(s2x__244.dtype)
+        spring_k__233_b = spring_k__233_b + (wk__249_b * s2x__244).to(spring_k__233.dtype)
+        spring_k__233_b_t = spring_k__233_b_t + (wk__249_b_t * s2x__244 + wk__249_b * s2x__244_t).to(spring_k__233.dtype)
+        s2x__244_b = s2x__244_b + (spring_i__232 * wi__248_b).to(s2x__244.dtype)
+        s2x__244_b_t = s2x__244_b_t + (spring_i__232 * wi__248_b_t).to(s2x__244.dtype)
+        spring_i__232_b = spring_i__232_b + (wi__248_b * s2x__244).to(spring_i__232.dtype)
+        spring_i__232_b_t = spring_i__232_b_t + (wi__248_b_t * s2x__244 + wi__248_b * s2x__244_t).to(spring_i__232.dtype)
+        poly__243_b = poly__243_b + ((size_i__234 * size_k__235 * s2x__244_b * poly__243 + size_i__234 * size_k__235 * poly__243 * s2x__244_b) * libdevice.exp(-2.0 * x__242) * weight__241).to(poly__243.dtype)
+        poly__243_b_t = poly__243_b_t + (((size_i__234 * size_k__235 * s2x__244_b_t * poly__243 + size_i__234 * size_k__235 * s2x__244_b * poly__243_t + (size_i__234 * size_k__235 * poly__243_t * s2x__244_b + size_i__234 * size_k__235 * poly__243 * s2x__244_b_t)) * libdevice.exp(-2.0 * x__242) + (size_i__234 * size_k__235 * s2x__244_b * poly__243 + size_i__234 * size_k__235 * poly__243 * s2x__244_b) * (libdevice.exp(-2.0 * x__242) * (-2.0 * x__242_t))) * weight__241 + (size_i__234 * size_k__235 * s2x__244_b * poly__243 + size_i__234 * size_k__235 * poly__243 * s2x__244_b) * libdevice.exp(-2.0 * x__242) * weight__241_t).to(poly__243.dtype)
+        size_i__234_b = size_i__234_b + (s2x__244_b * size_k__235 * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * weight__241).to(size_i__234.dtype)
+        size_i__234_b_t = size_i__234_b_t + ((((s2x__244_b_t * size_k__235 * poly__243 + s2x__244_b * size_k__235 * poly__243_t) * poly__243 + s2x__244_b * size_k__235 * poly__243 * poly__243_t) * libdevice.exp(-2.0 * x__242) + s2x__244_b * size_k__235 * poly__243 * poly__243 * (libdevice.exp(-2.0 * x__242) * (-2.0 * x__242_t))) * weight__241 + s2x__244_b * size_k__235 * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * weight__241_t).to(size_i__234.dtype)
+        size_k__235_b = size_k__235_b + (size_i__234 * s2x__244_b * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * weight__241).to(size_k__235.dtype)
+        size_k__235_b_t = size_k__235_b_t + ((((size_i__234 * s2x__244_b_t * poly__243 + size_i__234 * s2x__244_b * poly__243_t) * poly__243 + size_i__234 * s2x__244_b * poly__243 * poly__243_t) * libdevice.exp(-2.0 * x__242) + size_i__234 * s2x__244_b * poly__243 * poly__243 * (libdevice.exp(-2.0 * x__242) * (-2.0 * x__242_t))) * weight__241 + size_i__234 * s2x__244_b * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * weight__241_t).to(size_k__235.dtype)
+        weight__241_b = weight__241_b + (size_i__234 * size_k__235 * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * s2x__244_b).to(weight__241.dtype)
+        weight__241_b_t = weight__241_b_t + (((size_i__234 * size_k__235 * poly__243_t * poly__243 + size_i__234 * size_k__235 * poly__243 * poly__243_t) * libdevice.exp(-2.0 * x__242) + size_i__234 * size_k__235 * poly__243 * poly__243 * (libdevice.exp(-2.0 * x__242) * (-2.0 * x__242_t))) * s2x__244_b + size_i__234 * size_k__235 * poly__243 * poly__243 * libdevice.exp(-2.0 * x__242) * s2x__244_b_t).to(weight__241.dtype)
+        x__242_b = x__242_b + (size_i__234 * size_k__235 * poly__243 * poly__243 * (libdevice.exp(-2.0 * x__242) * (-2.0 * s2x__244_b)) * weight__241).to(x__242.dtype)
+        x__242_b_t = x__242_b_t + (((size_i__234 * size_k__235 * poly__243_t * poly__243 + size_i__234 * size_k__235 * poly__243 * poly__243_t) * (libdevice.exp(-2.0 * x__242) * (-2.0 * s2x__244_b)) + size_i__234 * size_k__235 * poly__243 * poly__243 * (libdevice.exp(-2.0 * x__242) * (-2.0 * x__242_t) * (-2.0 * s2x__244_b) + libdevice.exp(-2.0 * x__242) * (-2.0 * s2x__244_b_t))) * weight__241 + size_i__234 * size_k__235 * poly__243 * poly__243 * (libdevice.exp(-2.0 * x__242) * (-2.0 * s2x__244_b)) * weight__241_t).to(x__242.dtype)
+        x__242_b = x__242_b + (poly__243_b + (poly__243_b * x__242 + x__242 * poly__243_b) / 3.0).to(x__242.dtype)
+        x__242_b_t = x__242_b_t + (poly__243_b_t + (poly__243_b_t * x__242 + poly__243_b * x__242_t + (x__242_t * poly__243_b + x__242 * poly__243_b_t)) / 3.0).to(x__242.dtype)
+        damp_i__236_b = damp_i__236_b + (0.5 * (0.5 * (x__242_b * damp_k__237) / tl.sqrt(damp_i__236 * damp_k__237)) * R__67).to(damp_i__236.dtype)
+        damp_i__236_b_t = damp_i__236_b_t + (0.5 * (0.5 * (x__242_b_t * damp_k__237) / tl.sqrt(damp_i__236 * damp_k__237)) * R__67 + 0.5 * (0.5 * (x__242_b * damp_k__237) / tl.sqrt(damp_i__236 * damp_k__237)) * R__67_t).to(damp_i__236.dtype)
+        damp_k__237_b = damp_k__237_b + (0.5 * (0.5 * (damp_i__236 * x__242_b) / tl.sqrt(damp_i__236 * damp_k__237)) * R__67).to(damp_k__237.dtype)
+        damp_k__237_b_t = damp_k__237_b_t + (0.5 * (0.5 * (damp_i__236 * x__242_b_t) / tl.sqrt(damp_i__236 * damp_k__237)) * R__67 + 0.5 * (0.5 * (damp_i__236 * x__242_b) / tl.sqrt(damp_i__236 * damp_k__237)) * R__67_t).to(damp_k__237.dtype)
+        use__240_b = use__240_b + (s2__27 * weight__241_b * tl.where(R__67 < tl.load(sc_ptr + 11).to(dtype__85), 1.0, 0.0) * sw_rep__173).to(use__240.dtype)
+        use__240_b_t = use__240_b_t + (s2__27 * weight__241_b_t * tl.where(R__67 < tl.load(sc_ptr + 11).to(dtype__85), 1.0, 0.0) * sw_rep__173 + s2__27 * weight__241_b * tl.where(R__67 < tl.load(sc_ptr + 11).to(dtype__85), 1.0, 0.0) * sw_rep__173_t).to(use__240.dtype)
+        _h__238_b = _h__238_b + tl.where(_h__238 > _h__239, use__240_b, tl.where(_h__239 > _h__238, 0.0, 0.5 * (use__240_b + 0.0))).to(_h__238.dtype)
+        _h__238_b_t = _h__238_b_t + tl.where(_h__238 > _h__239, use__240_b_t, tl.where(_h__239 > _h__238, 0.0, 0.5 * use__240_b_t)).to(_h__238.dtype)
+        _h__239_b = _h__239_b + tl.where(_h__238 > _h__239, 0.0, tl.where(_h__239 > _h__238, use__240_b, 0.5 * (0.0 + use__240_b))).to(_h__239.dtype)
+        _h__239_b_t = _h__239_b_t + tl.where(_h__238 > _h__239, 0.0, tl.where(_h__239 > _h__238, use__240_b_t, 0.5 * use__240_b_t)).to(_h__239.dtype)
+        tl.atomic_add(pk__62_g + 12, _h__239_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g_t + 12, _h__239_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 12, _h__238_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g_t + 12, _h__238_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 11, damp_k__237_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g_t + 11, damp_k__237_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 11, damp_i__236_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g_t + 11, damp_i__236_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 10, size_k__235_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g_t + 10, size_k__235_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 10, size_i__234_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g_t + 10, size_i__234_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 9, spring_k__233_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g_t + 9, spring_k__233_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 9, spring_i__232_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g_t + 9, spring_i__232_b_t, mask=m__6, sem='relaxed')
     if POLAR and GROUP != 2:
-        _cot__271 = tl.load(gdu_ptr + e__12 * 2 + 1, mask=m__5, other=0.0)
-        ov2__127_b = ov2__127_b + (-(_cot__271 * u_scale__230) * keep__70).to(ov2__127.dtype)
-        ov2__127_b_t = ov2__127_b_t
-        _cot__272 = tl.load(gdu_ptr + e__12 * 2, mask=m__5, other=0.0)
-        ov1__126_b = ov1__126_b + (-(_cot__272 * u_scale__230) * keep__70).to(ov1__126.dtype)
-        ov1__126_b_t = ov1__126_b_t
-        _cot__273 = tl.load(gfp_ptr + 2 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fiz__211_b = fiz__211_b + (_cot__273 * sp__229).to(acc__1).to(fiz__211.dtype)
-        _cot__274 = tl.load(gfp_ptr + 1 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fiy__210_b = fiy__210_b + (_cot__274 * sp__229).to(acc__1).to(fiy__210.dtype)
-        _cot__275 = tl.load(gfp_ptr + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fix__209_b = fix__209_b + (_cot__275 * sp__229).to(acc__1).to(fix__209.dtype)
-        _cot__276 = tl.load(gfp_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-        fkz__208_b = fkz__208_b + (_cot__276 * sp__229).to(acc__1).to(fkz__208.dtype)
-        _cot__277 = tl.load(gfp_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-        fky__207_b = fky__207_b + (_cot__277 * sp__229).to(acc__1).to(fky__207.dtype)
-        _cot__278 = tl.load(gfp_ptr + k__16 * 3, mask=m__5, other=0.0)
-        fkx__206_b = fkx__206_b + (_cot__278 * sp__229).to(acc__1).to(fkx__206.dtype)
-        _cot__279 = tl.load(gfd_ptr + 2 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fiz__211_b = fiz__211_b + (_cot__279 * sd__228).to(acc__1).to(fiz__211.dtype)
-        _cot__280 = tl.load(gfd_ptr + 1 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fiy__210_b = fiy__210_b + (_cot__280 * sd__228).to(acc__1).to(fiy__210.dtype)
-        _cot__281 = tl.load(gfd_ptr + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-        fix__209_b = fix__209_b + (_cot__281 * sd__228).to(acc__1).to(fix__209.dtype)
-        _cot__282 = tl.load(gfd_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-        fkz__208_b = fkz__208_b + (_cot__282 * sd__228).to(acc__1).to(fkz__208.dtype)
-        _cot__283 = tl.load(gfd_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-        fky__207_b = fky__207_b + (_cot__283 * sd__228).to(acc__1).to(fky__207.dtype)
-        _cot__284 = tl.load(gfd_ptr + k__16 * 3, mask=m__5, other=0.0)
-        fkx__206_b = fkx__206_b + (_cot__284 * sd__228).to(acc__1).to(fkx__206.dtype)
-        (_adj__285, _adj__286, _adj__287, _adj__288, _adj__285_t, _adj__286_t, _adj__287_t, _adj__288_t) = _field_r_10000000000001110_t_11111111111111110000(qk__41 * c1__93 - (vk64__91 * ik1__111).to(dtype__84), dkx__45, dky__46, dkz__47, qkxx__54, qkxy__55, qkxz__56, qkyy__57, qkyz__58, qkzz__59, rx__22, ry__23, rz__24, c1__93 - ik1__111.to(dtype__84), c2__94 - ik2__112.to(dtype__84), c3__95 - ik3__113.to(dtype__84), 1.0, fix__209_b, fiy__210_b, fiz__211_b, qk__41_t * c1__93 + qk__41 * c1__93_t - (vk64__91_t * ik1__111 + vk64__91 * ik1__111_t).to(dtype__84), dkx__45_t, dky__46_t, dkz__47_t, qkxx__54_t, qkxy__55_t, qkxz__56_t, qkyy__57_t, qkyz__58_t, qkzz__59_t, rx__22_t, ry__23_t, rz__24_t, c1__93_t - ik1__111_t.to(dtype__84), c2__94_t - ik2__112_t.to(dtype__84), c3__95_t - ik3__113_t.to(dtype__84))
-        ik1__111_b = ik1__111_b + (-(vk64__91 * _adj__285).to(dtype__84)).to(ik1__111.dtype)
-        ik1__111_b_t = ik1__111_b_t + (-(vk64__91_t * _adj__285 + vk64__91 * _adj__285_t).to(dtype__84)).to(ik1__111.dtype)
-        vk64__91_b = vk64__91_b + (-(_adj__285 * ik1__111).to(dtype__84)).to(vk64__91.dtype)
-        vk64__91_b_t = vk64__91_b_t + (-(_adj__285_t * ik1__111 + _adj__285 * ik1__111_t).to(dtype__84)).to(vk64__91.dtype)
-        ik1__111_b = ik1__111_b + (-_adj__286.to(dtype__84)).to(ik1__111.dtype)
-        ik1__111_b_t = ik1__111_b_t + (-_adj__286_t.to(dtype__84)).to(ik1__111.dtype)
-        ik2__112_b = ik2__112_b + (-_adj__287.to(dtype__84)).to(ik2__112.dtype)
-        ik2__112_b_t = ik2__112_b_t + (-_adj__287_t.to(dtype__84)).to(ik2__112.dtype)
-        ik3__113_b = ik3__113_b + (-_adj__288.to(dtype__84)).to(ik3__113.dtype)
-        ik3__113_b_t = ik3__113_b_t + (-_adj__288_t.to(dtype__84)).to(ik3__113.dtype)
-        (_adj__289, _adj__290, _adj__291, _adj__292, _adj__289_t, _adj__290_t, _adj__291_t, _adj__292_t) = _field_r_10000000000001110_t_11111111111111110000(qi__40 * c1__93 - (vi64__90 * ki1__106).to(dtype__84), dix__42, diy__43, diz__44, qixx__48, qixy__49, qixz__50, qiyy__51, qiyz__52, qizz__53, rx__22, ry__23, rz__24, c1__93 - ki1__106.to(dtype__84), c2__94 - ki2__107.to(dtype__84), c3__95 - ki3__108.to(dtype__84), -1.0, fkx__206_b, fky__207_b, fkz__208_b, qi__40_t * c1__93 + qi__40 * c1__93_t - (vi64__90_t * ki1__106 + vi64__90 * ki1__106_t).to(dtype__84), dix__42_t, diy__43_t, diz__44_t, qixx__48_t, qixy__49_t, qixz__50_t, qiyy__51_t, qiyz__52_t, qizz__53_t, rx__22_t, ry__23_t, rz__24_t, c1__93_t - ki1__106_t.to(dtype__84), c2__94_t - ki2__107_t.to(dtype__84), c3__95_t - ki3__108_t.to(dtype__84))
-        ki1__106_b = ki1__106_b + (-(vi64__90 * _adj__289).to(dtype__84)).to(ki1__106.dtype)
-        ki1__106_b_t = ki1__106_b_t + (-(vi64__90_t * _adj__289 + vi64__90 * _adj__289_t).to(dtype__84)).to(ki1__106.dtype)
-        vi64__90_b = vi64__90_b + (-(_adj__289 * ki1__106).to(dtype__84)).to(vi64__90.dtype)
-        vi64__90_b_t = vi64__90_b_t + (-(_adj__289_t * ki1__106 + _adj__289 * ki1__106_t).to(dtype__84)).to(vi64__90.dtype)
-        ki1__106_b = ki1__106_b + (-_adj__290.to(dtype__84)).to(ki1__106.dtype)
-        ki1__106_b_t = ki1__106_b_t + (-_adj__290_t.to(dtype__84)).to(ki1__106.dtype)
-        ki2__107_b = ki2__107_b + (-_adj__291.to(dtype__84)).to(ki2__107.dtype)
-        ki2__107_b_t = ki2__107_b_t + (-_adj__291_t.to(dtype__84)).to(ki2__107.dtype)
-        ki3__108_b = ki3__108_b + (-_adj__292.to(dtype__84)).to(ki3__108.dtype)
-        ki3__108_b_t = ki3__108_b_t + (-_adj__292_t.to(dtype__84)).to(ki3__108.dtype)
+        _cot__272 = tl.load(gdu_ptr + e__13 * 2 + 1, mask=m__6, other=0.0)
+        ov2__128_b = ov2__128_b + (-(_cot__272 * u_scale__231) * keep__71).to(ov2__128.dtype)
+        ov2__128_b_t = ov2__128_b_t
+        _cot__273 = tl.load(gdu_ptr + e__13 * 2, mask=m__6, other=0.0)
+        ov1__127_b = ov1__127_b + (-(_cot__273 * u_scale__231) * keep__71).to(ov1__127.dtype)
+        ov1__127_b_t = ov1__127_b_t
+        _cot__274 = tl.load(gfp_ptr + 2 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fiz__212_b = fiz__212_b + (_cot__274 * sp__230).to(acc__2).to(fiz__212.dtype)
+        _cot__275 = tl.load(gfp_ptr + 1 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fiy__211_b = fiy__211_b + (_cot__275 * sp__230).to(acc__2).to(fiy__211.dtype)
+        _cot__276 = tl.load(gfp_ptr + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fix__210_b = fix__210_b + (_cot__276 * sp__230).to(acc__2).to(fix__210.dtype)
+        _cot__277 = tl.load(gfp_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+        fkz__209_b = fkz__209_b + (_cot__277 * sp__230).to(acc__2).to(fkz__209.dtype)
+        _cot__278 = tl.load(gfp_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+        fky__208_b = fky__208_b + (_cot__278 * sp__230).to(acc__2).to(fky__208.dtype)
+        _cot__279 = tl.load(gfp_ptr + k__17 * 3, mask=m__6, other=0.0)
+        fkx__207_b = fkx__207_b + (_cot__279 * sp__230).to(acc__2).to(fkx__207.dtype)
+        _cot__280 = tl.load(gfd_ptr + 2 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fiz__212_b = fiz__212_b + (_cot__280 * sd__229).to(acc__2).to(fiz__212.dtype)
+        _cot__281 = tl.load(gfd_ptr + 1 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fiy__211_b = fiy__211_b + (_cot__281 * sd__229).to(acc__2).to(fiy__211.dtype)
+        _cot__282 = tl.load(gfd_ptr + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+        fix__210_b = fix__210_b + (_cot__282 * sd__229).to(acc__2).to(fix__210.dtype)
+        _cot__283 = tl.load(gfd_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+        fkz__209_b = fkz__209_b + (_cot__283 * sd__229).to(acc__2).to(fkz__209.dtype)
+        _cot__284 = tl.load(gfd_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+        fky__208_b = fky__208_b + (_cot__284 * sd__229).to(acc__2).to(fky__208.dtype)
+        _cot__285 = tl.load(gfd_ptr + k__17 * 3, mask=m__6, other=0.0)
+        fkx__207_b = fkx__207_b + (_cot__285 * sd__229).to(acc__2).to(fkx__207.dtype)
+        _adj__286, _adj__287, _adj__288, _adj__289, _adj__286_t, _adj__287_t, _adj__288_t, _adj__289_t = _field_r_10000000000001110_t_11111111111111110000(qk__42 * c1__94 - (vk64__92 * ik1__112).to(dtype__85), dkx__46, dky__47, dkz__48, qkxx__55, qkxy__56, qkxz__57, qkyy__58, qkyz__59, qkzz__60, rx__23, ry__24, rz__25, c1__94 - ik1__112.to(dtype__85), c2__95 - ik2__113.to(dtype__85), c3__96 - ik3__114.to(dtype__85), 1.0, fix__210_b, fiy__211_b, fiz__212_b, qk__42_t * c1__94 + qk__42 * c1__94_t - (vk64__92_t * ik1__112 + vk64__92 * ik1__112_t).to(dtype__85), dkx__46_t, dky__47_t, dkz__48_t, qkxx__55_t, qkxy__56_t, qkxz__57_t, qkyy__58_t, qkyz__59_t, qkzz__60_t, rx__23_t, ry__24_t, rz__25_t, c1__94_t - ik1__112_t.to(dtype__85), c2__95_t - ik2__113_t.to(dtype__85), c3__96_t - ik3__114_t.to(dtype__85))
+        ik1__112_b = ik1__112_b + (-(vk64__92 * _adj__286).to(dtype__85)).to(ik1__112.dtype)
+        ik1__112_b_t = ik1__112_b_t + (-(vk64__92_t * _adj__286 + vk64__92 * _adj__286_t).to(dtype__85)).to(ik1__112.dtype)
+        vk64__92_b = vk64__92_b + (-(_adj__286 * ik1__112).to(dtype__85)).to(vk64__92.dtype)
+        vk64__92_b_t = vk64__92_b_t + (-(_adj__286_t * ik1__112 + _adj__286 * ik1__112_t).to(dtype__85)).to(vk64__92.dtype)
+        ik1__112_b = ik1__112_b + (-_adj__287.to(dtype__85)).to(ik1__112.dtype)
+        ik1__112_b_t = ik1__112_b_t + (-_adj__287_t.to(dtype__85)).to(ik1__112.dtype)
+        ik2__113_b = ik2__113_b + (-_adj__288.to(dtype__85)).to(ik2__113.dtype)
+        ik2__113_b_t = ik2__113_b_t + (-_adj__288_t.to(dtype__85)).to(ik2__113.dtype)
+        ik3__114_b = ik3__114_b + (-_adj__289.to(dtype__85)).to(ik3__114.dtype)
+        ik3__114_b_t = ik3__114_b_t + (-_adj__289_t.to(dtype__85)).to(ik3__114.dtype)
+        _adj__290, _adj__291, _adj__292, _adj__293, _adj__290_t, _adj__291_t, _adj__292_t, _adj__293_t = _field_r_10000000000001110_t_11111111111111110000(qi__41 * c1__94 - (vi64__91 * ki1__107).to(dtype__85), dix__43, diy__44, diz__45, qixx__49, qixy__50, qixz__51, qiyy__52, qiyz__53, qizz__54, rx__23, ry__24, rz__25, c1__94 - ki1__107.to(dtype__85), c2__95 - ki2__108.to(dtype__85), c3__96 - ki3__109.to(dtype__85), -1.0, fkx__207_b, fky__208_b, fkz__209_b, qi__41_t * c1__94 + qi__41 * c1__94_t - (vi64__91_t * ki1__107 + vi64__91 * ki1__107_t).to(dtype__85), dix__43_t, diy__44_t, diz__45_t, qixx__49_t, qixy__50_t, qixz__51_t, qiyy__52_t, qiyz__53_t, qizz__54_t, rx__23_t, ry__24_t, rz__25_t, c1__94_t - ki1__107_t.to(dtype__85), c2__95_t - ki2__108_t.to(dtype__85), c3__96_t - ki3__109_t.to(dtype__85))
+        ki1__107_b = ki1__107_b + (-(vi64__91 * _adj__290).to(dtype__85)).to(ki1__107.dtype)
+        ki1__107_b_t = ki1__107_b_t + (-(vi64__91_t * _adj__290 + vi64__91 * _adj__290_t).to(dtype__85)).to(ki1__107.dtype)
+        vi64__91_b = vi64__91_b + (-(_adj__290 * ki1__107).to(dtype__85)).to(vi64__91.dtype)
+        vi64__91_b_t = vi64__91_b_t + (-(_adj__290_t * ki1__107 + _adj__290 * ki1__107_t).to(dtype__85)).to(vi64__91.dtype)
+        ki1__107_b = ki1__107_b + (-_adj__291.to(dtype__85)).to(ki1__107.dtype)
+        ki1__107_b_t = ki1__107_b_t + (-_adj__291_t.to(dtype__85)).to(ki1__107.dtype)
+        ki2__108_b = ki2__108_b + (-_adj__292.to(dtype__85)).to(ki2__108.dtype)
+        ki2__108_b_t = ki2__108_b_t + (-_adj__292_t.to(dtype__85)).to(ki2__108.dtype)
+        ki3__109_b = ki3__109_b + (-_adj__293.to(dtype__85)).to(ki3__109.dtype)
+        ki3__109_b_t = ki3__109_b_t + (-_adj__293_t.to(dtype__85)).to(ki3__109.dtype)
     if GROUP != 1:
-        _cot__293 = tl.load(ge_ptr + k__16 * 4 + 3, mask=m__5, other=0.0)
-        e_ct__205_b = e_ct__205_b + (0.5 * _cot__293).to(acc__1).to(e_ct__205.dtype)
-        _cot__294 = tl.load(ge_ptr + 3 + i__15 * 4, mask=same__19 | tail__20 | rest__21, other=0.0)
-        e_ct__205_b = e_ct__205_b + (0.5 * _cot__294).to(acc__1).to(e_ct__205.dtype)
-        _cot__295 = tl.load(ge_ptr + k__16 * 4 + 2, mask=m__5, other=0.0)
-        e_disp__193_b = e_disp__193_b + (0.5 * _cot__295).to(acc__1).to(e_disp__193.dtype)
-        _cot__296 = tl.load(ge_ptr + 2 + i__15 * 4, mask=same__19 | tail__20 | rest__21, other=0.0)
-        e_disp__193_b = e_disp__193_b + (0.5 * _cot__296).to(acc__1).to(e_disp__193.dtype)
-        _cot__297 = tl.load(ge_ptr + k__16 * 4 + 1, mask=m__5, other=0.0)
-        e_rep__171_b = e_rep__171_b + (0.5 * _cot__297).to(acc__1).to(e_rep__171.dtype)
-        _cot__298 = tl.load(ge_ptr + 1 + i__15 * 4, mask=same__19 | tail__20 | rest__21, other=0.0)
-        e_rep__171_b = e_rep__171_b + (0.5 * _cot__298).to(acc__1).to(e_rep__171.dtype)
+        _cot__294 = tl.load(ge_ptr + k__17 * 4 + 3, mask=m__6, other=0.0)
+        e_ct__206_b = e_ct__206_b + (0.5 * _cot__294).to(acc__2).to(e_ct__206.dtype)
+        _cot__295 = tl.load(ge_ptr + 3 + i__16 * 4, mask=same__20 | tail__21 | rest__22, other=0.0)
+        e_ct__206_b = e_ct__206_b + (0.5 * _cot__295).to(acc__2).to(e_ct__206.dtype)
+        _cot__296 = tl.load(ge_ptr + k__17 * 4 + 2, mask=m__6, other=0.0)
+        e_disp__194_b = e_disp__194_b + (0.5 * _cot__296).to(acc__2).to(e_disp__194.dtype)
+        _cot__297 = tl.load(ge_ptr + 2 + i__16 * 4, mask=same__20 | tail__21 | rest__22, other=0.0)
+        e_disp__194_b = e_disp__194_b + (0.5 * _cot__297).to(acc__2).to(e_disp__194.dtype)
+        _cot__298 = tl.load(ge_ptr + k__17 * 4 + 1, mask=m__6, other=0.0)
+        e_rep__172_b = e_rep__172_b + (0.5 * _cot__298).to(acc__2).to(e_rep__172.dtype)
+        _cot__299 = tl.load(ge_ptr + 1 + i__16 * 4, mask=same__20 | tail__21 | rest__22, other=0.0)
+        e_rep__172_b = e_rep__172_b + (0.5 * _cot__299).to(acc__2).to(e_rep__172.dtype)
     if GROUP != 2:
-        _cot__299 = tl.load(ge_ptr + k__16 * 4, mask=m__5, other=0.0)
-        e_mp__145_b = e_mp__145_b + (0.5 * _cot__299).to(acc__1).to(e_mp__145.dtype)
-        _cot__300 = tl.load(ge_ptr + i__15 * 4, mask=same__19 | tail__20 | rest__21, other=0.0)
-        e_mp__145_b = e_mp__145_b + (0.5 * _cot__300).to(acc__1).to(e_mp__145.dtype)
+        _cot__300 = tl.load(ge_ptr + k__17 * 4, mask=m__6, other=0.0)
+        e_mp__146_b = e_mp__146_b + (0.5 * _cot__300).to(acc__2).to(e_mp__146.dtype)
+        _cot__301 = tl.load(ge_ptr + i__16 * 4, mask=same__20 | tail__21 | rest__22, other=0.0)
+        e_mp__146_b = e_mp__146_b + (0.5 * _cot__301).to(acc__2).to(e_mp__146.dtype)
     if GROUP != 1:
         if SW_CT > 0:
-            e_ct__204_b = e_ct__204_b + e_ct__205_b.to(e_ct__204.dtype)
-            e_ct__200_b = e_ct__200_b + (e_ct__204_b * sw__203).to(e_ct__200.dtype)
-            e_ct__200_b_t = e_ct__200_b_t + (e_ct__204_b * sw__203_t).to(e_ct__200.dtype)
+            e_ct__205_b = e_ct__205_b + e_ct__206_b.to(e_ct__205.dtype)
+            e_ct__201_b = e_ct__201_b + (e_ct__205_b * sw__204).to(e_ct__201.dtype)
+            e_ct__201_b_t = e_ct__201_b_t + (e_ct__205_b * sw__204_t).to(e_ct__201.dtype)
         else:
-            e_ct__200_b = e_ct__200_b + e_ct__205_b.to(e_ct__200.dtype)
-            e_ct__200_b_t = e_ct__200_b_t
-        t1__198_b = t1__198_b + (-e_ct__200_b * s1__25).to(t1__198.dtype)
-        t1__198_b_t = t1__198_b_t + (-e_ct__200_b_t * s1__25).to(t1__198.dtype)
-        t2__199_b = t2__199_b + (-e_ct__200_b * s1__25).to(t2__199.dtype)
-        t2__199_b_t = t2__199_b_t + (-e_ct__200_b_t * s1__25).to(t2__199.dtype)
-        eps_k__195_b = eps_k__195_b + tl.where(eta_i__196 > 0.0, t2__199_b * libdevice.exp(-eta_i__196 * R__66), 0.0).to(eps_k__195.dtype)
-        eps_k__195_b_t = eps_k__195_b_t + tl.where(eta_i__196 > 0.0, t2__199_b_t * libdevice.exp(-eta_i__196 * R__66) + t2__199_b * (libdevice.exp(-eta_i__196 * R__66) * (-eta_i__196 * R__66_t)), 0.0).to(eps_k__195.dtype)
-        eta_i__196_b = eta_i__196_b + tl.where(eta_i__196 > 0.0, eps_k__195 * (libdevice.exp(-eta_i__196 * R__66) * (-t2__199_b * R__66)), 0.0).to(eta_i__196.dtype)
-        eta_i__196_b_t = eta_i__196_b_t + tl.where(eta_i__196 > 0.0, eps_k__195 * (libdevice.exp(-eta_i__196 * R__66) * (-eta_i__196 * R__66_t) * (-t2__199_b * R__66) + libdevice.exp(-eta_i__196 * R__66) * (-t2__199_b_t * R__66 + -t2__199_b * R__66_t)), 0.0).to(eta_i__196.dtype)
-        eps_i__194_b = eps_i__194_b + tl.where(eta_k__197 > 0.0, t1__198_b * libdevice.exp(-eta_k__197 * R__66), 0.0).to(eps_i__194.dtype)
-        eps_i__194_b_t = eps_i__194_b_t + tl.where(eta_k__197 > 0.0, t1__198_b_t * libdevice.exp(-eta_k__197 * R__66) + t1__198_b * (libdevice.exp(-eta_k__197 * R__66) * (-eta_k__197 * R__66_t)), 0.0).to(eps_i__194.dtype)
-        eta_k__197_b = eta_k__197_b + tl.where(eta_k__197 > 0.0, eps_i__194 * (libdevice.exp(-eta_k__197 * R__66) * (-t1__198_b * R__66)), 0.0).to(eta_k__197.dtype)
-        eta_k__197_b_t = eta_k__197_b_t + tl.where(eta_k__197 > 0.0, eps_i__194 * (libdevice.exp(-eta_k__197 * R__66) * (-eta_k__197 * R__66_t) * (-t1__198_b * R__66) + libdevice.exp(-eta_k__197 * R__66) * (-t1__198_b_t * R__66 + -t1__198_b * R__66_t)), 0.0).to(eta_k__197.dtype)
-        tl.atomic_add(pk__61_g + 8, eta_k__197_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g_t + 8, eta_k__197_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 8, eta_i__196_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g_t + 8, eta_i__196_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 7, eps_k__195_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g_t + 7, eps_k__195_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 7, eps_i__194_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g_t + 7, eps_i__194_b_t, mask=m__5, sem='relaxed')
+            e_ct__201_b = e_ct__201_b + e_ct__206_b.to(e_ct__201.dtype)
+            e_ct__201_b_t = e_ct__201_b_t
+        t1__199_b = t1__199_b + (-e_ct__201_b * s1__26).to(t1__199.dtype)
+        t1__199_b_t = t1__199_b_t + (-e_ct__201_b_t * s1__26).to(t1__199.dtype)
+        t2__200_b = t2__200_b + (-e_ct__201_b * s1__26).to(t2__200.dtype)
+        t2__200_b_t = t2__200_b_t + (-e_ct__201_b_t * s1__26).to(t2__200.dtype)
+        eps_k__196_b = eps_k__196_b + tl.where(eta_i__197 > 0.0, t2__200_b * libdevice.exp(-eta_i__197 * R__67), 0.0).to(eps_k__196.dtype)
+        eps_k__196_b_t = eps_k__196_b_t + tl.where(eta_i__197 > 0.0, t2__200_b_t * libdevice.exp(-eta_i__197 * R__67) + t2__200_b * (libdevice.exp(-eta_i__197 * R__67) * (-eta_i__197 * R__67_t)), 0.0).to(eps_k__196.dtype)
+        eta_i__197_b = eta_i__197_b + tl.where(eta_i__197 > 0.0, eps_k__196 * (libdevice.exp(-eta_i__197 * R__67) * (-t2__200_b * R__67)), 0.0).to(eta_i__197.dtype)
+        eta_i__197_b_t = eta_i__197_b_t + tl.where(eta_i__197 > 0.0, eps_k__196 * (libdevice.exp(-eta_i__197 * R__67) * (-eta_i__197 * R__67_t) * (-t2__200_b * R__67) + libdevice.exp(-eta_i__197 * R__67) * (-t2__200_b_t * R__67 + -t2__200_b * R__67_t)), 0.0).to(eta_i__197.dtype)
+        eps_i__195_b = eps_i__195_b + tl.where(eta_k__198 > 0.0, t1__199_b * libdevice.exp(-eta_k__198 * R__67), 0.0).to(eps_i__195.dtype)
+        eps_i__195_b_t = eps_i__195_b_t + tl.where(eta_k__198 > 0.0, t1__199_b_t * libdevice.exp(-eta_k__198 * R__67) + t1__199_b * (libdevice.exp(-eta_k__198 * R__67) * (-eta_k__198 * R__67_t)), 0.0).to(eps_i__195.dtype)
+        eta_k__198_b = eta_k__198_b + tl.where(eta_k__198 > 0.0, eps_i__195 * (libdevice.exp(-eta_k__198 * R__67) * (-t1__199_b * R__67)), 0.0).to(eta_k__198.dtype)
+        eta_k__198_b_t = eta_k__198_b_t + tl.where(eta_k__198 > 0.0, eps_i__195 * (libdevice.exp(-eta_k__198 * R__67) * (-eta_k__198 * R__67_t) * (-t1__199_b * R__67) + libdevice.exp(-eta_k__198 * R__67) * (-t1__199_b_t * R__67 + -t1__199_b * R__67_t)), 0.0).to(eta_k__198.dtype)
+        tl.atomic_add(pk__62_g + 8, eta_k__198_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g_t + 8, eta_k__198_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 8, eta_i__197_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g_t + 8, eta_i__197_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 7, eps_k__196_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g_t + 7, eps_k__196_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 7, eps_i__195_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g_t + 7, eps_i__195_b_t, mask=m__6, sem='relaxed')
         if SW_DISP > 0:
-            e_disp__192_b = e_disp__192_b + e_disp__193_b.to(e_disp__192.dtype)
-            e_disp__188_b = e_disp__188_b + (e_disp__192_b * sw__191).to(e_disp__188.dtype)
-            e_disp__188_b_t = e_disp__188_b_t + (e_disp__192_b * sw__191_t).to(e_disp__188.dtype)
+            e_disp__193_b = e_disp__193_b + e_disp__194_b.to(e_disp__193.dtype)
+            e_disp__189_b = e_disp__189_b + (e_disp__193_b * sw__192).to(e_disp__189.dtype)
+            e_disp__189_b_t = e_disp__189_b_t + (e_disp__193_b * sw__192_t).to(e_disp__189.dtype)
         else:
-            e_disp__188_b = e_disp__188_b + e_disp__193_b.to(e_disp__188.dtype)
-            e_disp__188_b_t = e_disp__188_b_t
-        c6__177_b = c6__177_b + (-e_disp__188_b * inv2__187 * inv2__187 * inv2__187 * (s5__29 * fm1__183 * (fm1__183 + 2.0) + (s5__29 - 1.0) + g__186) * keep_d__71).to(c6__177.dtype)
-        c6__177_b_t = c6__177_b_t + (((((-e_disp__188_b_t * inv2__187 + -e_disp__188_b * inv2__187_t) * inv2__187 + -e_disp__188_b * inv2__187 * inv2__187_t) * inv2__187 + -e_disp__188_b * inv2__187 * inv2__187 * inv2__187_t) * (s5__29 * fm1__183 * (fm1__183 + 2.0) + (s5__29 - 1.0) + g__186) + -e_disp__188_b * inv2__187 * inv2__187 * inv2__187 * (s5__29 * fm1__183_t * (fm1__183 + 2.0) + s5__29 * fm1__183 * fm1__183_t + g__186_t)) * keep_d__71).to(c6__177.dtype)
-        fm1__183_b = fm1__183_b + (-c6__177 * inv2__187 * inv2__187 * inv2__187 * (s5__29 * e_disp__188_b * (fm1__183 + 2.0) + s5__29 * fm1__183 * e_disp__188_b) * keep_d__71).to(fm1__183.dtype)
-        fm1__183_b_t = fm1__183_b_t + ((((-c6__177 * inv2__187_t * inv2__187 + -c6__177 * inv2__187 * inv2__187_t) * inv2__187 + -c6__177 * inv2__187 * inv2__187 * inv2__187_t) * (s5__29 * e_disp__188_b * (fm1__183 + 2.0) + s5__29 * fm1__183 * e_disp__188_b) + -c6__177 * inv2__187 * inv2__187 * inv2__187 * (s5__29 * e_disp__188_b_t * (fm1__183 + 2.0) + s5__29 * e_disp__188_b * fm1__183_t + (s5__29 * fm1__183_t * e_disp__188_b + s5__29 * fm1__183 * e_disp__188_b_t))) * keep_d__71).to(fm1__183.dtype)
-        dd1__179_b = dd1__179_b + (-0.5 * (fm1__183_b * R3__182)).to(dtype__84).to(dd1__179.dtype)
-        dd1__179_b_t = dd1__179_b_t + (-0.5 * (fm1__183_b_t * R3__182 + fm1__183_b * R3__182_t)).to(dtype__84).to(dd1__179.dtype)
-        dd2__180_b = dd2__180_b + (-0.5 * (fm1__183_b * R3__182 * R64__80 * R64__80)).to(dtype__84).to(dd2__180.dtype)
-        dd2__180_b_t = dd2__180_b_t + (-0.5 * (((fm1__183_b_t * R3__182 + fm1__183_b * R3__182_t) * R64__80 + fm1__183_b * R3__182 * R64__80_t) * R64__80 + fm1__183_b * R3__182 * R64__80 * R64__80_t)).to(dtype__84).to(dd2__180.dtype)
-        (_adj__301, _adj__302, _adj__301_t, _adj__302_t) = overlap_deficit3_r_00011_t_011000110(c_ptr, R64__80, inv64__81, da_i__173.to(R64__80.dtype), da_k__174.to(R64__80.dtype), dd0__178_b, dd1__179_b, dd2__180_b, dd3__181_b, R64__80_t, inv64__81_t, dd1__179_b_t, dd2__180_b_t)
-        da_i__173_b = da_i__173_b + _adj__301.to(R64__80.dtype).to(da_i__173.dtype)
-        da_i__173_b_t = da_i__173_b_t + _adj__301_t.to(R64__80.dtype).to(da_i__173.dtype)
-        da_k__174_b = da_k__174_b + _adj__302.to(R64__80.dtype).to(da_k__174.dtype)
-        da_k__174_b_t = da_k__174_b_t + _adj__302_t.to(R64__80.dtype).to(da_k__174.dtype)
-        _h__175_b = _h__175_b + (c6__177_b * _h__176).to(_h__175.dtype)
-        _h__175_b_t = _h__175_b_t + (c6__177_b_t * _h__176).to(_h__175.dtype)
-        _h__176_b = _h__176_b + (_h__175 * c6__177_b).to(_h__176.dtype)
-        _h__176_b_t = _h__176_b_t + (_h__175 * c6__177_b_t).to(_h__176.dtype)
-        tl.atomic_add(pk__61_g + 6, _h__176_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g_t + 6, _h__176_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 6, _h__175_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g_t + 6, _h__175_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 5, da_k__174_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g_t + 5, da_k__174_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 5, da_i__173_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g_t + 5, da_i__173_b_t, mask=m__5, sem='relaxed')
+            e_disp__189_b = e_disp__189_b + e_disp__194_b.to(e_disp__189.dtype)
+            e_disp__189_b_t = e_disp__189_b_t
+        c6__178_b = c6__178_b + (-e_disp__189_b * inv2__188 * inv2__188 * inv2__188 * (s5__30 * fm1__184 * (fm1__184 + 2.0) + (s5__30 - 1.0) + g__187) * keep_d__72).to(c6__178.dtype)
+        c6__178_b_t = c6__178_b_t + (((((-e_disp__189_b_t * inv2__188 + -e_disp__189_b * inv2__188_t) * inv2__188 + -e_disp__189_b * inv2__188 * inv2__188_t) * inv2__188 + -e_disp__189_b * inv2__188 * inv2__188 * inv2__188_t) * (s5__30 * fm1__184 * (fm1__184 + 2.0) + (s5__30 - 1.0) + g__187) + -e_disp__189_b * inv2__188 * inv2__188 * inv2__188 * (s5__30 * fm1__184_t * (fm1__184 + 2.0) + s5__30 * fm1__184 * fm1__184_t + g__187_t)) * keep_d__72).to(c6__178.dtype)
+        fm1__184_b = fm1__184_b + (-c6__178 * inv2__188 * inv2__188 * inv2__188 * (s5__30 * e_disp__189_b * (fm1__184 + 2.0) + s5__30 * fm1__184 * e_disp__189_b) * keep_d__72).to(fm1__184.dtype)
+        fm1__184_b_t = fm1__184_b_t + ((((-c6__178 * inv2__188_t * inv2__188 + -c6__178 * inv2__188 * inv2__188_t) * inv2__188 + -c6__178 * inv2__188 * inv2__188 * inv2__188_t) * (s5__30 * e_disp__189_b * (fm1__184 + 2.0) + s5__30 * fm1__184 * e_disp__189_b) + -c6__178 * inv2__188 * inv2__188 * inv2__188 * (s5__30 * e_disp__189_b_t * (fm1__184 + 2.0) + s5__30 * e_disp__189_b * fm1__184_t + (s5__30 * fm1__184_t * e_disp__189_b + s5__30 * fm1__184 * e_disp__189_b_t))) * keep_d__72).to(fm1__184.dtype)
+        dd1__180_b = dd1__180_b + (-0.5 * (fm1__184_b * R3__183)).to(dtype__85).to(dd1__180.dtype)
+        dd1__180_b_t = dd1__180_b_t + (-0.5 * (fm1__184_b_t * R3__183 + fm1__184_b * R3__183_t)).to(dtype__85).to(dd1__180.dtype)
+        dd2__181_b = dd2__181_b + (-0.5 * (fm1__184_b * R3__183 * R64__81 * R64__81)).to(dtype__85).to(dd2__181.dtype)
+        dd2__181_b_t = dd2__181_b_t + (-0.5 * (((fm1__184_b_t * R3__183 + fm1__184_b * R3__183_t) * R64__81 + fm1__184_b * R3__183 * R64__81_t) * R64__81 + fm1__184_b * R3__183 * R64__81 * R64__81_t)).to(dtype__85).to(dd2__181.dtype)
+        _adj__302, _adj__303, _adj__302_t, _adj__303_t = overlap_deficit3_r_00011_t_011000110(c_ptr, R64__81, inv64__82, da_i__174.to(R64__81.dtype), da_k__175.to(R64__81.dtype), dd0__179_b, dd1__180_b, dd2__181_b, dd3__182_b, R64__81_t, inv64__82_t, dd1__180_b_t, dd2__181_b_t)
+        da_i__174_b = da_i__174_b + _adj__302.to(R64__81.dtype).to(da_i__174.dtype)
+        da_i__174_b_t = da_i__174_b_t + _adj__302_t.to(R64__81.dtype).to(da_i__174.dtype)
+        da_k__175_b = da_k__175_b + _adj__303.to(R64__81.dtype).to(da_k__175.dtype)
+        da_k__175_b_t = da_k__175_b_t + _adj__303_t.to(R64__81.dtype).to(da_k__175.dtype)
+        _h__176_b = _h__176_b + (c6__178_b * _h__177).to(_h__176.dtype)
+        _h__176_b_t = _h__176_b_t + (c6__178_b_t * _h__177).to(_h__176.dtype)
+        _h__177_b = _h__177_b + (_h__176 * c6__178_b).to(_h__177.dtype)
+        _h__177_b_t = _h__177_b_t + (_h__176 * c6__178_b_t).to(_h__177.dtype)
+        tl.atomic_add(pk__62_g + 6, _h__177_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g_t + 6, _h__177_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 6, _h__176_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g_t + 6, _h__176_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 5, da_k__175_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g_t + 5, da_k__175_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 5, da_i__174_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g_t + 5, da_i__174_b_t, mask=m__6, sem='relaxed')
         if SW_REP > 0:
-            e_rep__168_b = e_rep__168_b + e_rep__171_b.to(e_rep__168.dtype)
-            e_rep__164_b = e_rep__164_b + (e_rep__168_b * sw__167).to(e_rep__164.dtype)
-            e_rep__164_b_t = e_rep__164_b_t + (e_rep__168_b * sw__167_t).to(e_rep__164.dtype)
+            e_rep__169_b = e_rep__169_b + e_rep__172_b.to(e_rep__169.dtype)
+            e_rep__165_b = e_rep__165_b + (e_rep__169_b * sw__168).to(e_rep__165.dtype)
+            e_rep__165_b_t = e_rep__165_b_t + (e_rep__169_b * sw__168_t).to(e_rep__165.dtype)
         else:
-            e_rep__164_b = e_rep__164_b + e_rep__171_b.to(e_rep__164.dtype)
-            e_rep__164_b_t = e_rep__164_b_t
-        _h__163_b = _h__163_b + (rep_k_i__146 * rep_k_k__147 * e_rep__164_b * inv__67 * s4__28).to(_h__163.dtype)
-        _h__163_b_t = _h__163_b_t + ((rep_k_i__146 * rep_k_k__147 * e_rep__164_b_t * inv__67 + rep_k_i__146 * rep_k_k__147 * e_rep__164_b * inv__67_t) * s4__28).to(_h__163.dtype)
-        rep_k_i__146_b = rep_k_i__146_b + (e_rep__164_b * rep_k_k__147 * _h__163 * inv__67 * s4__28).to(rep_k_i__146.dtype)
-        rep_k_i__146_b_t = rep_k_i__146_b_t + (((e_rep__164_b_t * rep_k_k__147 * _h__163 + e_rep__164_b * rep_k_k__147 * _h__163_t) * inv__67 + e_rep__164_b * rep_k_k__147 * _h__163 * inv__67_t) * s4__28).to(rep_k_i__146.dtype)
-        rep_k_k__147_b = rep_k_k__147_b + (rep_k_i__146 * e_rep__164_b * _h__163 * inv__67 * s4__28).to(rep_k_k__147.dtype)
-        rep_k_k__147_b_t = rep_k_k__147_b_t + (((rep_k_i__146 * e_rep__164_b_t * _h__163 + rep_k_i__146 * e_rep__164_b * _h__163_t) * inv__67 + rep_k_i__146 * e_rep__164_b * _h__163 * inv__67_t) * s4__28).to(rep_k_k__147.dtype)
-        (_adj__303, _adj__304, _adj__305, _adj__306, _adj__307, _adj__308, _adj__309, _adj__310, _adj__311, _adj__303_t, _adj__304_t, _adj__305_t, _adj__306_t, _adj__307_t, _adj__308_t, _adj__309_t, _adj__310_t, _adj__311_t) = _energy_r_100000000000000000000011111111_t_1111111111111111111111111111111(rep_v_i__150 * rep_v_k__151 * sq0__158, -dix__42, -diy__43, -diz__44, -qixx__48, -qixy__49, -qixz__50, -qiyy__51, -qiyz__52, -qizz__53, -dkx__45, -dky__46, -dkz__47, -qkxx__54, -qkxy__55, -qkxz__56, -qkyy__57, -qkyz__58, -qkzz__59, rx__22, ry__23, rz__24, rep_v_k__151 * sq1__159, rep_v_k__151 * sq2__160, rep_v_i__150 * sq1__159, rep_v_i__150 * sq2__160, sq1__159, sq2__160, sq3__161, sq4__162, _h__163_b, rep_v_i__150 * rep_v_k__151 * sq0__158_t, -dix__42_t, -diy__43_t, -diz__44_t, -qixx__48_t, -qixy__49_t, -qixz__50_t, -qiyy__51_t, -qiyz__52_t, -qizz__53_t, -dkx__45_t, -dky__46_t, -dkz__47_t, -qkxx__54_t, -qkxy__55_t, -qkxz__56_t, -qkyy__57_t, -qkyz__58_t, -qkzz__59_t, rx__22_t, ry__23_t, rz__24_t, rep_v_k__151 * sq1__159_t, rep_v_k__151 * sq2__160_t, rep_v_i__150 * sq1__159_t, rep_v_i__150 * sq2__160_t, sq1__159_t, sq2__160_t, sq3__161_t, sq4__162_t, _h__163_b_t)
-        rep_v_i__150_b = rep_v_i__150_b + (_adj__303 * rep_v_k__151 * sq0__158).to(rep_v_i__150.dtype)
-        rep_v_i__150_b_t = rep_v_i__150_b_t + (_adj__303_t * rep_v_k__151 * sq0__158 + _adj__303 * rep_v_k__151 * sq0__158_t).to(rep_v_i__150.dtype)
-        rep_v_k__151_b = rep_v_k__151_b + (rep_v_i__150 * _adj__303 * sq0__158).to(rep_v_k__151.dtype)
-        rep_v_k__151_b_t = rep_v_k__151_b_t + (rep_v_i__150 * _adj__303_t * sq0__158 + rep_v_i__150 * _adj__303 * sq0__158_t).to(rep_v_k__151.dtype)
-        sq0__158_b = sq0__158_b + (rep_v_i__150 * rep_v_k__151 * _adj__303).to(sq0__158.dtype)
-        sq0__158_b_t = sq0__158_b_t + (rep_v_i__150 * rep_v_k__151 * _adj__303_t).to(sq0__158.dtype)
-        rep_v_k__151_b = rep_v_k__151_b + (_adj__304 * sq1__159).to(rep_v_k__151.dtype)
-        rep_v_k__151_b_t = rep_v_k__151_b_t + (_adj__304_t * sq1__159 + _adj__304 * sq1__159_t).to(rep_v_k__151.dtype)
-        sq1__159_b = sq1__159_b + (rep_v_k__151 * _adj__304).to(sq1__159.dtype)
-        sq1__159_b_t = sq1__159_b_t + (rep_v_k__151 * _adj__304_t).to(sq1__159.dtype)
-        rep_v_k__151_b = rep_v_k__151_b + (_adj__305 * sq2__160).to(rep_v_k__151.dtype)
-        rep_v_k__151_b_t = rep_v_k__151_b_t + (_adj__305_t * sq2__160 + _adj__305 * sq2__160_t).to(rep_v_k__151.dtype)
-        sq2__160_b = sq2__160_b + (rep_v_k__151 * _adj__305).to(sq2__160.dtype)
-        sq2__160_b_t = sq2__160_b_t + (rep_v_k__151 * _adj__305_t).to(sq2__160.dtype)
-        rep_v_i__150_b = rep_v_i__150_b + (_adj__306 * sq1__159).to(rep_v_i__150.dtype)
-        rep_v_i__150_b_t = rep_v_i__150_b_t + (_adj__306_t * sq1__159 + _adj__306 * sq1__159_t).to(rep_v_i__150.dtype)
-        sq1__159_b = sq1__159_b + (rep_v_i__150 * _adj__306).to(sq1__159.dtype)
-        sq1__159_b_t = sq1__159_b_t + (rep_v_i__150 * _adj__306_t).to(sq1__159.dtype)
-        rep_v_i__150_b = rep_v_i__150_b + (_adj__307 * sq2__160).to(rep_v_i__150.dtype)
-        rep_v_i__150_b_t = rep_v_i__150_b_t + (_adj__307_t * sq2__160 + _adj__307 * sq2__160_t).to(rep_v_i__150.dtype)
-        sq2__160_b = sq2__160_b + (rep_v_i__150 * _adj__307).to(sq2__160.dtype)
-        sq2__160_b_t = sq2__160_b_t + (rep_v_i__150 * _adj__307_t).to(sq2__160.dtype)
-        sq1__159_b = sq1__159_b + _adj__308.to(sq1__159.dtype)
-        sq1__159_b_t = sq1__159_b_t + _adj__308_t.to(sq1__159.dtype)
-        sq2__160_b = sq2__160_b + _adj__309.to(sq2__160.dtype)
-        sq2__160_b_t = sq2__160_b_t + _adj__309_t.to(sq2__160.dtype)
-        sq3__161_b = sq3__161_b + _adj__310.to(sq3__161.dtype)
-        sq3__161_b_t = sq3__161_b_t + _adj__310_t.to(sq3__161.dtype)
-        sq4__162_b = sq4__162_b + _adj__311.to(sq4__162.dtype)
-        sq4__162_b_t = sq4__162_b_t + _adj__311_t.to(sq4__162.dtype)
-        sq4__156_b = sq4__156_b + sq4__162_b.to(dtype__84).to(sq4__156.dtype)
-        sq4__156_b_t = sq4__156_b_t + sq4__162_b_t.to(dtype__84).to(sq4__156.dtype)
-        sq3__155_b = sq3__155_b + sq3__161_b.to(dtype__84).to(sq3__155.dtype)
-        sq3__155_b_t = sq3__155_b_t + sq3__161_b_t.to(dtype__84).to(sq3__155.dtype)
-        sq2__154_b = sq2__154_b + sq2__160_b.to(dtype__84).to(sq2__154.dtype)
-        sq2__154_b_t = sq2__154_b_t + sq2__160_b_t.to(dtype__84).to(sq2__154.dtype)
-        sq1__153_b = sq1__153_b + sq1__159_b.to(dtype__84).to(sq1__153.dtype)
-        sq1__153_b_t = sq1__153_b_t + sq1__159_b_t.to(dtype__84).to(sq1__153.dtype)
-        sq0__152_b = sq0__152_b + sq0__158_b.to(dtype__84).to(sq0__152.dtype)
-        sq0__152_b_t = sq0__152_b_t + sq0__158_b_t.to(dtype__84).to(sq0__152.dtype)
-        (_adj__312, _adj__313, _adj__312_t, _adj__313_t) = squared_overlap5_r_00011_t_01100111110(c_ptr, R64__80, inv64__81, rep_a_i__148.to(R64__80.dtype), rep_a_k__149.to(R64__80.dtype), sq0__152_b, sq1__153_b, sq2__154_b, sq3__155_b, sq4__156_b, sq5__157_b, R64__80_t, inv64__81_t, sq0__152_b_t, sq1__153_b_t, sq2__154_b_t, sq3__155_b_t, sq4__156_b_t)
-        rep_a_i__148_b = rep_a_i__148_b + _adj__312.to(R64__80.dtype).to(rep_a_i__148.dtype)
-        rep_a_i__148_b_t = rep_a_i__148_b_t + _adj__312_t.to(R64__80.dtype).to(rep_a_i__148.dtype)
-        rep_a_k__149_b = rep_a_k__149_b + _adj__313.to(R64__80.dtype).to(rep_a_k__149.dtype)
-        rep_a_k__149_b_t = rep_a_k__149_b_t + _adj__313_t.to(R64__80.dtype).to(rep_a_k__149.dtype)
-        tl.atomic_add(pk__61_g + 4, rep_v_k__151_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g_t + 4, rep_v_k__151_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 4, rep_v_i__150_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g_t + 4, rep_v_i__150_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 3, rep_a_k__149_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g_t + 3, rep_a_k__149_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 3, rep_a_i__148_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g_t + 3, rep_a_i__148_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g + 2, rep_k_k__147_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pk__61_g_t + 2, rep_k_k__147_b_t, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g + 2, rep_k_i__146_b, mask=m__5, sem='relaxed')
-        tl.atomic_add(pi__60_g_t + 2, rep_k_i__146_b_t, mask=m__5, sem='relaxed')
+            e_rep__165_b = e_rep__165_b + e_rep__172_b.to(e_rep__165.dtype)
+            e_rep__165_b_t = e_rep__165_b_t
+        _h__164_b = _h__164_b + (rep_k_i__147 * rep_k_k__148 * e_rep__165_b * inv__68 * s4__29).to(_h__164.dtype)
+        _h__164_b_t = _h__164_b_t + ((rep_k_i__147 * rep_k_k__148 * e_rep__165_b_t * inv__68 + rep_k_i__147 * rep_k_k__148 * e_rep__165_b * inv__68_t) * s4__29).to(_h__164.dtype)
+        rep_k_i__147_b = rep_k_i__147_b + (e_rep__165_b * rep_k_k__148 * _h__164 * inv__68 * s4__29).to(rep_k_i__147.dtype)
+        rep_k_i__147_b_t = rep_k_i__147_b_t + (((e_rep__165_b_t * rep_k_k__148 * _h__164 + e_rep__165_b * rep_k_k__148 * _h__164_t) * inv__68 + e_rep__165_b * rep_k_k__148 * _h__164 * inv__68_t) * s4__29).to(rep_k_i__147.dtype)
+        rep_k_k__148_b = rep_k_k__148_b + (rep_k_i__147 * e_rep__165_b * _h__164 * inv__68 * s4__29).to(rep_k_k__148.dtype)
+        rep_k_k__148_b_t = rep_k_k__148_b_t + (((rep_k_i__147 * e_rep__165_b_t * _h__164 + rep_k_i__147 * e_rep__165_b * _h__164_t) * inv__68 + rep_k_i__147 * e_rep__165_b * _h__164 * inv__68_t) * s4__29).to(rep_k_k__148.dtype)
+        _adj__304, _adj__305, _adj__306, _adj__307, _adj__308, _adj__309, _adj__310, _adj__311, _adj__312, _adj__304_t, _adj__305_t, _adj__306_t, _adj__307_t, _adj__308_t, _adj__309_t, _adj__310_t, _adj__311_t, _adj__312_t = _energy_r_100000000000000000000011111111_t_1111111111111111111111111111111(rep_v_i__151 * rep_v_k__152 * sq0__159, -dix__43, -diy__44, -diz__45, -qixx__49, -qixy__50, -qixz__51, -qiyy__52, -qiyz__53, -qizz__54, -dkx__46, -dky__47, -dkz__48, -qkxx__55, -qkxy__56, -qkxz__57, -qkyy__58, -qkyz__59, -qkzz__60, rx__23, ry__24, rz__25, rep_v_k__152 * sq1__160, rep_v_k__152 * sq2__161, rep_v_i__151 * sq1__160, rep_v_i__151 * sq2__161, sq1__160, sq2__161, sq3__162, sq4__163, _h__164_b, rep_v_i__151 * rep_v_k__152 * sq0__159_t, -dix__43_t, -diy__44_t, -diz__45_t, -qixx__49_t, -qixy__50_t, -qixz__51_t, -qiyy__52_t, -qiyz__53_t, -qizz__54_t, -dkx__46_t, -dky__47_t, -dkz__48_t, -qkxx__55_t, -qkxy__56_t, -qkxz__57_t, -qkyy__58_t, -qkyz__59_t, -qkzz__60_t, rx__23_t, ry__24_t, rz__25_t, rep_v_k__152 * sq1__160_t, rep_v_k__152 * sq2__161_t, rep_v_i__151 * sq1__160_t, rep_v_i__151 * sq2__161_t, sq1__160_t, sq2__161_t, sq3__162_t, sq4__163_t, _h__164_b_t)
+        rep_v_i__151_b = rep_v_i__151_b + (_adj__304 * rep_v_k__152 * sq0__159).to(rep_v_i__151.dtype)
+        rep_v_i__151_b_t = rep_v_i__151_b_t + (_adj__304_t * rep_v_k__152 * sq0__159 + _adj__304 * rep_v_k__152 * sq0__159_t).to(rep_v_i__151.dtype)
+        rep_v_k__152_b = rep_v_k__152_b + (rep_v_i__151 * _adj__304 * sq0__159).to(rep_v_k__152.dtype)
+        rep_v_k__152_b_t = rep_v_k__152_b_t + (rep_v_i__151 * _adj__304_t * sq0__159 + rep_v_i__151 * _adj__304 * sq0__159_t).to(rep_v_k__152.dtype)
+        sq0__159_b = sq0__159_b + (rep_v_i__151 * rep_v_k__152 * _adj__304).to(sq0__159.dtype)
+        sq0__159_b_t = sq0__159_b_t + (rep_v_i__151 * rep_v_k__152 * _adj__304_t).to(sq0__159.dtype)
+        rep_v_k__152_b = rep_v_k__152_b + (_adj__305 * sq1__160).to(rep_v_k__152.dtype)
+        rep_v_k__152_b_t = rep_v_k__152_b_t + (_adj__305_t * sq1__160 + _adj__305 * sq1__160_t).to(rep_v_k__152.dtype)
+        sq1__160_b = sq1__160_b + (rep_v_k__152 * _adj__305).to(sq1__160.dtype)
+        sq1__160_b_t = sq1__160_b_t + (rep_v_k__152 * _adj__305_t).to(sq1__160.dtype)
+        rep_v_k__152_b = rep_v_k__152_b + (_adj__306 * sq2__161).to(rep_v_k__152.dtype)
+        rep_v_k__152_b_t = rep_v_k__152_b_t + (_adj__306_t * sq2__161 + _adj__306 * sq2__161_t).to(rep_v_k__152.dtype)
+        sq2__161_b = sq2__161_b + (rep_v_k__152 * _adj__306).to(sq2__161.dtype)
+        sq2__161_b_t = sq2__161_b_t + (rep_v_k__152 * _adj__306_t).to(sq2__161.dtype)
+        rep_v_i__151_b = rep_v_i__151_b + (_adj__307 * sq1__160).to(rep_v_i__151.dtype)
+        rep_v_i__151_b_t = rep_v_i__151_b_t + (_adj__307_t * sq1__160 + _adj__307 * sq1__160_t).to(rep_v_i__151.dtype)
+        sq1__160_b = sq1__160_b + (rep_v_i__151 * _adj__307).to(sq1__160.dtype)
+        sq1__160_b_t = sq1__160_b_t + (rep_v_i__151 * _adj__307_t).to(sq1__160.dtype)
+        rep_v_i__151_b = rep_v_i__151_b + (_adj__308 * sq2__161).to(rep_v_i__151.dtype)
+        rep_v_i__151_b_t = rep_v_i__151_b_t + (_adj__308_t * sq2__161 + _adj__308 * sq2__161_t).to(rep_v_i__151.dtype)
+        sq2__161_b = sq2__161_b + (rep_v_i__151 * _adj__308).to(sq2__161.dtype)
+        sq2__161_b_t = sq2__161_b_t + (rep_v_i__151 * _adj__308_t).to(sq2__161.dtype)
+        sq1__160_b = sq1__160_b + _adj__309.to(sq1__160.dtype)
+        sq1__160_b_t = sq1__160_b_t + _adj__309_t.to(sq1__160.dtype)
+        sq2__161_b = sq2__161_b + _adj__310.to(sq2__161.dtype)
+        sq2__161_b_t = sq2__161_b_t + _adj__310_t.to(sq2__161.dtype)
+        sq3__162_b = sq3__162_b + _adj__311.to(sq3__162.dtype)
+        sq3__162_b_t = sq3__162_b_t + _adj__311_t.to(sq3__162.dtype)
+        sq4__163_b = sq4__163_b + _adj__312.to(sq4__163.dtype)
+        sq4__163_b_t = sq4__163_b_t + _adj__312_t.to(sq4__163.dtype)
+        sq4__157_b = sq4__157_b + sq4__163_b.to(dtype__85).to(sq4__157.dtype)
+        sq4__157_b_t = sq4__157_b_t + sq4__163_b_t.to(dtype__85).to(sq4__157.dtype)
+        sq3__156_b = sq3__156_b + sq3__162_b.to(dtype__85).to(sq3__156.dtype)
+        sq3__156_b_t = sq3__156_b_t + sq3__162_b_t.to(dtype__85).to(sq3__156.dtype)
+        sq2__155_b = sq2__155_b + sq2__161_b.to(dtype__85).to(sq2__155.dtype)
+        sq2__155_b_t = sq2__155_b_t + sq2__161_b_t.to(dtype__85).to(sq2__155.dtype)
+        sq1__154_b = sq1__154_b + sq1__160_b.to(dtype__85).to(sq1__154.dtype)
+        sq1__154_b_t = sq1__154_b_t + sq1__160_b_t.to(dtype__85).to(sq1__154.dtype)
+        sq0__153_b = sq0__153_b + sq0__159_b.to(dtype__85).to(sq0__153.dtype)
+        sq0__153_b_t = sq0__153_b_t + sq0__159_b_t.to(dtype__85).to(sq0__153.dtype)
+        _adj__313, _adj__314, _adj__313_t, _adj__314_t = squared_overlap5_r_00011_t_01100111110(c_ptr, R64__81, inv64__82, rep_a_i__149.to(R64__81.dtype), rep_a_k__150.to(R64__81.dtype), sq0__153_b, sq1__154_b, sq2__155_b, sq3__156_b, sq4__157_b, sq5__158_b, R64__81_t, inv64__82_t, sq0__153_b_t, sq1__154_b_t, sq2__155_b_t, sq3__156_b_t, sq4__157_b_t)
+        rep_a_i__149_b = rep_a_i__149_b + _adj__313.to(R64__81.dtype).to(rep_a_i__149.dtype)
+        rep_a_i__149_b_t = rep_a_i__149_b_t + _adj__313_t.to(R64__81.dtype).to(rep_a_i__149.dtype)
+        rep_a_k__150_b = rep_a_k__150_b + _adj__314.to(R64__81.dtype).to(rep_a_k__150.dtype)
+        rep_a_k__150_b_t = rep_a_k__150_b_t + _adj__314_t.to(R64__81.dtype).to(rep_a_k__150.dtype)
+        tl.atomic_add(pk__62_g + 4, rep_v_k__152_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g_t + 4, rep_v_k__152_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 4, rep_v_i__151_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g_t + 4, rep_v_i__151_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 3, rep_a_k__150_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g_t + 3, rep_a_k__150_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 3, rep_a_i__149_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g_t + 3, rep_a_i__149_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g + 2, rep_k_k__148_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pk__62_g_t + 2, rep_k_k__148_b_t, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g + 2, rep_k_i__147_b, mask=m__6, sem='relaxed')
+        tl.atomic_add(pi__61_g_t + 2, rep_k_i__147_b_t, mask=m__6, sem='relaxed')
     if GROUP != 2:
-        _h__144_b = _h__144_b + (e_mp__145_b * keep__70 * coulomb__35.to(dtype__84)).to(_h__144.dtype)
-        (_adj__314, _adj__315, _adj__316, _adj__317, _adj__318, _adj__319, _adj__320, _adj__321, _adj__322, _adj__315_t, _adj__316_t, _adj__317_t, _adj__318_t, _adj__319_t, _adj__320_t, _adj__321_t, _adj__322_t) = _energy_r_100000000000000000000011111111_t_1111111111111111111111111111110(A__135, dix__42, diy__43, diz__44, qixx__48, qixy__49, qixz__50, qiyy__51, qiyz__52, qizz__53, dkx__45, dky__46, dkz__47, qkxx__54, qkxy__55, qkxz__56, qkyy__57, qkyz__58, qkzz__59, rx__22, ry__23, rz__24, Li1__136, Li2__137, Lk1__138, Lk2__139, L1__140, L2__141, L3__142, L4__143, _h__144_b, A__135_t, dix__42_t, diy__43_t, diz__44_t, qixx__48_t, qixy__49_t, qixz__50_t, qiyy__51_t, qiyz__52_t, qizz__53_t, dkx__45_t, dky__46_t, dkz__47_t, qkxx__54_t, qkxy__55_t, qkxz__56_t, qkyy__57_t, qkyz__58_t, qkzz__59_t, rx__22_t, ry__23_t, rz__24_t, Li1__136_t, Li2__137_t, Lk1__138_t, Lk2__139_t, L1__140_t, L2__141_t, L3__142_t, L4__143_t)
-        A__135_b = A__135_b + _adj__314.to(A__135.dtype)
-        Li1__136_b = Li1__136_b + _adj__315.to(Li1__136.dtype)
-        Li1__136_b_t = Li1__136_b_t + _adj__315_t.to(Li1__136.dtype)
-        Li2__137_b = Li2__137_b + _adj__316.to(Li2__137.dtype)
-        Li2__137_b_t = Li2__137_b_t + _adj__316_t.to(Li2__137.dtype)
-        Lk1__138_b = Lk1__138_b + _adj__317.to(Lk1__138.dtype)
-        Lk1__138_b_t = Lk1__138_b_t + _adj__317_t.to(Lk1__138.dtype)
-        Lk2__139_b = Lk2__139_b + _adj__318.to(Lk2__139.dtype)
-        Lk2__139_b_t = Lk2__139_b_t + _adj__318_t.to(Lk2__139.dtype)
-        L1__140_b = L1__140_b + _adj__319.to(L1__140.dtype)
-        L1__140_b_t = L1__140_b_t + _adj__319_t.to(L1__140.dtype)
-        L2__141_b = L2__141_b + _adj__320.to(L2__141.dtype)
-        L2__141_b_t = L2__141_b_t + _adj__320_t.to(L2__141.dtype)
-        L3__142_b = L3__142_b + _adj__321.to(L3__142.dtype)
-        L3__142_b_t = L3__142_b_t + _adj__321_t.to(L3__142.dtype)
-        L4__143_b = L4__143_b + _adj__322.to(L4__143.dtype)
-        L4__143_b_t = L4__143_b_t + _adj__322_t.to(L4__143.dtype)
-        ov4__129_b = ov4__129_b + (-(s1__25 * L4__143_b)).to(ov4__129.dtype)
-        ov4__129_b_t = ov4__129_b_t + (-(s1__25 * L4__143_b_t)).to(ov4__129.dtype)
-        ov3__128_b = ov3__128_b + (-(s1__25 * L3__142_b)).to(ov3__128.dtype)
-        ov3__128_b_t = ov3__128_b_t + (-(s1__25 * L3__142_b_t)).to(ov3__128.dtype)
-        ov2__127_b = ov2__127_b + (-(s1__25 * L2__141_b)).to(ov2__127.dtype)
-        ov2__127_b_t = ov2__127_b_t + (-(s1__25 * L2__141_b_t)).to(ov2__127.dtype)
-        ov1__126_b = ov1__126_b + (-(s1__25 * L1__140_b)).to(ov1__126.dtype)
-        ov1__126_b_t = ov1__126_b_t + (-(s1__25 * L1__140_b_t)).to(ov1__126.dtype)
-        Dk2__125_b = Dk2__125_b + (-(s1__25 * Lk2__139_b)).to(Dk2__125.dtype)
-        Dk2__125_b_t = Dk2__125_b_t + (-(s1__25 * Lk2__139_b_t)).to(Dk2__125.dtype)
-        Dk1__124_b = Dk1__124_b + (-(s1__25 * Lk1__138_b)).to(Dk1__124.dtype)
-        Dk1__124_b_t = Dk1__124_b_t + (-(s1__25 * Lk1__138_b_t)).to(Dk1__124.dtype)
-        Di2__123_b = Di2__123_b + (-(s1__25 * Li2__137_b)).to(Di2__123.dtype)
-        Di2__123_b_t = Di2__123_b_t + (-(s1__25 * Li2__137_b_t)).to(Di2__123.dtype)
-        Di1__122_b = Di1__122_b + (-(s1__25 * Li1__136_b)).to(Di1__122.dtype)
-        Di1__122_b_t = Di1__122_b_t + (-(s1__25 * Li1__136_b_t)).to(Di1__122.dtype)
-        D0__121_b = D0__121_b + (-(s1__25 * A__135_b)).to(D0__121.dtype)
-        ov4__119_b = ov4__119_b + ov4__129_b.to(dtype__84).to(ov4__119.dtype)
-        ov4__119_b_t = ov4__119_b_t + ov4__129_b_t.to(dtype__84).to(ov4__119.dtype)
-        ov3__118_b = ov3__118_b + ov3__128_b.to(dtype__84).to(ov3__118.dtype)
-        ov3__118_b_t = ov3__118_b_t + ov3__128_b_t.to(dtype__84).to(ov3__118.dtype)
-        ov2__117_b = ov2__117_b + ov2__127_b.to(dtype__84).to(ov2__117.dtype)
-        ov2__117_b_t = ov2__117_b_t + ov2__127_b_t.to(dtype__84).to(ov2__117.dtype)
-        ov1__116_b = ov1__116_b + ov1__126_b.to(dtype__84).to(ov1__116.dtype)
-        ov1__116_b_t = ov1__116_b_t + ov1__126_b_t.to(dtype__84).to(ov1__116.dtype)
-        ci__88_b = ci__88_b + (Dk2__125_b * ik2__112).to(dtype__84).to(ci__88.dtype)
-        ci__88_b_t = ci__88_b_t + (Dk2__125_b_t * ik2__112 + Dk2__125_b * ik2__112_t).to(dtype__84).to(ci__88.dtype)
-        ik2__112_b = ik2__112_b + (ci__88 * Dk2__125_b).to(dtype__84).to(ik2__112.dtype)
-        ik2__112_b_t = ik2__112_b_t + (ci__88 * Dk2__125_b_t).to(dtype__84).to(ik2__112.dtype)
-        ov2__117_b = ov2__117_b + (vi64__90 * Dk2__125_b).to(dtype__84).to(ov2__117.dtype)
-        ov2__117_b_t = ov2__117_b_t + (vi64__90_t * Dk2__125_b + vi64__90 * Dk2__125_b_t).to(dtype__84).to(ov2__117.dtype)
-        vi64__90_b = vi64__90_b + (Dk2__125_b * ov2__117).to(dtype__84).to(vi64__90.dtype)
-        vi64__90_b_t = vi64__90_b_t + (Dk2__125_b_t * ov2__117 + Dk2__125_b * ov2__117_t).to(dtype__84).to(vi64__90.dtype)
-        ci__88_b = ci__88_b + (Dk1__124_b * ik1__111).to(dtype__84).to(ci__88.dtype)
-        ci__88_b_t = ci__88_b_t + (Dk1__124_b_t * ik1__111 + Dk1__124_b * ik1__111_t).to(dtype__84).to(ci__88.dtype)
-        ik1__111_b = ik1__111_b + (ci__88 * Dk1__124_b).to(dtype__84).to(ik1__111.dtype)
-        ik1__111_b_t = ik1__111_b_t + (ci__88 * Dk1__124_b_t).to(dtype__84).to(ik1__111.dtype)
-        ov1__116_b = ov1__116_b + (vi64__90 * Dk1__124_b).to(dtype__84).to(ov1__116.dtype)
-        ov1__116_b_t = ov1__116_b_t + (vi64__90_t * Dk1__124_b + vi64__90 * Dk1__124_b_t).to(dtype__84).to(ov1__116.dtype)
-        vi64__90_b = vi64__90_b + (Dk1__124_b * ov1__116).to(dtype__84).to(vi64__90.dtype)
-        vi64__90_b_t = vi64__90_b_t + (Dk1__124_b_t * ov1__116 + Dk1__124_b * ov1__116_t).to(dtype__84).to(vi64__90.dtype)
-        ck__89_b = ck__89_b + (Di2__123_b * ki2__107).to(dtype__84).to(ck__89.dtype)
-        ck__89_b_t = ck__89_b_t + (Di2__123_b_t * ki2__107 + Di2__123_b * ki2__107_t).to(dtype__84).to(ck__89.dtype)
-        ki2__107_b = ki2__107_b + (ck__89 * Di2__123_b).to(dtype__84).to(ki2__107.dtype)
-        ki2__107_b_t = ki2__107_b_t + (ck__89 * Di2__123_b_t).to(dtype__84).to(ki2__107.dtype)
-        ov2__117_b = ov2__117_b + (vk64__91 * Di2__123_b).to(dtype__84).to(ov2__117.dtype)
-        ov2__117_b_t = ov2__117_b_t + (vk64__91_t * Di2__123_b + vk64__91 * Di2__123_b_t).to(dtype__84).to(ov2__117.dtype)
-        vk64__91_b = vk64__91_b + (Di2__123_b * ov2__117).to(dtype__84).to(vk64__91.dtype)
-        vk64__91_b_t = vk64__91_b_t + (Di2__123_b_t * ov2__117 + Di2__123_b * ov2__117_t).to(dtype__84).to(vk64__91.dtype)
-        ck__89_b = ck__89_b + (Di1__122_b * ki1__106).to(dtype__84).to(ck__89.dtype)
-        ck__89_b_t = ck__89_b_t + (Di1__122_b_t * ki1__106 + Di1__122_b * ki1__106_t).to(dtype__84).to(ck__89.dtype)
-        ki1__106_b = ki1__106_b + (ck__89 * Di1__122_b).to(dtype__84).to(ki1__106.dtype)
-        ki1__106_b_t = ki1__106_b_t + (ck__89 * Di1__122_b_t).to(dtype__84).to(ki1__106.dtype)
-        ov1__116_b = ov1__116_b + (vk64__91 * Di1__122_b).to(dtype__84).to(ov1__116.dtype)
-        ov1__116_b_t = ov1__116_b_t + (vk64__91_t * Di1__122_b + vk64__91 * Di1__122_b_t).to(dtype__84).to(ov1__116.dtype)
-        vk64__91_b = vk64__91_b + (Di1__122_b * ov1__116).to(dtype__84).to(vk64__91.dtype)
-        vk64__91_b_t = vk64__91_b_t + (Di1__122_b_t * ov1__116 + Di1__122_b * ov1__116_t).to(dtype__84).to(vk64__91.dtype)
-        ci__88_b = ci__88_b + (D0__121_b * vk64__91 * ik0__110).to(dtype__84).to(ci__88.dtype)
-        ci__88_b_t = ci__88_b_t + (D0__121_b * vk64__91_t * ik0__110 + D0__121_b * vk64__91 * ik0__110_t).to(dtype__84).to(ci__88.dtype)
-        ck__89_b = ck__89_b + (vi64__90 * D0__121_b * ki0__105).to(dtype__84).to(ck__89.dtype)
-        ck__89_b_t = ck__89_b_t + (vi64__90_t * D0__121_b * ki0__105 + vi64__90 * D0__121_b * ki0__105_t).to(dtype__84).to(ck__89.dtype)
-        ik0__110_b = ik0__110_b + (ci__88 * vk64__91 * D0__121_b).to(dtype__84).to(ik0__110.dtype)
-        ik0__110_b_t = ik0__110_b_t + (ci__88 * vk64__91_t * D0__121_b).to(dtype__84).to(ik0__110.dtype)
-        ki0__105_b = ki0__105_b + (vi64__90 * ck__89 * D0__121_b).to(dtype__84).to(ki0__105.dtype)
-        ki0__105_b_t = ki0__105_b_t + (vi64__90_t * ck__89 * D0__121_b).to(dtype__84).to(ki0__105.dtype)
-        ov0__115_b = ov0__115_b + (vi64__90 * vk64__91 * D0__121_b).to(dtype__84).to(ov0__115.dtype)
-        ov0__115_b_t = ov0__115_b_t + ((vi64__90_t * vk64__91 + vi64__90 * vk64__91_t) * D0__121_b).to(dtype__84).to(ov0__115.dtype)
-        vi64__90_b = vi64__90_b + (D0__121_b * ck__89 * ki0__105 + D0__121_b * vk64__91 * ov0__115).to(dtype__84).to(vi64__90.dtype)
-        vi64__90_b_t = vi64__90_b_t + (D0__121_b * ck__89 * ki0__105_t + (D0__121_b * vk64__91_t * ov0__115 + D0__121_b * vk64__91 * ov0__115_t)).to(dtype__84).to(vi64__90.dtype)
-        vk64__91_b = vk64__91_b + (ci__88 * D0__121_b * ik0__110 + vi64__90 * D0__121_b * ov0__115).to(dtype__84).to(vk64__91.dtype)
-        vk64__91_b_t = vk64__91_b_t + (ci__88 * D0__121_b * ik0__110_t + (vi64__90_t * D0__121_b * ov0__115 + vi64__90 * D0__121_b * ov0__115_t)).to(dtype__84).to(vk64__91.dtype)
-        (_adj__323, _adj__324, _adj__323_t, _adj__324_t) = overlap_deficit5_r_00011_t_01100111110(c_ptr, R64__80, inv64__81, zi64__82, zk64__83, ov0__115_b, ov1__116_b, ov2__117_b, ov3__118_b, ov4__119_b, ov5__120_b, R64__80_t, inv64__81_t, ov0__115_b_t, ov1__116_b_t, ov2__117_b_t, ov3__118_b_t, ov4__119_b_t)
-        zi64__82_b = zi64__82_b + _adj__323.to(zi64__82.dtype)
-        zi64__82_b_t = zi64__82_b_t + _adj__323_t.to(zi64__82.dtype)
-        zk64__83_b = zk64__83_b + _adj__324.to(zk64__83.dtype)
-        zk64__83_b_t = zk64__83_b_t + _adj__324_t.to(zk64__83.dtype)
-        (_adj__325, _adj__326, _adj__326_t) = core_valence_deficit4_r_00011_t_0110011110(c_ptr, R64__80, inv64__81, zi64__82, zk64__83, ik0__110_b, ik1__111_b, ik2__112_b, ik3__113_b, ik4__114_b, R64__80_t, inv64__81_t, ik0__110_b_t, ik1__111_b_t, ik2__112_b_t, ik3__113_b_t)
-        zi64__82_b = zi64__82_b + _adj__325.to(zi64__82.dtype)
-        zi64__82_b_t = zi64__82_b_t
-        zk64__83_b = zk64__83_b + _adj__326.to(zk64__83.dtype)
-        zk64__83_b_t = zk64__83_b_t + _adj__326_t.to(zk64__83.dtype)
-        (_adj__327, _adj__328, _adj__328_t) = core_valence_deficit4_r_00011_t_0110011110(c_ptr, R64__80, inv64__81, zk64__83, zi64__82, ki0__105_b, ki1__106_b, ki2__107_b, ki3__108_b, ki4__109_b, R64__80_t, inv64__81_t, ki0__105_b_t, ki1__106_b_t, ki2__107_b_t, ki3__108_b_t)
-        zk64__83_b = zk64__83_b + _adj__327.to(zk64__83.dtype)
-        zk64__83_b_t = zk64__83_b_t
-        zi64__82_b = zi64__82_b + _adj__328.to(zi64__82.dtype)
-        zi64__82_b_t = zi64__82_b_t + _adj__328_t.to(zi64__82.dtype)
-    val_k__87_b = val_k__87_b + vk64__91_b.to(R64__80.dtype).to(val_k__87.dtype)
-    val_k__87_b_t = val_k__87_b_t + vk64__91_b_t.to(R64__80.dtype).to(val_k__87.dtype)
-    val_i__86_b = val_i__86_b + vi64__90_b.to(R64__80.dtype).to(val_i__86.dtype)
-    val_i__86_b_t = val_i__86_b_t + vi64__90_b_t.to(R64__80.dtype).to(val_i__86.dtype)
-    core_k__63_b = core_k__63_b + ck__89_b.to(R64__80.dtype).to(core_k__63.dtype)
-    core_k__63_b_t = core_k__63_b_t + ck__89_b_t.to(R64__80.dtype).to(core_k__63.dtype)
-    core_i__62_b = core_i__62_b + ci__88_b.to(R64__80.dtype).to(core_i__62.dtype)
-    core_i__62_b_t = core_i__62_b_t + ci__88_b_t.to(R64__80.dtype).to(core_i__62.dtype)
-    core_k__63_b = core_k__63_b + (-val_k__87_b).to(core_k__63.dtype)
-    core_k__63_b_t = core_k__63_b_t + (-val_k__87_b_t).to(core_k__63.dtype)
-    core_i__62_b = core_i__62_b + (-val_i__86_b).to(core_i__62.dtype)
-    core_i__62_b_t = core_i__62_b_t + (-val_i__86_b_t).to(core_i__62.dtype)
+        _h__145_b = _h__145_b + (e_mp__146_b * keep__71 * coulomb__36.to(dtype__85)).to(_h__145.dtype)
+        _adj__315, _adj__316, _adj__317, _adj__318, _adj__319, _adj__320, _adj__321, _adj__322, _adj__323, _adj__316_t, _adj__317_t, _adj__318_t, _adj__319_t, _adj__320_t, _adj__321_t, _adj__322_t, _adj__323_t = _energy_r_100000000000000000000011111111_t_1111111111111111111111111111110(A__136, dix__43, diy__44, diz__45, qixx__49, qixy__50, qixz__51, qiyy__52, qiyz__53, qizz__54, dkx__46, dky__47, dkz__48, qkxx__55, qkxy__56, qkxz__57, qkyy__58, qkyz__59, qkzz__60, rx__23, ry__24, rz__25, Li1__137, Li2__138, Lk1__139, Lk2__140, L1__141, L2__142, L3__143, L4__144, _h__145_b, A__136_t, dix__43_t, diy__44_t, diz__45_t, qixx__49_t, qixy__50_t, qixz__51_t, qiyy__52_t, qiyz__53_t, qizz__54_t, dkx__46_t, dky__47_t, dkz__48_t, qkxx__55_t, qkxy__56_t, qkxz__57_t, qkyy__58_t, qkyz__59_t, qkzz__60_t, rx__23_t, ry__24_t, rz__25_t, Li1__137_t, Li2__138_t, Lk1__139_t, Lk2__140_t, L1__141_t, L2__142_t, L3__143_t, L4__144_t)
+        A__136_b = A__136_b + _adj__315.to(A__136.dtype)
+        Li1__137_b = Li1__137_b + _adj__316.to(Li1__137.dtype)
+        Li1__137_b_t = Li1__137_b_t + _adj__316_t.to(Li1__137.dtype)
+        Li2__138_b = Li2__138_b + _adj__317.to(Li2__138.dtype)
+        Li2__138_b_t = Li2__138_b_t + _adj__317_t.to(Li2__138.dtype)
+        Lk1__139_b = Lk1__139_b + _adj__318.to(Lk1__139.dtype)
+        Lk1__139_b_t = Lk1__139_b_t + _adj__318_t.to(Lk1__139.dtype)
+        Lk2__140_b = Lk2__140_b + _adj__319.to(Lk2__140.dtype)
+        Lk2__140_b_t = Lk2__140_b_t + _adj__319_t.to(Lk2__140.dtype)
+        L1__141_b = L1__141_b + _adj__320.to(L1__141.dtype)
+        L1__141_b_t = L1__141_b_t + _adj__320_t.to(L1__141.dtype)
+        L2__142_b = L2__142_b + _adj__321.to(L2__142.dtype)
+        L2__142_b_t = L2__142_b_t + _adj__321_t.to(L2__142.dtype)
+        L3__143_b = L3__143_b + _adj__322.to(L3__143.dtype)
+        L3__143_b_t = L3__143_b_t + _adj__322_t.to(L3__143.dtype)
+        L4__144_b = L4__144_b + _adj__323.to(L4__144.dtype)
+        L4__144_b_t = L4__144_b_t + _adj__323_t.to(L4__144.dtype)
+        ov4__130_b = ov4__130_b + (-(s1__26 * L4__144_b)).to(ov4__130.dtype)
+        ov4__130_b_t = ov4__130_b_t + (-(s1__26 * L4__144_b_t)).to(ov4__130.dtype)
+        ov3__129_b = ov3__129_b + (-(s1__26 * L3__143_b)).to(ov3__129.dtype)
+        ov3__129_b_t = ov3__129_b_t + (-(s1__26 * L3__143_b_t)).to(ov3__129.dtype)
+        ov2__128_b = ov2__128_b + (-(s1__26 * L2__142_b)).to(ov2__128.dtype)
+        ov2__128_b_t = ov2__128_b_t + (-(s1__26 * L2__142_b_t)).to(ov2__128.dtype)
+        ov1__127_b = ov1__127_b + (-(s1__26 * L1__141_b)).to(ov1__127.dtype)
+        ov1__127_b_t = ov1__127_b_t + (-(s1__26 * L1__141_b_t)).to(ov1__127.dtype)
+        Dk2__126_b = Dk2__126_b + (-(s1__26 * Lk2__140_b)).to(Dk2__126.dtype)
+        Dk2__126_b_t = Dk2__126_b_t + (-(s1__26 * Lk2__140_b_t)).to(Dk2__126.dtype)
+        Dk1__125_b = Dk1__125_b + (-(s1__26 * Lk1__139_b)).to(Dk1__125.dtype)
+        Dk1__125_b_t = Dk1__125_b_t + (-(s1__26 * Lk1__139_b_t)).to(Dk1__125.dtype)
+        Di2__124_b = Di2__124_b + (-(s1__26 * Li2__138_b)).to(Di2__124.dtype)
+        Di2__124_b_t = Di2__124_b_t + (-(s1__26 * Li2__138_b_t)).to(Di2__124.dtype)
+        Di1__123_b = Di1__123_b + (-(s1__26 * Li1__137_b)).to(Di1__123.dtype)
+        Di1__123_b_t = Di1__123_b_t + (-(s1__26 * Li1__137_b_t)).to(Di1__123.dtype)
+        D0__122_b = D0__122_b + (-(s1__26 * A__136_b)).to(D0__122.dtype)
+        ov4__120_b = ov4__120_b + ov4__130_b.to(dtype__85).to(ov4__120.dtype)
+        ov4__120_b_t = ov4__120_b_t + ov4__130_b_t.to(dtype__85).to(ov4__120.dtype)
+        ov3__119_b = ov3__119_b + ov3__129_b.to(dtype__85).to(ov3__119.dtype)
+        ov3__119_b_t = ov3__119_b_t + ov3__129_b_t.to(dtype__85).to(ov3__119.dtype)
+        ov2__118_b = ov2__118_b + ov2__128_b.to(dtype__85).to(ov2__118.dtype)
+        ov2__118_b_t = ov2__118_b_t + ov2__128_b_t.to(dtype__85).to(ov2__118.dtype)
+        ov1__117_b = ov1__117_b + ov1__127_b.to(dtype__85).to(ov1__117.dtype)
+        ov1__117_b_t = ov1__117_b_t + ov1__127_b_t.to(dtype__85).to(ov1__117.dtype)
+        ci__89_b = ci__89_b + (Dk2__126_b * ik2__113).to(dtype__85).to(ci__89.dtype)
+        ci__89_b_t = ci__89_b_t + (Dk2__126_b_t * ik2__113 + Dk2__126_b * ik2__113_t).to(dtype__85).to(ci__89.dtype)
+        ik2__113_b = ik2__113_b + (ci__89 * Dk2__126_b).to(dtype__85).to(ik2__113.dtype)
+        ik2__113_b_t = ik2__113_b_t + (ci__89 * Dk2__126_b_t).to(dtype__85).to(ik2__113.dtype)
+        ov2__118_b = ov2__118_b + (vi64__91 * Dk2__126_b).to(dtype__85).to(ov2__118.dtype)
+        ov2__118_b_t = ov2__118_b_t + (vi64__91_t * Dk2__126_b + vi64__91 * Dk2__126_b_t).to(dtype__85).to(ov2__118.dtype)
+        vi64__91_b = vi64__91_b + (Dk2__126_b * ov2__118).to(dtype__85).to(vi64__91.dtype)
+        vi64__91_b_t = vi64__91_b_t + (Dk2__126_b_t * ov2__118 + Dk2__126_b * ov2__118_t).to(dtype__85).to(vi64__91.dtype)
+        ci__89_b = ci__89_b + (Dk1__125_b * ik1__112).to(dtype__85).to(ci__89.dtype)
+        ci__89_b_t = ci__89_b_t + (Dk1__125_b_t * ik1__112 + Dk1__125_b * ik1__112_t).to(dtype__85).to(ci__89.dtype)
+        ik1__112_b = ik1__112_b + (ci__89 * Dk1__125_b).to(dtype__85).to(ik1__112.dtype)
+        ik1__112_b_t = ik1__112_b_t + (ci__89 * Dk1__125_b_t).to(dtype__85).to(ik1__112.dtype)
+        ov1__117_b = ov1__117_b + (vi64__91 * Dk1__125_b).to(dtype__85).to(ov1__117.dtype)
+        ov1__117_b_t = ov1__117_b_t + (vi64__91_t * Dk1__125_b + vi64__91 * Dk1__125_b_t).to(dtype__85).to(ov1__117.dtype)
+        vi64__91_b = vi64__91_b + (Dk1__125_b * ov1__117).to(dtype__85).to(vi64__91.dtype)
+        vi64__91_b_t = vi64__91_b_t + (Dk1__125_b_t * ov1__117 + Dk1__125_b * ov1__117_t).to(dtype__85).to(vi64__91.dtype)
+        ck__90_b = ck__90_b + (Di2__124_b * ki2__108).to(dtype__85).to(ck__90.dtype)
+        ck__90_b_t = ck__90_b_t + (Di2__124_b_t * ki2__108 + Di2__124_b * ki2__108_t).to(dtype__85).to(ck__90.dtype)
+        ki2__108_b = ki2__108_b + (ck__90 * Di2__124_b).to(dtype__85).to(ki2__108.dtype)
+        ki2__108_b_t = ki2__108_b_t + (ck__90 * Di2__124_b_t).to(dtype__85).to(ki2__108.dtype)
+        ov2__118_b = ov2__118_b + (vk64__92 * Di2__124_b).to(dtype__85).to(ov2__118.dtype)
+        ov2__118_b_t = ov2__118_b_t + (vk64__92_t * Di2__124_b + vk64__92 * Di2__124_b_t).to(dtype__85).to(ov2__118.dtype)
+        vk64__92_b = vk64__92_b + (Di2__124_b * ov2__118).to(dtype__85).to(vk64__92.dtype)
+        vk64__92_b_t = vk64__92_b_t + (Di2__124_b_t * ov2__118 + Di2__124_b * ov2__118_t).to(dtype__85).to(vk64__92.dtype)
+        ck__90_b = ck__90_b + (Di1__123_b * ki1__107).to(dtype__85).to(ck__90.dtype)
+        ck__90_b_t = ck__90_b_t + (Di1__123_b_t * ki1__107 + Di1__123_b * ki1__107_t).to(dtype__85).to(ck__90.dtype)
+        ki1__107_b = ki1__107_b + (ck__90 * Di1__123_b).to(dtype__85).to(ki1__107.dtype)
+        ki1__107_b_t = ki1__107_b_t + (ck__90 * Di1__123_b_t).to(dtype__85).to(ki1__107.dtype)
+        ov1__117_b = ov1__117_b + (vk64__92 * Di1__123_b).to(dtype__85).to(ov1__117.dtype)
+        ov1__117_b_t = ov1__117_b_t + (vk64__92_t * Di1__123_b + vk64__92 * Di1__123_b_t).to(dtype__85).to(ov1__117.dtype)
+        vk64__92_b = vk64__92_b + (Di1__123_b * ov1__117).to(dtype__85).to(vk64__92.dtype)
+        vk64__92_b_t = vk64__92_b_t + (Di1__123_b_t * ov1__117 + Di1__123_b * ov1__117_t).to(dtype__85).to(vk64__92.dtype)
+        ci__89_b = ci__89_b + (D0__122_b * vk64__92 * ik0__111).to(dtype__85).to(ci__89.dtype)
+        ci__89_b_t = ci__89_b_t + (D0__122_b * vk64__92_t * ik0__111 + D0__122_b * vk64__92 * ik0__111_t).to(dtype__85).to(ci__89.dtype)
+        ck__90_b = ck__90_b + (vi64__91 * D0__122_b * ki0__106).to(dtype__85).to(ck__90.dtype)
+        ck__90_b_t = ck__90_b_t + (vi64__91_t * D0__122_b * ki0__106 + vi64__91 * D0__122_b * ki0__106_t).to(dtype__85).to(ck__90.dtype)
+        ik0__111_b = ik0__111_b + (ci__89 * vk64__92 * D0__122_b).to(dtype__85).to(ik0__111.dtype)
+        ik0__111_b_t = ik0__111_b_t + (ci__89 * vk64__92_t * D0__122_b).to(dtype__85).to(ik0__111.dtype)
+        ki0__106_b = ki0__106_b + (vi64__91 * ck__90 * D0__122_b).to(dtype__85).to(ki0__106.dtype)
+        ki0__106_b_t = ki0__106_b_t + (vi64__91_t * ck__90 * D0__122_b).to(dtype__85).to(ki0__106.dtype)
+        ov0__116_b = ov0__116_b + (vi64__91 * vk64__92 * D0__122_b).to(dtype__85).to(ov0__116.dtype)
+        ov0__116_b_t = ov0__116_b_t + ((vi64__91_t * vk64__92 + vi64__91 * vk64__92_t) * D0__122_b).to(dtype__85).to(ov0__116.dtype)
+        vi64__91_b = vi64__91_b + (D0__122_b * ck__90 * ki0__106 + D0__122_b * vk64__92 * ov0__116).to(dtype__85).to(vi64__91.dtype)
+        vi64__91_b_t = vi64__91_b_t + (D0__122_b * ck__90 * ki0__106_t + (D0__122_b * vk64__92_t * ov0__116 + D0__122_b * vk64__92 * ov0__116_t)).to(dtype__85).to(vi64__91.dtype)
+        vk64__92_b = vk64__92_b + (ci__89 * D0__122_b * ik0__111 + vi64__91 * D0__122_b * ov0__116).to(dtype__85).to(vk64__92.dtype)
+        vk64__92_b_t = vk64__92_b_t + (ci__89 * D0__122_b * ik0__111_t + (vi64__91_t * D0__122_b * ov0__116 + vi64__91 * D0__122_b * ov0__116_t)).to(dtype__85).to(vk64__92.dtype)
+        _adj__324, _adj__325, _adj__324_t, _adj__325_t = overlap_deficit5_r_00011_t_01100111110(c_ptr, R64__81, inv64__82, zi64__83, zk64__84, ov0__116_b, ov1__117_b, ov2__118_b, ov3__119_b, ov4__120_b, ov5__121_b, R64__81_t, inv64__82_t, ov0__116_b_t, ov1__117_b_t, ov2__118_b_t, ov3__119_b_t, ov4__120_b_t)
+        zi64__83_b = zi64__83_b + _adj__324.to(zi64__83.dtype)
+        zi64__83_b_t = zi64__83_b_t + _adj__324_t.to(zi64__83.dtype)
+        zk64__84_b = zk64__84_b + _adj__325.to(zk64__84.dtype)
+        zk64__84_b_t = zk64__84_b_t + _adj__325_t.to(zk64__84.dtype)
+        _adj__326, _adj__327, _adj__327_t = core_valence_deficit4_r_00011_t_0110011110(c_ptr, R64__81, inv64__82, zi64__83, zk64__84, ik0__111_b, ik1__112_b, ik2__113_b, ik3__114_b, ik4__115_b, R64__81_t, inv64__82_t, ik0__111_b_t, ik1__112_b_t, ik2__113_b_t, ik3__114_b_t)
+        zi64__83_b = zi64__83_b + _adj__326.to(zi64__83.dtype)
+        zi64__83_b_t = zi64__83_b_t
+        zk64__84_b = zk64__84_b + _adj__327.to(zk64__84.dtype)
+        zk64__84_b_t = zk64__84_b_t + _adj__327_t.to(zk64__84.dtype)
+        _adj__328, _adj__329, _adj__329_t = core_valence_deficit4_r_00011_t_0110011110(c_ptr, R64__81, inv64__82, zk64__84, zi64__83, ki0__106_b, ki1__107_b, ki2__108_b, ki3__109_b, ki4__110_b, R64__81_t, inv64__82_t, ki0__106_b_t, ki1__107_b_t, ki2__108_b_t, ki3__109_b_t)
+        zk64__84_b = zk64__84_b + _adj__328.to(zk64__84.dtype)
+        zk64__84_b_t = zk64__84_b_t
+        zi64__83_b = zi64__83_b + _adj__329.to(zi64__83.dtype)
+        zi64__83_b_t = zi64__83_b_t + _adj__329_t.to(zi64__83.dtype)
+    val_k__88_b = val_k__88_b + vk64__92_b.to(R64__81.dtype).to(val_k__88.dtype)
+    val_k__88_b_t = val_k__88_b_t + vk64__92_b_t.to(R64__81.dtype).to(val_k__88.dtype)
+    val_i__87_b = val_i__87_b + vi64__91_b.to(R64__81.dtype).to(val_i__87.dtype)
+    val_i__87_b_t = val_i__87_b_t + vi64__91_b_t.to(R64__81.dtype).to(val_i__87.dtype)
+    core_k__64_b = core_k__64_b + ck__90_b.to(R64__81.dtype).to(core_k__64.dtype)
+    core_k__64_b_t = core_k__64_b_t + ck__90_b_t.to(R64__81.dtype).to(core_k__64.dtype)
+    core_i__63_b = core_i__63_b + ci__89_b.to(R64__81.dtype).to(core_i__63.dtype)
+    core_i__63_b_t = core_i__63_b_t + ci__89_b_t.to(R64__81.dtype).to(core_i__63.dtype)
+    core_k__64_b = core_k__64_b + (-val_k__88_b).to(core_k__64.dtype)
+    core_k__64_b_t = core_k__64_b_t + (-val_k__88_b_t).to(core_k__64.dtype)
+    core_i__63_b = core_i__63_b + (-val_i__87_b).to(core_i__63.dtype)
+    core_i__63_b_t = core_i__63_b_t + (-val_i__87_b_t).to(core_i__63.dtype)
     if MIXED:
-        zk64__75_b = zk64__75_b + zk64__83_b.to(zk64__75.dtype)
-        zk64__75_b_t = zk64__75_b_t + zk64__83_b_t.to(zk64__75.dtype)
-        zi64__74_b = zi64__74_b + zi64__82_b.to(zi64__74.dtype)
-        zi64__74_b_t = zi64__74_b_t + zi64__82_b_t.to(zi64__74.dtype)
-        zk__65_b = zk__65_b + zk64__75_b.to(zk__65.dtype)
-        zk__65_b_t = zk__65_b_t + zk64__75_b_t.to(zk__65.dtype)
-        zi__64_b = zi__64_b + zi64__74_b.to(zi__64.dtype)
-        zi__64_b_t = zi__64_b_t + zi64__74_b_t.to(zi__64.dtype)
+        zk64__76_b = zk64__76_b + zk64__84_b.to(zk64__76.dtype)
+        zk64__76_b_t = zk64__76_b_t + zk64__84_b_t.to(zk64__76.dtype)
+        zi64__75_b = zi64__75_b + zi64__83_b.to(zi64__75.dtype)
+        zi64__75_b_t = zi64__75_b_t + zi64__83_b_t.to(zi64__75.dtype)
+        zk__66_b = zk__66_b + zk64__76_b.to(zk__66.dtype)
+        zk__66_b_t = zk__66_b_t + zk64__76_b_t.to(zk__66.dtype)
+        zi__65_b = zi__65_b + zi64__75_b.to(zi__65.dtype)
+        zi__65_b_t = zi__65_b_t + zi64__75_b_t.to(zi__65.dtype)
     else:
-        zk64__79_b = zk64__79_b + zk64__83_b.to(zk64__79.dtype)
-        zk64__79_b_t = zk64__79_b_t + zk64__83_b_t.to(zk64__79.dtype)
-        zi64__78_b = zi64__78_b + zi64__82_b.to(zi64__78.dtype)
-        zi64__78_b_t = zi64__78_b_t + zi64__82_b_t.to(zi64__78.dtype)
-        zk__65_b = zk__65_b + zk64__79_b.to(tl.float64).to(zk__65.dtype)
-        zk__65_b_t = zk__65_b_t + zk64__79_b_t.to(tl.float64).to(zk__65.dtype)
-        zi__64_b = zi__64_b + zi64__78_b.to(tl.float64).to(zi__64.dtype)
-        zi__64_b_t = zi__64_b_t + zi64__78_b_t.to(tl.float64).to(zi__64.dtype)
-    tl.atomic_add(pk__61_g + 1, zk__65_b, mask=m__5, sem='relaxed')
-    tl.atomic_add(pk__61_g_t + 1, zk__65_b_t, mask=m__5, sem='relaxed')
-    tl.atomic_add(pi__60_g + 1, zi__64_b, mask=m__5, sem='relaxed')
-    tl.atomic_add(pi__60_g_t + 1, zi__64_b_t, mask=m__5, sem='relaxed')
-    tl.atomic_add(pk__61_g, core_k__63_b, mask=m__5, sem='relaxed')
-    tl.atomic_add(pk__61_g_t, core_k__63_b_t, mask=m__5, sem='relaxed')
-    tl.atomic_add(pi__60_g, core_i__62_b, mask=m__5, sem='relaxed')
-    tl.atomic_add(pi__60_g_t, core_i__62_b_t, mask=m__5, sem='relaxed')
+        zk64__80_b = zk64__80_b + zk64__84_b.to(zk64__80.dtype)
+        zk64__80_b_t = zk64__80_b_t + zk64__84_b_t.to(zk64__80.dtype)
+        zi64__79_b = zi64__79_b + zi64__83_b.to(zi64__79.dtype)
+        zi64__79_b_t = zi64__79_b_t + zi64__83_b_t.to(zi64__79.dtype)
+        zk__66_b = zk__66_b + zk64__80_b.to(wide__1).to(zk__66.dtype)
+        zk__66_b_t = zk__66_b_t + zk64__80_b_t.to(wide__1).to(zk__66.dtype)
+        zi__65_b = zi__65_b + zi64__79_b.to(wide__1).to(zi__65.dtype)
+        zi__65_b_t = zi__65_b_t + zi64__79_b_t.to(wide__1).to(zi__65.dtype)
+    tl.atomic_add(pk__62_g + 1, zk__66_b, mask=m__6, sem='relaxed')
+    tl.atomic_add(pk__62_g_t + 1, zk__66_b_t, mask=m__6, sem='relaxed')
+    tl.atomic_add(pi__61_g + 1, zi__65_b, mask=m__6, sem='relaxed')
+    tl.atomic_add(pi__61_g_t + 1, zi__65_b_t, mask=m__6, sem='relaxed')
+    tl.atomic_add(pk__62_g, core_k__64_b, mask=m__6, sem='relaxed')
+    tl.atomic_add(pk__62_g_t, core_k__64_b_t, mask=m__6, sem='relaxed')
+    tl.atomic_add(pi__61_g, core_i__63_b, mask=m__6, sem='relaxed')
+    tl.atomic_add(pi__61_g_t, core_i__63_b_t, mask=m__6, sem='relaxed')
 
 
 @triton.jit
@@ -18607,396 +18616,398 @@ def _halgren_r_11100_t_1000010(rv, rmin, eps, delta, gamma, out0_b, out1_b, rv_t
 @triton.jit
 def _vdw_pair_r_00200000000_t_220000000002000111(r_ptr, off_ptr, par_ptr, sc_ptr, e, i, k, m, NP: tl.constexpr, RADIUS: tl.constexpr, EPSILON: tl.constexpr, par_ptr_g, out0_b, out1_b, out2_b, out3_b, out4_b, out5_b, r_ptr_t, off_ptr_t, par_ptr_g_t, out3_b_t, out4_b_t, out5_b_t):
     """Tangent of ``_vdw_pair_r_00200000000`` along the arguments r_ptr, off_ptr, par_ptr_g, out3_b, out4_b, out5_b."""
-    vx__1 = (tl.load(r_ptr + e * 3, mask=m, other=1.0) + tl.load(off_ptr + k * 3, mask=m, other=0.0) - tl.load(off_ptr + i * 3, mask=m, other=0.0)).to(tl.float64)
-    vx__1_t = (tl.load(r_ptr_t + e * 3, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3, mask=m, other=0.0)).to(tl.float64)
-    vy__2 = (tl.load(r_ptr + e * 3 + 1, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 1, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 1, mask=m, other=0.0)).to(tl.float64)
-    vy__2_t = (tl.load(r_ptr_t + e * 3 + 1, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3 + 1, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3 + 1, mask=m, other=0.0)).to(tl.float64)
-    vz__3 = (tl.load(r_ptr + e * 3 + 2, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 2, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 2, mask=m, other=0.0)).to(tl.float64)
-    vz__3_t = (tl.load(r_ptr_t + e * 3 + 2, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3 + 2, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3 + 2, mask=m, other=0.0)).to(tl.float64)
-    tiny__4 = tl.load(sc_ptr + 9)
-    rv__5 = tl.sqrt(vx__1 * vx__1 + vy__2 * vy__2 + vz__3 * vz__3 + tiny__4)
-    rv__5_t = 0.5 * (vx__1_t * vx__1 + vx__1 * vx__1_t + (vy__2_t * vy__2 + vy__2 * vy__2_t) + (vz__3_t * vz__3 + vz__3 * vz__3_t)) / tl.sqrt(vx__1 * vx__1 + vy__2 * vy__2 + vz__3 * vz__3 + tiny__4)
-    _h__6 = tl.load(par_ptr + i * NP, mask=m, other=1.0)
-    _h__6_b = _h__6 * 0.0
-    _h__6_b_t = _h__6_b * 0.0
-    ri__7 = _h__6.to(tl.float64)
-    ri__7_b = ri__7 * 0.0
-    ri__7_b_t = ri__7_b * 0.0
-    _h__8 = tl.load(par_ptr + k * NP, mask=m, other=1.0)
-    _h__8_b = _h__8 * 0.0
-    _h__8_b_t = _h__8_b * 0.0
-    rk__9 = _h__8.to(tl.float64)
-    rk__9_b = rk__9 * 0.0
-    rk__9_b_t = rk__9_b * 0.0
-    _h__10 = tl.load(par_ptr + i * NP + 1, mask=m, other=0.0)
-    _h__10_b = _h__10 * 0.0
-    _h__10_b_t = _h__10_b * 0.0
-    ei__11 = _h__10.to(tl.float64)
-    ei__11_b = ei__11 * 0.0
-    ei__11_b_t = ei__11_b * 0.0
-    _h__12 = tl.load(par_ptr + k * NP + 1, mask=m, other=0.0)
-    _h__12_b = _h__12 * 0.0
-    _h__12_b_t = _h__12_b * 0.0
-    ek__13 = _h__12.to(tl.float64)
-    ek__13_b = ek__13 * 0.0
-    ek__13_b_t = ek__13_b * 0.0
+    wide__1 = sc_ptr.dtype.element_ty
+    vx__2 = (tl.load(r_ptr + e * 3, mask=m, other=1.0) + tl.load(off_ptr + k * 3, mask=m, other=0.0) - tl.load(off_ptr + i * 3, mask=m, other=0.0)).to(wide__1)
+    vx__2_t = (tl.load(r_ptr_t + e * 3, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3, mask=m, other=0.0)).to(wide__1)
+    vy__3 = (tl.load(r_ptr + e * 3 + 1, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 1, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 1, mask=m, other=0.0)).to(wide__1)
+    vy__3_t = (tl.load(r_ptr_t + e * 3 + 1, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3 + 1, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3 + 1, mask=m, other=0.0)).to(wide__1)
+    vz__4 = (tl.load(r_ptr + e * 3 + 2, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 2, mask=m, other=0.0) - tl.load(off_ptr + i * 3 + 2, mask=m, other=0.0)).to(wide__1)
+    vz__4_t = (tl.load(r_ptr_t + e * 3 + 2, mask=m, other=0.0) + tl.load(off_ptr_t + k * 3 + 2, mask=m, other=0.0) - tl.load(off_ptr_t + i * 3 + 2, mask=m, other=0.0)).to(wide__1)
+    tiny__5 = tl.load(sc_ptr + 9)
+    rv__6 = tl.sqrt(vx__2 * vx__2 + vy__3 * vy__3 + vz__4 * vz__4 + tiny__5)
+    rv__6_t = 0.5 * (vx__2_t * vx__2 + vx__2 * vx__2_t + (vy__3_t * vy__3 + vy__3 * vy__3_t) + (vz__4_t * vz__4 + vz__4 * vz__4_t)) / tl.sqrt(vx__2 * vx__2 + vy__3 * vy__3 + vz__4 * vz__4 + tiny__5)
+    _h__7 = tl.load(par_ptr + i * NP, mask=m, other=1.0)
+    _h__7_b = _h__7 * 0.0
+    _h__7_b_t = _h__7_b * 0.0
+    ri__8 = _h__7.to(wide__1)
+    ri__8_b = ri__8 * 0.0
+    ri__8_b_t = ri__8_b * 0.0
+    _h__9 = tl.load(par_ptr + k * NP, mask=m, other=1.0)
+    _h__9_b = _h__9 * 0.0
+    _h__9_b_t = _h__9_b * 0.0
+    rk__10 = _h__9.to(wide__1)
+    rk__10_b = rk__10 * 0.0
+    rk__10_b_t = rk__10_b * 0.0
+    _h__11 = tl.load(par_ptr + i * NP + 1, mask=m, other=0.0)
+    _h__11_b = _h__11 * 0.0
+    _h__11_b_t = _h__11_b * 0.0
+    ei__12 = _h__11.to(wide__1)
+    ei__12_b = ei__12 * 0.0
+    ei__12_b_t = ei__12_b * 0.0
+    _h__13 = tl.load(par_ptr + k * NP + 1, mask=m, other=0.0)
+    _h__13_b = _h__13 * 0.0
+    _h__13_b_t = _h__13_b * 0.0
+    ek__14 = _h__13.to(wide__1)
+    ek__14_b = ek__14 * 0.0
+    ek__14_b_t = ek__14_b * 0.0
     if RADIUS == 2:
-        rmin__14 = (ri__7 * ri__7 * ri__7 + rk__9 * rk__9 * rk__9) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4)
-        rmin__14_b = rmin__14 * 0.0
-        rmin__14_b_t = rmin__14_b * 0.0
-        rmin__18 = rmin__14
-        rmin__18_b = rmin__18 * 0.0
-        rmin__18_b_t = rmin__18_b * 0.0
+        rmin__15 = (ri__8 * ri__8 * ri__8 + rk__10 * rk__10 * rk__10) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5)
+        rmin__15_b = rmin__15 * 0.0
+        rmin__15_b_t = rmin__15_b * 0.0
+        rmin__19 = rmin__15
+        rmin__19_b = rmin__19 * 0.0
+        rmin__19_b_t = rmin__19_b * 0.0
     else:
         if RADIUS == 1:
-            rmin__15 = tl.sqrt(ri__7 * rk__9)
-            rmin__15_b = rmin__15 * 0.0
-            rmin__15_b_t = rmin__15_b * 0.0
-            rmin__17 = rmin__15
-            rmin__17_b = rmin__17 * 0.0
-            rmin__17_b_t = rmin__17_b * 0.0
-        else:
-            rmin__16 = 0.5 * (ri__7 + rk__9)
+            rmin__16 = tl.sqrt(ri__8 * rk__10)
             rmin__16_b = rmin__16 * 0.0
             rmin__16_b_t = rmin__16_b * 0.0
-            rmin__17 = rmin__16
+            rmin__18 = rmin__16
+            rmin__18_b = rmin__18 * 0.0
+            rmin__18_b_t = rmin__18_b * 0.0
+        else:
+            rmin__17 = 0.5 * (ri__8 + rk__10)
             rmin__17_b = rmin__17 * 0.0
             rmin__17_b_t = rmin__17_b * 0.0
-        rmin__18 = rmin__17
-        rmin__18_b = rmin__18 * 0.0
-        rmin__18_b_t = rmin__18_b * 0.0
+            rmin__18 = rmin__17
+            rmin__18_b = rmin__18 * 0.0
+            rmin__18_b_t = rmin__18_b * 0.0
+        rmin__19 = rmin__18
+        rmin__19_b = rmin__19 * 0.0
+        rmin__19_b_t = rmin__19_b * 0.0
     if EPSILON == 2:
-        si__19 = tl.sqrt(tl.maximum(ei__11, 0.0))
-        si__19_b = si__19 * 0.0
-        si__19_b_t = si__19_b * 0.0
-        sk__20 = tl.sqrt(tl.maximum(ek__13, 0.0))
-        sk__20_b = sk__20 * 0.0
-        sk__20_b_t = sk__20_b * 0.0
-        eps__21 = 4.0 * ei__11 * ek__13 / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4)
-        eps__21_b = eps__21 * 0.0
-        eps__21_b_t = eps__21_b * 0.0
-        eps__25 = eps__21
-        eps__25_b = eps__25 * 0.0
-        eps__25_b_t = eps__25_b * 0.0
+        si__20 = tl.sqrt(tl.maximum(ei__12, 0.0))
+        si__20_b = si__20 * 0.0
+        si__20_b_t = si__20_b * 0.0
+        sk__21 = tl.sqrt(tl.maximum(ek__14, 0.0))
+        sk__21_b = sk__21 * 0.0
+        sk__21_b_t = sk__21_b * 0.0
+        eps__22 = 4.0 * ei__12 * ek__14 / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5)
+        eps__22_b = eps__22 * 0.0
+        eps__22_b_t = eps__22_b * 0.0
+        eps__26 = eps__22
+        eps__26_b = eps__26 * 0.0
+        eps__26_b_t = eps__26_b * 0.0
     else:
         if EPSILON == 1:
-            eps__22 = 0.5 * (ei__11 + ek__13)
-            eps__22_b = eps__22 * 0.0
-            eps__22_b_t = eps__22_b * 0.0
-            eps__24 = eps__22
-            eps__24_b = eps__24 * 0.0
-            eps__24_b_t = eps__24_b * 0.0
-        else:
-            eps__23 = tl.sqrt(tl.maximum(ei__11 * ek__13, 0.0))
+            eps__23 = 0.5 * (ei__12 + ek__14)
             eps__23_b = eps__23 * 0.0
             eps__23_b_t = eps__23_b * 0.0
-            eps__24 = eps__23
+            eps__25 = eps__23
+            eps__25_b = eps__25 * 0.0
+            eps__25_b_t = eps__25_b * 0.0
+        else:
+            eps__24 = tl.sqrt(tl.maximum(ei__12 * ek__14, 0.0))
             eps__24_b = eps__24 * 0.0
             eps__24_b_t = eps__24_b * 0.0
-        eps__25 = eps__24
-        eps__25_b = eps__25 * 0.0
-        eps__25_b_t = eps__25_b * 0.0
+            eps__25 = eps__24
+            eps__25_b = eps__25 * 0.0
+            eps__25_b_t = eps__25_b * 0.0
+        eps__26 = eps__25
+        eps__26_b = eps__26 * 0.0
+        eps__26_b_t = eps__26_b * 0.0
     pass
-    rmin__18_b = rmin__18_b + out4_b.to(rmin__18.dtype)
-    rmin__18_b_t = rmin__18_b_t + out4_b_t.to(rmin__18.dtype)
-    eps__25_b = eps__25_b + out5_b.to(eps__25.dtype)
-    eps__25_b_t = eps__25_b_t + out5_b_t.to(eps__25.dtype)
+    rmin__19_b = rmin__19_b + out4_b.to(rmin__19.dtype)
+    rmin__19_b_t = rmin__19_b_t + out4_b_t.to(rmin__19.dtype)
+    eps__26_b = eps__26_b + out5_b.to(eps__26.dtype)
+    eps__26_b_t = eps__26_b_t + out5_b_t.to(eps__26.dtype)
     if EPSILON == 2:
-        eps__21_b = eps__21_b + eps__25_b.to(eps__21.dtype)
-        eps__21_b_t = eps__21_b_t + eps__25_b_t.to(eps__21.dtype)
-        ei__11_b = ei__11_b + (4.0 * eps__21_b * ek__13 / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4)).to(ei__11.dtype)
-        ei__11_b_t = ei__11_b_t + (4.0 * eps__21_b_t * ek__13 / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4)).to(ei__11.dtype)
-        ek__13_b = ek__13_b + (4.0 * ei__11 * eps__21_b / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4)).to(ek__13.dtype)
-        ek__13_b_t = ek__13_b_t + (4.0 * ei__11 * eps__21_b_t / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4)).to(ek__13.dtype)
-        si__19_b = si__19_b + (-(4.0 * ei__11 * ek__13 / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4) * (eps__21_b * (si__19 + sk__20) + (si__19 + sk__20) * eps__21_b) / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4))).to(si__19.dtype)
-        si__19_b_t = si__19_b_t + (-(4.0 * ei__11 * ek__13 / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4) * (eps__21_b_t * (si__19 + sk__20) + (si__19 + sk__20) * eps__21_b_t) / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4))).to(si__19.dtype)
-        sk__20_b = sk__20_b + (-(4.0 * ei__11 * ek__13 / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4) * (eps__21_b * (si__19 + sk__20) + (si__19 + sk__20) * eps__21_b) / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4))).to(sk__20.dtype)
-        sk__20_b_t = sk__20_b_t + (-(4.0 * ei__11 * ek__13 / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4) * (eps__21_b_t * (si__19 + sk__20) + (si__19 + sk__20) * eps__21_b_t) / ((si__19 + sk__20) * (si__19 + sk__20) + tiny__4))).to(sk__20.dtype)
-        ek__13_b = ek__13_b + (0.5 * tl.where(ek__13 > 0.0, sk__20_b, tl.where(0.0 > ek__13, 0.0, 0.5 * (sk__20_b + 0.0))) / tl.sqrt(tl.maximum(ek__13, 0.0))).to(ek__13.dtype)
-        ek__13_b_t = ek__13_b_t + (0.5 * tl.where(ek__13 > 0.0, sk__20_b_t, tl.where(0.0 > ek__13, 0.0, 0.5 * sk__20_b_t)) / tl.sqrt(tl.maximum(ek__13, 0.0))).to(ek__13.dtype)
-        ei__11_b = ei__11_b + (0.5 * tl.where(ei__11 > 0.0, si__19_b, tl.where(0.0 > ei__11, 0.0, 0.5 * (si__19_b + 0.0))) / tl.sqrt(tl.maximum(ei__11, 0.0))).to(ei__11.dtype)
-        ei__11_b_t = ei__11_b_t + (0.5 * tl.where(ei__11 > 0.0, si__19_b_t, tl.where(0.0 > ei__11, 0.0, 0.5 * si__19_b_t)) / tl.sqrt(tl.maximum(ei__11, 0.0))).to(ei__11.dtype)
+        eps__22_b = eps__22_b + eps__26_b.to(eps__22.dtype)
+        eps__22_b_t = eps__22_b_t + eps__26_b_t.to(eps__22.dtype)
+        ei__12_b = ei__12_b + (4.0 * eps__22_b * ek__14 / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5)).to(ei__12.dtype)
+        ei__12_b_t = ei__12_b_t + (4.0 * eps__22_b_t * ek__14 / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5)).to(ei__12.dtype)
+        ek__14_b = ek__14_b + (4.0 * ei__12 * eps__22_b / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5)).to(ek__14.dtype)
+        ek__14_b_t = ek__14_b_t + (4.0 * ei__12 * eps__22_b_t / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5)).to(ek__14.dtype)
+        si__20_b = si__20_b + (-(4.0 * ei__12 * ek__14 / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5) * (eps__22_b * (si__20 + sk__21) + (si__20 + sk__21) * eps__22_b) / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5))).to(si__20.dtype)
+        si__20_b_t = si__20_b_t + (-(4.0 * ei__12 * ek__14 / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5) * (eps__22_b_t * (si__20 + sk__21) + (si__20 + sk__21) * eps__22_b_t) / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5))).to(si__20.dtype)
+        sk__21_b = sk__21_b + (-(4.0 * ei__12 * ek__14 / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5) * (eps__22_b * (si__20 + sk__21) + (si__20 + sk__21) * eps__22_b) / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5))).to(sk__21.dtype)
+        sk__21_b_t = sk__21_b_t + (-(4.0 * ei__12 * ek__14 / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5) * (eps__22_b_t * (si__20 + sk__21) + (si__20 + sk__21) * eps__22_b_t) / ((si__20 + sk__21) * (si__20 + sk__21) + tiny__5))).to(sk__21.dtype)
+        ek__14_b = ek__14_b + (0.5 * tl.where(ek__14 > 0.0, sk__21_b, tl.where(0.0 > ek__14, 0.0, 0.5 * (sk__21_b + 0.0))) / tl.sqrt(tl.maximum(ek__14, 0.0))).to(ek__14.dtype)
+        ek__14_b_t = ek__14_b_t + (0.5 * tl.where(ek__14 > 0.0, sk__21_b_t, tl.where(0.0 > ek__14, 0.0, 0.5 * sk__21_b_t)) / tl.sqrt(tl.maximum(ek__14, 0.0))).to(ek__14.dtype)
+        ei__12_b = ei__12_b + (0.5 * tl.where(ei__12 > 0.0, si__20_b, tl.where(0.0 > ei__12, 0.0, 0.5 * (si__20_b + 0.0))) / tl.sqrt(tl.maximum(ei__12, 0.0))).to(ei__12.dtype)
+        ei__12_b_t = ei__12_b_t + (0.5 * tl.where(ei__12 > 0.0, si__20_b_t, tl.where(0.0 > ei__12, 0.0, 0.5 * si__20_b_t)) / tl.sqrt(tl.maximum(ei__12, 0.0))).to(ei__12.dtype)
     else:
-        eps__24_b = eps__24_b + eps__25_b.to(eps__24.dtype)
-        eps__24_b_t = eps__24_b_t + eps__25_b_t.to(eps__24.dtype)
+        eps__25_b = eps__25_b + eps__26_b.to(eps__25.dtype)
+        eps__25_b_t = eps__25_b_t + eps__26_b_t.to(eps__25.dtype)
         if EPSILON == 1:
-            eps__22_b = eps__22_b + eps__24_b.to(eps__22.dtype)
-            eps__22_b_t = eps__22_b_t + eps__24_b_t.to(eps__22.dtype)
-            ei__11_b = ei__11_b + (0.5 * eps__22_b).to(ei__11.dtype)
-            ei__11_b_t = ei__11_b_t + (0.5 * eps__22_b_t).to(ei__11.dtype)
-            ek__13_b = ek__13_b + (0.5 * eps__22_b).to(ek__13.dtype)
-            ek__13_b_t = ek__13_b_t + (0.5 * eps__22_b_t).to(ek__13.dtype)
+            eps__23_b = eps__23_b + eps__25_b.to(eps__23.dtype)
+            eps__23_b_t = eps__23_b_t + eps__25_b_t.to(eps__23.dtype)
+            ei__12_b = ei__12_b + (0.5 * eps__23_b).to(ei__12.dtype)
+            ei__12_b_t = ei__12_b_t + (0.5 * eps__23_b_t).to(ei__12.dtype)
+            ek__14_b = ek__14_b + (0.5 * eps__23_b).to(ek__14.dtype)
+            ek__14_b_t = ek__14_b_t + (0.5 * eps__23_b_t).to(ek__14.dtype)
         else:
-            eps__23_b = eps__23_b + eps__24_b.to(eps__23.dtype)
-            eps__23_b_t = eps__23_b_t + eps__24_b_t.to(eps__23.dtype)
-            ei__11_b = ei__11_b + (0.5 * tl.where(ei__11 * ek__13 > 0.0, eps__23_b * ek__13, tl.where(0.0 > ei__11 * ek__13, 0.0, 0.5 * (eps__23_b * ek__13 + 0.0))) / tl.sqrt(tl.maximum(ei__11 * ek__13, 0.0))).to(ei__11.dtype)
-            ei__11_b_t = ei__11_b_t + (0.5 * tl.where(ei__11 * ek__13 > 0.0, eps__23_b_t * ek__13, tl.where(0.0 > ei__11 * ek__13, 0.0, 0.5 * (eps__23_b_t * ek__13))) / tl.sqrt(tl.maximum(ei__11 * ek__13, 0.0))).to(ei__11.dtype)
-            ek__13_b = ek__13_b + (0.5 * tl.where(ei__11 * ek__13 > 0.0, ei__11 * eps__23_b, tl.where(0.0 > ei__11 * ek__13, 0.0, 0.5 * (ei__11 * eps__23_b + 0.0))) / tl.sqrt(tl.maximum(ei__11 * ek__13, 0.0))).to(ek__13.dtype)
-            ek__13_b_t = ek__13_b_t + (0.5 * tl.where(ei__11 * ek__13 > 0.0, ei__11 * eps__23_b_t, tl.where(0.0 > ei__11 * ek__13, 0.0, 0.5 * (ei__11 * eps__23_b_t))) / tl.sqrt(tl.maximum(ei__11 * ek__13, 0.0))).to(ek__13.dtype)
+            eps__24_b = eps__24_b + eps__25_b.to(eps__24.dtype)
+            eps__24_b_t = eps__24_b_t + eps__25_b_t.to(eps__24.dtype)
+            ei__12_b = ei__12_b + (0.5 * tl.where(ei__12 * ek__14 > 0.0, eps__24_b * ek__14, tl.where(0.0 > ei__12 * ek__14, 0.0, 0.5 * (eps__24_b * ek__14 + 0.0))) / tl.sqrt(tl.maximum(ei__12 * ek__14, 0.0))).to(ei__12.dtype)
+            ei__12_b_t = ei__12_b_t + (0.5 * tl.where(ei__12 * ek__14 > 0.0, eps__24_b_t * ek__14, tl.where(0.0 > ei__12 * ek__14, 0.0, 0.5 * (eps__24_b_t * ek__14))) / tl.sqrt(tl.maximum(ei__12 * ek__14, 0.0))).to(ei__12.dtype)
+            ek__14_b = ek__14_b + (0.5 * tl.where(ei__12 * ek__14 > 0.0, ei__12 * eps__24_b, tl.where(0.0 > ei__12 * ek__14, 0.0, 0.5 * (ei__12 * eps__24_b + 0.0))) / tl.sqrt(tl.maximum(ei__12 * ek__14, 0.0))).to(ek__14.dtype)
+            ek__14_b_t = ek__14_b_t + (0.5 * tl.where(ei__12 * ek__14 > 0.0, ei__12 * eps__24_b_t, tl.where(0.0 > ei__12 * ek__14, 0.0, 0.5 * (ei__12 * eps__24_b_t))) / tl.sqrt(tl.maximum(ei__12 * ek__14, 0.0))).to(ek__14.dtype)
     if RADIUS == 2:
-        rmin__14_b = rmin__14_b + rmin__18_b.to(rmin__14.dtype)
-        rmin__14_b_t = rmin__14_b_t + rmin__18_b_t.to(rmin__14.dtype)
-        ri__7_b = ri__7_b + (((rmin__14_b * ri__7 + ri__7 * rmin__14_b) * ri__7 + ri__7 * ri__7 * rmin__14_b) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) - (ri__7 * ri__7 * ri__7 + rk__9 * rk__9 * rk__9) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) * (rmin__14_b * ri__7 + ri__7 * rmin__14_b) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4)).to(ri__7.dtype)
-        ri__7_b_t = ri__7_b_t + (((rmin__14_b_t * ri__7 + ri__7 * rmin__14_b_t) * ri__7 + ri__7 * ri__7 * rmin__14_b_t) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) - (ri__7 * ri__7 * ri__7 + rk__9 * rk__9 * rk__9) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) * (rmin__14_b_t * ri__7 + ri__7 * rmin__14_b_t) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4)).to(ri__7.dtype)
-        rk__9_b = rk__9_b + (((rmin__14_b * rk__9 + rk__9 * rmin__14_b) * rk__9 + rk__9 * rk__9 * rmin__14_b) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) - (ri__7 * ri__7 * ri__7 + rk__9 * rk__9 * rk__9) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) * (rmin__14_b * rk__9 + rk__9 * rmin__14_b) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4)).to(rk__9.dtype)
-        rk__9_b_t = rk__9_b_t + (((rmin__14_b_t * rk__9 + rk__9 * rmin__14_b_t) * rk__9 + rk__9 * rk__9 * rmin__14_b_t) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) - (ri__7 * ri__7 * ri__7 + rk__9 * rk__9 * rk__9) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4) * (rmin__14_b_t * rk__9 + rk__9 * rmin__14_b_t) / (ri__7 * ri__7 + rk__9 * rk__9 + tiny__4)).to(rk__9.dtype)
+        rmin__15_b = rmin__15_b + rmin__19_b.to(rmin__15.dtype)
+        rmin__15_b_t = rmin__15_b_t + rmin__19_b_t.to(rmin__15.dtype)
+        ri__8_b = ri__8_b + (((rmin__15_b * ri__8 + ri__8 * rmin__15_b) * ri__8 + ri__8 * ri__8 * rmin__15_b) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) - (ri__8 * ri__8 * ri__8 + rk__10 * rk__10 * rk__10) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) * (rmin__15_b * ri__8 + ri__8 * rmin__15_b) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5)).to(ri__8.dtype)
+        ri__8_b_t = ri__8_b_t + (((rmin__15_b_t * ri__8 + ri__8 * rmin__15_b_t) * ri__8 + ri__8 * ri__8 * rmin__15_b_t) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) - (ri__8 * ri__8 * ri__8 + rk__10 * rk__10 * rk__10) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) * (rmin__15_b_t * ri__8 + ri__8 * rmin__15_b_t) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5)).to(ri__8.dtype)
+        rk__10_b = rk__10_b + (((rmin__15_b * rk__10 + rk__10 * rmin__15_b) * rk__10 + rk__10 * rk__10 * rmin__15_b) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) - (ri__8 * ri__8 * ri__8 + rk__10 * rk__10 * rk__10) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) * (rmin__15_b * rk__10 + rk__10 * rmin__15_b) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5)).to(rk__10.dtype)
+        rk__10_b_t = rk__10_b_t + (((rmin__15_b_t * rk__10 + rk__10 * rmin__15_b_t) * rk__10 + rk__10 * rk__10 * rmin__15_b_t) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) - (ri__8 * ri__8 * ri__8 + rk__10 * rk__10 * rk__10) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5) * (rmin__15_b_t * rk__10 + rk__10 * rmin__15_b_t) / (ri__8 * ri__8 + rk__10 * rk__10 + tiny__5)).to(rk__10.dtype)
     else:
-        rmin__17_b = rmin__17_b + rmin__18_b.to(rmin__17.dtype)
-        rmin__17_b_t = rmin__17_b_t + rmin__18_b_t.to(rmin__17.dtype)
+        rmin__18_b = rmin__18_b + rmin__19_b.to(rmin__18.dtype)
+        rmin__18_b_t = rmin__18_b_t + rmin__19_b_t.to(rmin__18.dtype)
         if RADIUS == 1:
-            rmin__15_b = rmin__15_b + rmin__17_b.to(rmin__15.dtype)
-            rmin__15_b_t = rmin__15_b_t + rmin__17_b_t.to(rmin__15.dtype)
-            ri__7_b = ri__7_b + (0.5 * (rmin__15_b * rk__9) / tl.sqrt(ri__7 * rk__9)).to(ri__7.dtype)
-            ri__7_b_t = ri__7_b_t + (0.5 * (rmin__15_b_t * rk__9) / tl.sqrt(ri__7 * rk__9)).to(ri__7.dtype)
-            rk__9_b = rk__9_b + (0.5 * (ri__7 * rmin__15_b) / tl.sqrt(ri__7 * rk__9)).to(rk__9.dtype)
-            rk__9_b_t = rk__9_b_t + (0.5 * (ri__7 * rmin__15_b_t) / tl.sqrt(ri__7 * rk__9)).to(rk__9.dtype)
+            rmin__16_b = rmin__16_b + rmin__18_b.to(rmin__16.dtype)
+            rmin__16_b_t = rmin__16_b_t + rmin__18_b_t.to(rmin__16.dtype)
+            ri__8_b = ri__8_b + (0.5 * (rmin__16_b * rk__10) / tl.sqrt(ri__8 * rk__10)).to(ri__8.dtype)
+            ri__8_b_t = ri__8_b_t + (0.5 * (rmin__16_b_t * rk__10) / tl.sqrt(ri__8 * rk__10)).to(ri__8.dtype)
+            rk__10_b = rk__10_b + (0.5 * (ri__8 * rmin__16_b) / tl.sqrt(ri__8 * rk__10)).to(rk__10.dtype)
+            rk__10_b_t = rk__10_b_t + (0.5 * (ri__8 * rmin__16_b_t) / tl.sqrt(ri__8 * rk__10)).to(rk__10.dtype)
         else:
-            rmin__16_b = rmin__16_b + rmin__17_b.to(rmin__16.dtype)
-            rmin__16_b_t = rmin__16_b_t + rmin__17_b_t.to(rmin__16.dtype)
-            ri__7_b = ri__7_b + (0.5 * rmin__16_b).to(ri__7.dtype)
-            ri__7_b_t = ri__7_b_t + (0.5 * rmin__16_b_t).to(ri__7.dtype)
-            rk__9_b = rk__9_b + (0.5 * rmin__16_b).to(rk__9.dtype)
-            rk__9_b_t = rk__9_b_t + (0.5 * rmin__16_b_t).to(rk__9.dtype)
-    _h__12_b = _h__12_b + ek__13_b.to(tl.float64).to(_h__12.dtype)
-    _h__12_b_t = _h__12_b_t + ek__13_b_t.to(tl.float64).to(_h__12.dtype)
-    tl.atomic_add(par_ptr_g + k * NP + 1, _h__12_b, mask=m, sem='relaxed')
-    tl.atomic_add(par_ptr_g_t + k * NP + 1, _h__12_b_t, mask=m, sem='relaxed')
-    _h__10_b = _h__10_b + ei__11_b.to(tl.float64).to(_h__10.dtype)
-    _h__10_b_t = _h__10_b_t + ei__11_b_t.to(tl.float64).to(_h__10.dtype)
-    tl.atomic_add(par_ptr_g + i * NP + 1, _h__10_b, mask=m, sem='relaxed')
-    tl.atomic_add(par_ptr_g_t + i * NP + 1, _h__10_b_t, mask=m, sem='relaxed')
-    _h__8_b = _h__8_b + rk__9_b.to(tl.float64).to(_h__8.dtype)
-    _h__8_b_t = _h__8_b_t + rk__9_b_t.to(tl.float64).to(_h__8.dtype)
-    tl.atomic_add(par_ptr_g + k * NP, _h__8_b, mask=m, sem='relaxed')
-    tl.atomic_add(par_ptr_g_t + k * NP, _h__8_b_t, mask=m, sem='relaxed')
-    _h__6_b = _h__6_b + ri__7_b.to(tl.float64).to(_h__6.dtype)
-    _h__6_b_t = _h__6_b_t + ri__7_b_t.to(tl.float64).to(_h__6.dtype)
-    tl.atomic_add(par_ptr_g + i * NP, _h__6_b, mask=m, sem='relaxed')
-    tl.atomic_add(par_ptr_g_t + i * NP, _h__6_b_t, mask=m, sem='relaxed')
+            rmin__17_b = rmin__17_b + rmin__18_b.to(rmin__17.dtype)
+            rmin__17_b_t = rmin__17_b_t + rmin__18_b_t.to(rmin__17.dtype)
+            ri__8_b = ri__8_b + (0.5 * rmin__17_b).to(ri__8.dtype)
+            ri__8_b_t = ri__8_b_t + (0.5 * rmin__17_b_t).to(ri__8.dtype)
+            rk__10_b = rk__10_b + (0.5 * rmin__17_b).to(rk__10.dtype)
+            rk__10_b_t = rk__10_b_t + (0.5 * rmin__17_b_t).to(rk__10.dtype)
+    _h__13_b = _h__13_b + ek__14_b.to(wide__1).to(_h__13.dtype)
+    _h__13_b_t = _h__13_b_t + ek__14_b_t.to(wide__1).to(_h__13.dtype)
+    tl.atomic_add(par_ptr_g + k * NP + 1, _h__13_b, mask=m, sem='relaxed')
+    tl.atomic_add(par_ptr_g_t + k * NP + 1, _h__13_b_t, mask=m, sem='relaxed')
+    _h__11_b = _h__11_b + ei__12_b.to(wide__1).to(_h__11.dtype)
+    _h__11_b_t = _h__11_b_t + ei__12_b_t.to(wide__1).to(_h__11.dtype)
+    tl.atomic_add(par_ptr_g + i * NP + 1, _h__11_b, mask=m, sem='relaxed')
+    tl.atomic_add(par_ptr_g_t + i * NP + 1, _h__11_b_t, mask=m, sem='relaxed')
+    _h__9_b = _h__9_b + rk__10_b.to(wide__1).to(_h__9.dtype)
+    _h__9_b_t = _h__9_b_t + rk__10_b_t.to(wide__1).to(_h__9.dtype)
+    tl.atomic_add(par_ptr_g + k * NP, _h__9_b, mask=m, sem='relaxed')
+    tl.atomic_add(par_ptr_g_t + k * NP, _h__9_b_t, mask=m, sem='relaxed')
+    _h__7_b = _h__7_b + ri__8_b.to(wide__1).to(_h__7.dtype)
+    _h__7_b_t = _h__7_b_t + ri__8_b_t.to(wide__1).to(_h__7.dtype)
+    tl.atomic_add(par_ptr_g + i * NP, _h__7_b, mask=m, sem='relaxed')
+    tl.atomic_add(par_ptr_g_t + i * NP, _h__7_b_t, mask=m, sem='relaxed')
 
 
 @triton.jit
 def _amoeba_forward_r_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr, Q_ptr, par_ptr, off_ptr, sc_ptr, enode_ptr, epair_ptr, fd_ptr, fp_ptr, du_ptr, n_ptr, sel_ptr, ge_ptr, gfd_ptr, gfp_ptr, gdu_ptr, par_ptr_g, r_ptr_t, q_ptr_t, d_ptr_t, Q_ptr_t, off_ptr_t, par_ptr_g_t, SELECT: tl.constexpr, KEEP_R: tl.constexpr, POLAR: tl.constexpr, WRITE_PAIRS: tl.constexpr, SW_VDW: tl.constexpr, RADIUS: tl.constexpr, EPSILON: tl.constexpr, NP: tl.constexpr, GROUP: tl.constexpr, BLOCK: tl.constexpr):
     """Tangent of the kernel ``_amoeba_forward_r``: tangents read and written through ``r_ptr_t``, ``q_ptr_t``, ``d_ptr_t``, ``Q_ptr_t``, ``off_ptr_t``, ``par_ptr_g_t``."""
-    acc__1 = enode_ptr.dtype.element_ty
-    start__2 = tl.program_id(0) * BLOCK
-    n__3 = tl.load(n_ptr)
-    if start__2 >= n__3:
+    wide__1 = sc_ptr.dtype.element_ty
+    acc__2 = enode_ptr.dtype.element_ty
+    start__3 = tl.program_id(0) * BLOCK
+    n__4 = tl.load(n_ptr)
+    if start__3 >= n__4:
         return
-    lane__4 = (start__2 + tl.arange(0, BLOCK)).to(tl.int64)
-    m__5 = lane__4 < n__3
-    last__6 = tl.minimum(start__2 + BLOCK - 1, n__3 - 1)
+    lane__5 = (start__3 + tl.arange(0, BLOCK)).to(tl.int64)
+    m__6 = lane__5 < n__4
+    last__7 = tl.minimum(start__3 + BLOCK - 1, n__4 - 1)
     if SELECT:
-        e__7 = tl.load(sel_ptr + lane__4, mask=m__5, other=0)
-        first__8 = tl.load(sel_ptr + start__2)
-        last__9 = tl.load(sel_ptr + last__6)
-        e__12 = e__7
-        first__13 = first__8
-        last__14 = last__9
+        e__8 = tl.load(sel_ptr + lane__5, mask=m__6, other=0)
+        first__9 = tl.load(sel_ptr + start__3)
+        last__10 = tl.load(sel_ptr + last__7)
+        e__13 = e__8
+        first__14 = first__9
+        last__15 = last__10
     else:
-        e__10 = lane__4
-        first__11 = start__2
-        e__12 = e__10
-        first__13 = first__11
-        last__14 = last__6
-    i__15 = tl.load(i_ptr + e__12, mask=m__5, other=0)
-    k__16 = tl.load(k_ptr + e__12, mask=m__5, other=0)
-    i0__17 = tl.load(i_ptr + first__13)
-    i1__18 = tl.load(i_ptr + last__14)
-    same__19 = m__5 & (i__15 == i0__17)
-    tail__20 = m__5 & (i__15 == i1__18) & (i1__18 != i0__17)
-    rest__21 = m__5 & (i__15 != i0__17) & (i__15 != i1__18)
-    rx__22 = tl.load(r_ptr + e__12 * 3, mask=m__5, other=1.0)
-    rx__22_t = tl.load(r_ptr_t + e__12 * 3, mask=m__5, other=0.0)
-    ry__23 = tl.load(r_ptr + e__12 * 3 + 1, mask=m__5, other=0.0)
-    ry__23_t = tl.load(r_ptr_t + e__12 * 3 + 1, mask=m__5, other=0.0)
-    rz__24 = tl.load(r_ptr + e__12 * 3 + 2, mask=m__5, other=0.0)
-    rz__24_t = tl.load(r_ptr_t + e__12 * 3 + 2, mask=m__5, other=0.0)
-    per__25 = tl.load(per_ptr + e__12, mask=m__5, other=0.0)
-    dtype__26 = rx__22.dtype
+        e__11 = lane__5
+        first__12 = start__3
+        e__13 = e__11
+        first__14 = first__12
+        last__15 = last__7
+    i__16 = tl.load(i_ptr + e__13, mask=m__6, other=0)
+    k__17 = tl.load(k_ptr + e__13, mask=m__6, other=0)
+    i0__18 = tl.load(i_ptr + first__14)
+    i1__19 = tl.load(i_ptr + last__15)
+    same__20 = m__6 & (i__16 == i0__18)
+    tail__21 = m__6 & (i__16 == i1__19) & (i1__19 != i0__18)
+    rest__22 = m__6 & (i__16 != i0__18) & (i__16 != i1__19)
+    rx__23 = tl.load(r_ptr + e__13 * 3, mask=m__6, other=1.0)
+    rx__23_t = tl.load(r_ptr_t + e__13 * 3, mask=m__6, other=0.0)
+    ry__24 = tl.load(r_ptr + e__13 * 3 + 1, mask=m__6, other=0.0)
+    ry__24_t = tl.load(r_ptr_t + e__13 * 3 + 1, mask=m__6, other=0.0)
+    rz__25 = tl.load(r_ptr + e__13 * 3 + 2, mask=m__6, other=0.0)
+    rz__25_t = tl.load(r_ptr_t + e__13 * 3 + 2, mask=m__6, other=0.0)
+    per__26 = tl.load(per_ptr + e__13, mask=m__6, other=0.0)
+    dtype__27 = rx__23.dtype
     if GROUP != 1:
-        (vx__27, vy__28, vz__29, rv__30, rmin__31, eps__32, vx__27_t, vy__28_t, vz__29_t, rv__30_t) = _vdw_pair_t_22000000000(r_ptr, off_ptr, par_ptr, sc_ptr, e__12, i__15, k__16, m__5, NP, RADIUS, EPSILON, r_ptr_t, off_ptr_t)
-        vx__27_b = vx__27 * 0.0
-        vy__28_b = vy__28 * 0.0
-        vz__29_b = vz__29 * 0.0
-        rv__30_b = rv__30 * 0.0
-        rv__30_b_t = rv__30_b * 0.0
-        rmin__31_b = rmin__31 * 0.0
-        rmin__31_b_t = rmin__31_b * 0.0
-        eps__32_b = eps__32 * 0.0
-        eps__32_b_t = eps__32_b * 0.0
-        (e_vdw__33, de_vdw__34, e_vdw__33_t, de_vdw__34_t) = _halgren_t_10000(rv__30, rmin__31, eps__32, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8), rv__30_t)
-        e_vdw__33_b = e_vdw__33 * 0.0
-        e_vdw__33_b_t = e_vdw__33_b * 0.0
-        de_vdw__34_b = de_vdw__34 * 0.0
-        e_vdw__35 = e_vdw__33 * tl.load(s_ptr + e__12 * 8, mask=m__5, other=0.0).to(tl.float64)
-        e_vdw__35_t = e_vdw__33_t * tl.load(s_ptr + e__12 * 8, mask=m__5, other=0.0).to(tl.float64)
-        e_vdw__35_b = e_vdw__35 * 0.0
-        e_vdw__35_b_t = e_vdw__35_b * 0.0
+        vx__28, vy__29, vz__30, rv__31, rmin__32, eps__33, vx__28_t, vy__29_t, vz__30_t, rv__31_t = _vdw_pair_t_22000000000(r_ptr, off_ptr, par_ptr, sc_ptr, e__13, i__16, k__17, m__6, NP, RADIUS, EPSILON, r_ptr_t, off_ptr_t)
+        vx__28_b = vx__28 * 0.0
+        vy__29_b = vy__29 * 0.0
+        vz__30_b = vz__30 * 0.0
+        rv__31_b = rv__31 * 0.0
+        rv__31_b_t = rv__31_b * 0.0
+        rmin__32_b = rmin__32 * 0.0
+        rmin__32_b_t = rmin__32_b * 0.0
+        eps__33_b = eps__33 * 0.0
+        eps__33_b_t = eps__33_b * 0.0
+        e_vdw__34, de_vdw__35, e_vdw__34_t, de_vdw__35_t = _halgren_t_10000(rv__31, rmin__32, eps__33, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8), rv__31_t)
+        e_vdw__34_b = e_vdw__34 * 0.0
+        e_vdw__34_b_t = e_vdw__34_b * 0.0
+        de_vdw__35_b = de_vdw__35 * 0.0
+        e_vdw__36 = e_vdw__34 * tl.load(s_ptr + e__13 * 8, mask=m__6, other=0.0).to(wide__1)
+        e_vdw__36_t = e_vdw__34_t * tl.load(s_ptr + e__13 * 8, mask=m__6, other=0.0).to(wide__1)
+        e_vdw__36_b = e_vdw__36 * 0.0
+        e_vdw__36_b_t = e_vdw__36_b * 0.0
         if SW_VDW > 0:
-            (sw__36, sw__36_t) = _switch_t_100(rv__30, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), rv__30_t)
-            sw__36_b = sw__36 * 0.0
-            sw__36_b_t = sw__36_b * 0.0
+            sw__37, sw__37_t = _switch_t_100(rv__31, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), rv__31_t)
+            sw__37_b = sw__37 * 0.0
+            sw__37_b_t = sw__37_b * 0.0
             if SW_VDW == 1:
-                sw__37 = tl.where(per__25 > 0.0, sw__36, 1.0)
-                sw__37_t = tl.where(per__25 > 0.0, sw__36_t, 0.0)
-                sw__37_b = sw__37 * 0.0
-                sw__37_b_t = sw__37_b * 0.0
-                sw__38 = sw__37
-                sw__38_t = sw__37_t
+                sw__38 = tl.where(per__26 > 0.0, sw__37, 1.0)
+                sw__38_t = tl.where(per__26 > 0.0, sw__37_t, 0.0)
                 sw__38_b = sw__38 * 0.0
                 sw__38_b_t = sw__38_b * 0.0
+                sw__39 = sw__38
+                sw__39_t = sw__38_t
+                sw__39_b = sw__39 * 0.0
+                sw__39_b_t = sw__39_b * 0.0
             else:
-                sw__38 = sw__36
-                sw__38_t = sw__36_t
-                sw__38_b = sw__38 * 0.0
-                sw__38_b_t = sw__38_b * 0.0
-            e_vdw__39 = e_vdw__35 * sw__38
-            e_vdw__39_t = e_vdw__35_t * sw__38 + e_vdw__35 * sw__38_t
-            e_vdw__39_b = e_vdw__39 * 0.0
-            e_vdw__40 = e_vdw__39
-            e_vdw__40_t = e_vdw__39_t
+                sw__39 = sw__37
+                sw__39_t = sw__37_t
+                sw__39_b = sw__39 * 0.0
+                sw__39_b_t = sw__39_b * 0.0
+            e_vdw__40 = e_vdw__36 * sw__39
+            e_vdw__40_t = e_vdw__36_t * sw__39 + e_vdw__36 * sw__39_t
             e_vdw__40_b = e_vdw__40 * 0.0
+            e_vdw__41 = e_vdw__40
+            e_vdw__41_t = e_vdw__40_t
+            e_vdw__41_b = e_vdw__41 * 0.0
         else:
-            e_vdw__40 = e_vdw__35
-            e_vdw__40_t = e_vdw__35_t
-            e_vdw__40_b = e_vdw__40 * 0.0
-        e_vdw__41 = e_vdw__40.to(dtype__26)
-        e_vdw__41_t = e_vdw__40_t.to(dtype__26)
-        e_vdw__41_b = e_vdw__41 * 0.0
+            e_vdw__41 = e_vdw__36
+            e_vdw__41_t = e_vdw__36_t
+            e_vdw__41_b = e_vdw__41 * 0.0
+        e_vdw__42 = e_vdw__41.to(dtype__27)
+        e_vdw__42_t = e_vdw__41_t.to(dtype__27)
+        e_vdw__42_b = e_vdw__42 * 0.0
         if WRITE_PAIRS:
             pass
         pass
         pass
     if GROUP != 2:
-        s1__42 = tl.load(s_ptr + e__12 * 8 + 1, mask=m__5, other=0.0)
-        coulomb__43 = tl.load(sc_ptr)
-        inv_sqrt_pi__44 = tl.load(sc_ptr + 1).to(dtype__26)
-        qi__45 = tl.load(q_ptr + i__15, mask=m__5, other=0.0)
-        qi__45_t = tl.load(q_ptr_t + i__15, mask=m__5, other=0.0)
-        qk__46 = tl.load(q_ptr + k__16, mask=m__5, other=0.0)
-        qk__46_t = tl.load(q_ptr_t + k__16, mask=m__5, other=0.0)
-        dix__47 = tl.load(d_ptr + i__15 * 3, mask=m__5, other=0.0)
-        dix__47_t = tl.load(d_ptr_t + i__15 * 3, mask=m__5, other=0.0)
-        diy__48 = tl.load(d_ptr + i__15 * 3 + 1, mask=m__5, other=0.0)
-        diy__48_t = tl.load(d_ptr_t + i__15 * 3 + 1, mask=m__5, other=0.0)
-        diz__49 = tl.load(d_ptr + i__15 * 3 + 2, mask=m__5, other=0.0)
-        diz__49_t = tl.load(d_ptr_t + i__15 * 3 + 2, mask=m__5, other=0.0)
-        dkx__50 = tl.load(d_ptr + k__16 * 3, mask=m__5, other=0.0)
-        dkx__50_t = tl.load(d_ptr_t + k__16 * 3, mask=m__5, other=0.0)
-        dky__51 = tl.load(d_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-        dky__51_t = tl.load(d_ptr_t + k__16 * 3 + 1, mask=m__5, other=0.0)
-        dkz__52 = tl.load(d_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-        dkz__52_t = tl.load(d_ptr_t + k__16 * 3 + 2, mask=m__5, other=0.0)
-        qixx__53 = tl.load(Q_ptr + i__15 * 9, mask=m__5, other=0.0)
-        qixx__53_t = tl.load(Q_ptr_t + i__15 * 9, mask=m__5, other=0.0)
-        qixy__54 = tl.load(Q_ptr + i__15 * 9 + 1, mask=m__5, other=0.0)
-        qixy__54_t = tl.load(Q_ptr_t + i__15 * 9 + 1, mask=m__5, other=0.0)
-        qixz__55 = tl.load(Q_ptr + i__15 * 9 + 2, mask=m__5, other=0.0)
-        qixz__55_t = tl.load(Q_ptr_t + i__15 * 9 + 2, mask=m__5, other=0.0)
-        qiyy__56 = tl.load(Q_ptr + i__15 * 9 + 4, mask=m__5, other=0.0)
-        qiyy__56_t = tl.load(Q_ptr_t + i__15 * 9 + 4, mask=m__5, other=0.0)
-        qiyz__57 = tl.load(Q_ptr + i__15 * 9 + 5, mask=m__5, other=0.0)
-        qiyz__57_t = tl.load(Q_ptr_t + i__15 * 9 + 5, mask=m__5, other=0.0)
-        qizz__58 = tl.load(Q_ptr + i__15 * 9 + 8, mask=m__5, other=0.0)
-        qizz__58_t = tl.load(Q_ptr_t + i__15 * 9 + 8, mask=m__5, other=0.0)
-        qkxx__59 = tl.load(Q_ptr + k__16 * 9, mask=m__5, other=0.0)
-        qkxx__59_t = tl.load(Q_ptr_t + k__16 * 9, mask=m__5, other=0.0)
-        qkxy__60 = tl.load(Q_ptr + k__16 * 9 + 1, mask=m__5, other=0.0)
-        qkxy__60_t = tl.load(Q_ptr_t + k__16 * 9 + 1, mask=m__5, other=0.0)
-        qkxz__61 = tl.load(Q_ptr + k__16 * 9 + 2, mask=m__5, other=0.0)
-        qkxz__61_t = tl.load(Q_ptr_t + k__16 * 9 + 2, mask=m__5, other=0.0)
-        qkyy__62 = tl.load(Q_ptr + k__16 * 9 + 4, mask=m__5, other=0.0)
-        qkyy__62_t = tl.load(Q_ptr_t + k__16 * 9 + 4, mask=m__5, other=0.0)
-        qkyz__63 = tl.load(Q_ptr + k__16 * 9 + 5, mask=m__5, other=0.0)
-        qkyz__63_t = tl.load(Q_ptr_t + k__16 * 9 + 5, mask=m__5, other=0.0)
-        qkzz__64 = tl.load(Q_ptr + k__16 * 9 + 8, mask=m__5, other=0.0)
-        qkzz__64_t = tl.load(Q_ptr_t + k__16 * 9 + 8, mask=m__5, other=0.0)
-        R__65 = tl.sqrt((rx__22 * rx__22 + ry__23 * ry__23 + rz__24 * rz__24).to(tl.float64)).to(dtype__26)
-        R__65_t = (0.5 * (rx__22_t * rx__22 + rx__22 * rx__22_t + (ry__23_t * ry__23 + ry__23 * ry__23_t) + (rz__24_t * rz__24 + rz__24 * rz__24_t)).to(tl.float64) / tl.sqrt((rx__22 * rx__22 + ry__23 * ry__23 + rz__24 * rz__24).to(tl.float64))).to(dtype__26)
-        inv__66 = (1.0 / R__65.to(tl.float64)).to(dtype__26)
-        inv__66_t = (-(1.0 / R__65.to(tl.float64) * R__65_t.to(tl.float64) / R__65.to(tl.float64))).to(dtype__26)
+        s1__43 = tl.load(s_ptr + e__13 * 8 + 1, mask=m__6, other=0.0)
+        coulomb__44 = tl.load(sc_ptr)
+        inv_sqrt_pi__45 = tl.load(sc_ptr + 1).to(dtype__27)
+        qi__46 = tl.load(q_ptr + i__16, mask=m__6, other=0.0)
+        qi__46_t = tl.load(q_ptr_t + i__16, mask=m__6, other=0.0)
+        qk__47 = tl.load(q_ptr + k__17, mask=m__6, other=0.0)
+        qk__47_t = tl.load(q_ptr_t + k__17, mask=m__6, other=0.0)
+        dix__48 = tl.load(d_ptr + i__16 * 3, mask=m__6, other=0.0)
+        dix__48_t = tl.load(d_ptr_t + i__16 * 3, mask=m__6, other=0.0)
+        diy__49 = tl.load(d_ptr + i__16 * 3 + 1, mask=m__6, other=0.0)
+        diy__49_t = tl.load(d_ptr_t + i__16 * 3 + 1, mask=m__6, other=0.0)
+        diz__50 = tl.load(d_ptr + i__16 * 3 + 2, mask=m__6, other=0.0)
+        diz__50_t = tl.load(d_ptr_t + i__16 * 3 + 2, mask=m__6, other=0.0)
+        dkx__51 = tl.load(d_ptr + k__17 * 3, mask=m__6, other=0.0)
+        dkx__51_t = tl.load(d_ptr_t + k__17 * 3, mask=m__6, other=0.0)
+        dky__52 = tl.load(d_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+        dky__52_t = tl.load(d_ptr_t + k__17 * 3 + 1, mask=m__6, other=0.0)
+        dkz__53 = tl.load(d_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+        dkz__53_t = tl.load(d_ptr_t + k__17 * 3 + 2, mask=m__6, other=0.0)
+        qixx__54 = tl.load(Q_ptr + i__16 * 9, mask=m__6, other=0.0)
+        qixx__54_t = tl.load(Q_ptr_t + i__16 * 9, mask=m__6, other=0.0)
+        qixy__55 = tl.load(Q_ptr + i__16 * 9 + 1, mask=m__6, other=0.0)
+        qixy__55_t = tl.load(Q_ptr_t + i__16 * 9 + 1, mask=m__6, other=0.0)
+        qixz__56 = tl.load(Q_ptr + i__16 * 9 + 2, mask=m__6, other=0.0)
+        qixz__56_t = tl.load(Q_ptr_t + i__16 * 9 + 2, mask=m__6, other=0.0)
+        qiyy__57 = tl.load(Q_ptr + i__16 * 9 + 4, mask=m__6, other=0.0)
+        qiyy__57_t = tl.load(Q_ptr_t + i__16 * 9 + 4, mask=m__6, other=0.0)
+        qiyz__58 = tl.load(Q_ptr + i__16 * 9 + 5, mask=m__6, other=0.0)
+        qiyz__58_t = tl.load(Q_ptr_t + i__16 * 9 + 5, mask=m__6, other=0.0)
+        qizz__59 = tl.load(Q_ptr + i__16 * 9 + 8, mask=m__6, other=0.0)
+        qizz__59_t = tl.load(Q_ptr_t + i__16 * 9 + 8, mask=m__6, other=0.0)
+        qkxx__60 = tl.load(Q_ptr + k__17 * 9, mask=m__6, other=0.0)
+        qkxx__60_t = tl.load(Q_ptr_t + k__17 * 9, mask=m__6, other=0.0)
+        qkxy__61 = tl.load(Q_ptr + k__17 * 9 + 1, mask=m__6, other=0.0)
+        qkxy__61_t = tl.load(Q_ptr_t + k__17 * 9 + 1, mask=m__6, other=0.0)
+        qkxz__62 = tl.load(Q_ptr + k__17 * 9 + 2, mask=m__6, other=0.0)
+        qkxz__62_t = tl.load(Q_ptr_t + k__17 * 9 + 2, mask=m__6, other=0.0)
+        qkyy__63 = tl.load(Q_ptr + k__17 * 9 + 4, mask=m__6, other=0.0)
+        qkyy__63_t = tl.load(Q_ptr_t + k__17 * 9 + 4, mask=m__6, other=0.0)
+        qkyz__64 = tl.load(Q_ptr + k__17 * 9 + 5, mask=m__6, other=0.0)
+        qkyz__64_t = tl.load(Q_ptr_t + k__17 * 9 + 5, mask=m__6, other=0.0)
+        qkzz__65 = tl.load(Q_ptr + k__17 * 9 + 8, mask=m__6, other=0.0)
+        qkzz__65_t = tl.load(Q_ptr_t + k__17 * 9 + 8, mask=m__6, other=0.0)
+        R__66 = tl.sqrt((rx__23 * rx__23 + ry__24 * ry__24 + rz__25 * rz__25).to(wide__1)).to(dtype__27)
+        R__66_t = (0.5 * (rx__23_t * rx__23 + rx__23 * rx__23_t + (ry__24_t * ry__24 + ry__24 * ry__24_t) + (rz__25_t * rz__25 + rz__25 * rz__25_t)).to(wide__1) / tl.sqrt((rx__23 * rx__23 + ry__24 * ry__24 + rz__25 * rz__25).to(wide__1))).to(dtype__27)
+        inv__67 = (1.0 / R__66.to(wide__1)).to(dtype__27)
+        inv__67_t = (-(1.0 / R__66.to(wide__1) * R__66_t.to(wide__1) / R__66.to(wide__1))).to(dtype__27)
         if KEEP_R:
-            keep__67 = tl.where(per__25 > 0.0, tl.where(R__65 < tl.load(sc_ptr + 6).to(dtype__26), 1.0, 0.0), 1.0).to(dtype__26)
-            keep__69 = keep__67
+            keep__68 = tl.where(per__26 > 0.0, tl.where(R__66 < tl.load(sc_ptr + 6).to(dtype__27), 1.0, 0.0), 1.0).to(dtype__27)
+            keep__70 = keep__68
         else:
-            keep__68 = tl.load(keep_ptr + e__12, mask=m__5, other=0.0)
-            keep__69 = keep__68
-        (c0__70, c1__71, c2__72, c3__73, c4__74, c5__75, c0__70_t, c1__71_t, c2__72_t, c3__73_t, c4__74_t, c5__75_t) = _coulomb6_t_1(inv__66, inv__66_t)
-        ae__76 = (tl.load(sc_ptr + 2) * per__25.to(tl.float64)).to(dtype__26)
-        (e0__77, e1__78, e2__79, e3__80, e4__81, e5__82, e0__77_t, e1__78_t, e2__79_t, e3__80_t, e4__81_t, e5__82_t) = _ewald6_t_1100(R__65, inv__66, ae__76, inv_sqrt_pi__44, R__65_t, inv__66_t)
-        u0__83 = s1__42 * c0__70 + (e0__77 - c0__70) * per__25
-        u0__83_t = s1__42 * c0__70_t + (e0__77_t - c0__70_t) * per__25
-        u1__84 = s1__42 * c1__71 + (e1__78 - c1__71) * per__25
-        u1__84_t = s1__42 * c1__71_t + (e1__78_t - c1__71_t) * per__25
-        u2__85 = s1__42 * c2__72 + (e2__79 - c2__72) * per__25
-        u2__85_t = s1__42 * c2__72_t + (e2__79_t - c2__72_t) * per__25
-        u3__86 = s1__42 * c3__73 + (e3__80 - c3__73) * per__25
-        u3__86_t = s1__42 * c3__73_t + (e3__80_t - c3__73_t) * per__25
-        u4__87 = s1__42 * c4__74 + (e4__81 - c4__74) * per__25
-        u4__87_t = s1__42 * c4__74_t + (e4__81_t - c4__74_t) * per__25
-        (_h__88, _h__88_t) = _energy_t_111111111111111111111111111111(qi__45 * qk__46 * u0__83, dix__47, diy__48, diz__49, qixx__53, qixy__54, qixz__55, qiyy__56, qiyz__57, qizz__58, dkx__50, dky__51, dkz__52, qkxx__59, qkxy__60, qkxz__61, qkyy__62, qkyz__63, qkzz__64, rx__22, ry__23, rz__24, qk__46 * u1__84, qk__46 * u2__85, qi__45 * u1__84, qi__45 * u2__85, u1__84, u2__85, u3__86, u4__87, (qi__45_t * qk__46 + qi__45 * qk__46_t) * u0__83 + qi__45 * qk__46 * u0__83_t, dix__47_t, diy__48_t, diz__49_t, qixx__53_t, qixy__54_t, qixz__55_t, qiyy__56_t, qiyz__57_t, qizz__58_t, dkx__50_t, dky__51_t, dkz__52_t, qkxx__59_t, qkxy__60_t, qkxz__61_t, qkyy__62_t, qkyz__63_t, qkzz__64_t, rx__22_t, ry__23_t, rz__24_t, qk__46_t * u1__84 + qk__46 * u1__84_t, qk__46_t * u2__85 + qk__46 * u2__85_t, qi__45_t * u1__84 + qi__45 * u1__84_t, qi__45_t * u2__85 + qi__45 * u2__85_t, u1__84_t, u2__85_t, u3__86_t, u4__87_t)
-        e_mp__89 = _h__88 * keep__69 * coulomb__43.to(dtype__26)
-        e_mp__89_t = _h__88_t * keep__69 * coulomb__43.to(dtype__26)
+            keep__69 = tl.load(keep_ptr + e__13, mask=m__6, other=0.0)
+            keep__70 = keep__69
+        c0__71, c1__72, c2__73, c3__74, c4__75, c5__76, c0__71_t, c1__72_t, c2__73_t, c3__74_t, c4__75_t, c5__76_t = _coulomb6_t_1(inv__67, inv__67_t)
+        ae__77 = (tl.load(sc_ptr + 2) * per__26.to(wide__1)).to(dtype__27)
+        e0__78, e1__79, e2__80, e3__81, e4__82, e5__83, e0__78_t, e1__79_t, e2__80_t, e3__81_t, e4__82_t, e5__83_t = _ewald6_t_1100(R__66, inv__67, ae__77, inv_sqrt_pi__45, R__66_t, inv__67_t)
+        u0__84 = s1__43 * c0__71 + (e0__78 - c0__71) * per__26
+        u0__84_t = s1__43 * c0__71_t + (e0__78_t - c0__71_t) * per__26
+        u1__85 = s1__43 * c1__72 + (e1__79 - c1__72) * per__26
+        u1__85_t = s1__43 * c1__72_t + (e1__79_t - c1__72_t) * per__26
+        u2__86 = s1__43 * c2__73 + (e2__80 - c2__73) * per__26
+        u2__86_t = s1__43 * c2__73_t + (e2__80_t - c2__73_t) * per__26
+        u3__87 = s1__43 * c3__74 + (e3__81 - c3__74) * per__26
+        u3__87_t = s1__43 * c3__74_t + (e3__81_t - c3__74_t) * per__26
+        u4__88 = s1__43 * c4__75 + (e4__82 - c4__75) * per__26
+        u4__88_t = s1__43 * c4__75_t + (e4__82_t - c4__75_t) * per__26
+        _h__89, _h__89_t = _energy_t_111111111111111111111111111111(qi__46 * qk__47 * u0__84, dix__48, diy__49, diz__50, qixx__54, qixy__55, qixz__56, qiyy__57, qiyz__58, qizz__59, dkx__51, dky__52, dkz__53, qkxx__60, qkxy__61, qkxz__62, qkyy__63, qkyz__64, qkzz__65, rx__23, ry__24, rz__25, qk__47 * u1__85, qk__47 * u2__86, qi__46 * u1__85, qi__46 * u2__86, u1__85, u2__86, u3__87, u4__88, (qi__46_t * qk__47 + qi__46 * qk__47_t) * u0__84 + qi__46 * qk__47 * u0__84_t, dix__48_t, diy__49_t, diz__50_t, qixx__54_t, qixy__55_t, qixz__56_t, qiyy__57_t, qiyz__58_t, qizz__59_t, dkx__51_t, dky__52_t, dkz__53_t, qkxx__60_t, qkxy__61_t, qkxz__62_t, qkyy__63_t, qkyz__64_t, qkzz__65_t, rx__23_t, ry__24_t, rz__25_t, qk__47_t * u1__85 + qk__47 * u1__85_t, qk__47_t * u2__86 + qk__47 * u2__86_t, qi__46_t * u1__85 + qi__46 * u1__85_t, qi__46_t * u2__86 + qi__46 * u2__86_t, u1__85_t, u2__86_t, u3__87_t, u4__88_t)
+        e_mp__90 = _h__89 * keep__70 * coulomb__44.to(dtype__27)
+        e_mp__90_t = _h__89_t * keep__70 * coulomb__44.to(dtype__27)
         if WRITE_PAIRS:
             pass
         pass
         pass
         if POLAR:
-            R64__90 = R__65.to(tl.float64)
-            R64__90_t = R__65_t.to(tl.float64)
-            _h__91 = tl.load(par_ptr + i__15 * NP + 2, mask=m__5, other=0.0)
-            _h__91_b = _h__91 * 0.0
-            _h__91_b_t = _h__91_b * 0.0
-            _h__92 = tl.load(par_ptr + k__16 * NP + 2, mask=m__5, other=0.0)
+            R64__91 = R__66.to(wide__1)
+            R64__91_t = R__66_t.to(wide__1)
+            _h__92 = tl.load(par_ptr + i__16 * NP + 2, mask=m__6, other=0.0)
             _h__92_b = _h__92 * 0.0
             _h__92_b_t = _h__92_b * 0.0
-            _h__93 = tl.load(par_ptr + i__15 * NP + 3, mask=m__5, other=0.0)
+            _h__93 = tl.load(par_ptr + k__17 * NP + 2, mask=m__6, other=0.0)
             _h__93_b = _h__93 * 0.0
             _h__93_b_t = _h__93_b * 0.0
-            _h__94 = tl.load(par_ptr + k__16 * NP + 3, mask=m__5, other=0.0)
+            _h__94 = tl.load(par_ptr + i__16 * NP + 3, mask=m__6, other=0.0)
             _h__94_b = _h__94 * 0.0
             _h__94_b_t = _h__94_b * 0.0
-            (l3__95, l5__96, l7__97, l9__98, l3__95_t, l5__96_t, l7__97_t, l9__98_t) = _thole_t_100000(R64__90, _h__91.to(tl.float64), _h__92.to(tl.float64), _h__93.to(tl.float64), _h__94.to(tl.float64), sc_ptr, R64__90_t)
-            l3__95_b = l3__95 * 0.0
-            l3__95_b_t = l3__95_b * 0.0
-            l5__96_b = l5__96 * 0.0
-            l5__96_b_t = l5__96_b * 0.0
-            l7__97_b = l7__97 * 0.0
-            l7__97_b_t = l7__97_b * 0.0
-            l9__98_b = l9__98 * 0.0
-            t1__99 = l3__95.to(dtype__26) * c1__71
-            t1__99_t = l3__95_t.to(dtype__26) * c1__71 + l3__95.to(dtype__26) * c1__71_t
-            t1__99_b = t1__99 * 0.0
-            t1__99_b_t = t1__99_b * 0.0
-            t2__100 = l5__96.to(dtype__26) * c2__72
-            t2__100_t = l5__96_t.to(dtype__26) * c2__72 + l5__96.to(dtype__26) * c2__72_t
-            t2__100_b = t2__100 * 0.0
-            t2__100_b_t = t2__100_b * 0.0
-            t3__101 = l7__97.to(dtype__26) * c3__73
-            t3__101_t = l7__97_t.to(dtype__26) * c3__73 + l7__97.to(dtype__26) * c3__73_t
-            t3__101_b = t3__101 * 0.0
-            t3__101_b_t = t3__101_b * 0.0
-            (fkx__102, fky__103, fkz__104, fkx__102_t, fky__103_t, fkz__104_t) = _field_t_11111111111111110(qi__45 * t1__99, dix__47, diy__48, diz__49, qixx__53, qixy__54, qixz__55, qiyy__56, qiyz__57, qizz__58, rx__22, ry__23, rz__24, t1__99, t2__100, t3__101, -1.0, qi__45_t * t1__99 + qi__45 * t1__99_t, dix__47_t, diy__48_t, diz__49_t, qixx__53_t, qixy__54_t, qixz__55_t, qiyy__56_t, qiyz__57_t, qizz__58_t, rx__22_t, ry__23_t, rz__24_t, t1__99_t, t2__100_t, t3__101_t)
-            fkx__102_b = fkx__102 * 0.0
-            fky__103_b = fky__103 * 0.0
-            fkz__104_b = fkz__104 * 0.0
-            (fix__105, fiy__106, fiz__107, fix__105_t, fiy__106_t, fiz__107_t) = _field_t_11111111111111110(qk__46 * t1__99, dkx__50, dky__51, dkz__52, qkxx__59, qkxy__60, qkxz__61, qkyy__62, qkyz__63, qkzz__64, rx__22, ry__23, rz__24, t1__99, t2__100, t3__101, 1.0, qk__46_t * t1__99 + qk__46 * t1__99_t, dkx__50_t, dky__51_t, dkz__52_t, qkxx__59_t, qkxy__60_t, qkxz__61_t, qkyy__62_t, qkyz__63_t, qkzz__64_t, rx__22_t, ry__23_t, rz__24_t, t1__99_t, t2__100_t, t3__101_t)
-            fix__105_b = fix__105 * 0.0
-            fiy__106_b = fiy__106 * 0.0
-            fiz__107_b = fiz__107 * 0.0
-            ap__108 = (tl.load(sc_ptr + 3) * per__25.to(tl.float64)).to(dtype__26)
-            (p0__109, p1__110, p2__111, p3__112, p4__113, p5__114, p0__109_t, p1__110_t, p2__111_t, p3__112_t, p4__113_t, p5__114_t) = _ewald6_t_1100(R__65, inv__66, ap__108, inv_sqrt_pi__44, R__65_t, inv__66_t)
-            v1__115 = (p1__110 - c1__71) * keep__69 * per__25
-            v1__115_t = (p1__110_t - c1__71_t) * keep__69 * per__25
-            v2__116 = (p2__111 - c2__72) * keep__69 * per__25
-            v2__116_t = (p2__111_t - c2__72_t) * keep__69 * per__25
-            v3__117 = (p3__112 - c3__73) * keep__69 * per__25
-            v3__117_t = (p3__112_t - c3__73_t) * keep__69 * per__25
-            (ewkx__118, ewky__119, ewkz__120, ewkx__118_t, ewky__119_t, ewkz__120_t) = _field_t_11111111111111110(qi__45 * v1__115, dix__47, diy__48, diz__49, qixx__53, qixy__54, qixz__55, qiyy__56, qiyz__57, qizz__58, rx__22, ry__23, rz__24, v1__115, v2__116, v3__117, -1.0, qi__45_t * v1__115 + qi__45 * v1__115_t, dix__47_t, diy__48_t, diz__49_t, qixx__53_t, qixy__54_t, qixz__55_t, qiyy__56_t, qiyz__57_t, qizz__58_t, rx__22_t, ry__23_t, rz__24_t, v1__115_t, v2__116_t, v3__117_t)
-            (ewix__121, ewiy__122, ewiz__123, ewix__121_t, ewiy__122_t, ewiz__123_t) = _field_t_11111111111111110(qk__46 * v1__115, dkx__50, dky__51, dkz__52, qkxx__59, qkxy__60, qkxz__61, qkyy__62, qkyz__63, qkzz__64, rx__22, ry__23, rz__24, v1__115, v2__116, v3__117, 1.0, qk__46_t * v1__115 + qk__46 * v1__115_t, dkx__50_t, dky__51_t, dkz__52_t, qkxx__59_t, qkxy__60_t, qkxz__61_t, qkyy__62_t, qkyz__63_t, qkzz__64_t, rx__22_t, ry__23_t, rz__24_t, v1__115_t, v2__116_t, v3__117_t)
-            sd__124 = tl.load(s_ptr + e__12 * 8 + 6, mask=m__5, other=0.0) * keep__69
-            sp__125 = tl.load(s_ptr + e__12 * 8 + 2, mask=m__5, other=0.0) * keep__69
+            _h__95 = tl.load(par_ptr + k__17 * NP + 3, mask=m__6, other=0.0)
+            _h__95_b = _h__95 * 0.0
+            _h__95_b_t = _h__95_b * 0.0
+            l3__96, l5__97, l7__98, l9__99, l3__96_t, l5__97_t, l7__98_t, l9__99_t = _thole_t_100000(R64__91, _h__92.to(wide__1), _h__93.to(wide__1), _h__94.to(wide__1), _h__95.to(wide__1), sc_ptr, R64__91_t)
+            l3__96_b = l3__96 * 0.0
+            l3__96_b_t = l3__96_b * 0.0
+            l5__97_b = l5__97 * 0.0
+            l5__97_b_t = l5__97_b * 0.0
+            l7__98_b = l7__98 * 0.0
+            l7__98_b_t = l7__98_b * 0.0
+            l9__99_b = l9__99 * 0.0
+            t1__100 = l3__96.to(dtype__27) * c1__72
+            t1__100_t = l3__96_t.to(dtype__27) * c1__72 + l3__96.to(dtype__27) * c1__72_t
+            t1__100_b = t1__100 * 0.0
+            t1__100_b_t = t1__100_b * 0.0
+            t2__101 = l5__97.to(dtype__27) * c2__73
+            t2__101_t = l5__97_t.to(dtype__27) * c2__73 + l5__97.to(dtype__27) * c2__73_t
+            t2__101_b = t2__101 * 0.0
+            t2__101_b_t = t2__101_b * 0.0
+            t3__102 = l7__98.to(dtype__27) * c3__74
+            t3__102_t = l7__98_t.to(dtype__27) * c3__74 + l7__98.to(dtype__27) * c3__74_t
+            t3__102_b = t3__102 * 0.0
+            t3__102_b_t = t3__102_b * 0.0
+            fkx__103, fky__104, fkz__105, fkx__103_t, fky__104_t, fkz__105_t = _field_t_11111111111111110(qi__46 * t1__100, dix__48, diy__49, diz__50, qixx__54, qixy__55, qixz__56, qiyy__57, qiyz__58, qizz__59, rx__23, ry__24, rz__25, t1__100, t2__101, t3__102, -1.0, qi__46_t * t1__100 + qi__46 * t1__100_t, dix__48_t, diy__49_t, diz__50_t, qixx__54_t, qixy__55_t, qixz__56_t, qiyy__57_t, qiyz__58_t, qizz__59_t, rx__23_t, ry__24_t, rz__25_t, t1__100_t, t2__101_t, t3__102_t)
+            fkx__103_b = fkx__103 * 0.0
+            fky__104_b = fky__104 * 0.0
+            fkz__105_b = fkz__105 * 0.0
+            fix__106, fiy__107, fiz__108, fix__106_t, fiy__107_t, fiz__108_t = _field_t_11111111111111110(qk__47 * t1__100, dkx__51, dky__52, dkz__53, qkxx__60, qkxy__61, qkxz__62, qkyy__63, qkyz__64, qkzz__65, rx__23, ry__24, rz__25, t1__100, t2__101, t3__102, 1.0, qk__47_t * t1__100 + qk__47 * t1__100_t, dkx__51_t, dky__52_t, dkz__53_t, qkxx__60_t, qkxy__61_t, qkxz__62_t, qkyy__63_t, qkyz__64_t, qkzz__65_t, rx__23_t, ry__24_t, rz__25_t, t1__100_t, t2__101_t, t3__102_t)
+            fix__106_b = fix__106 * 0.0
+            fiy__107_b = fiy__107 * 0.0
+            fiz__108_b = fiz__108 * 0.0
+            ap__109 = (tl.load(sc_ptr + 3) * per__26.to(wide__1)).to(dtype__27)
+            p0__110, p1__111, p2__112, p3__113, p4__114, p5__115, p0__110_t, p1__111_t, p2__112_t, p3__113_t, p4__114_t, p5__115_t = _ewald6_t_1100(R__66, inv__67, ap__109, inv_sqrt_pi__45, R__66_t, inv__67_t)
+            v1__116 = (p1__111 - c1__72) * keep__70 * per__26
+            v1__116_t = (p1__111_t - c1__72_t) * keep__70 * per__26
+            v2__117 = (p2__112 - c2__73) * keep__70 * per__26
+            v2__117_t = (p2__112_t - c2__73_t) * keep__70 * per__26
+            v3__118 = (p3__113 - c3__74) * keep__70 * per__26
+            v3__118_t = (p3__113_t - c3__74_t) * keep__70 * per__26
+            ewkx__119, ewky__120, ewkz__121, ewkx__119_t, ewky__120_t, ewkz__121_t = _field_t_11111111111111110(qi__46 * v1__116, dix__48, diy__49, diz__50, qixx__54, qixy__55, qixz__56, qiyy__57, qiyz__58, qizz__59, rx__23, ry__24, rz__25, v1__116, v2__117, v3__118, -1.0, qi__46_t * v1__116 + qi__46 * v1__116_t, dix__48_t, diy__49_t, diz__50_t, qixx__54_t, qixy__55_t, qixz__56_t, qiyy__57_t, qiyz__58_t, qizz__59_t, rx__23_t, ry__24_t, rz__25_t, v1__116_t, v2__117_t, v3__118_t)
+            ewix__122, ewiy__123, ewiz__124, ewix__122_t, ewiy__123_t, ewiz__124_t = _field_t_11111111111111110(qk__47 * v1__116, dkx__51, dky__52, dkz__53, qkxx__60, qkxy__61, qkxz__62, qkyy__63, qkyz__64, qkzz__65, rx__23, ry__24, rz__25, v1__116, v2__117, v3__118, 1.0, qk__47_t * v1__116 + qk__47 * v1__116_t, dkx__51_t, dky__52_t, dkz__53_t, qkxx__60_t, qkxy__61_t, qkxz__62_t, qkyy__63_t, qkyz__64_t, qkzz__65_t, rx__23_t, ry__24_t, rz__25_t, v1__116_t, v2__117_t, v3__118_t)
+            sd__125 = tl.load(s_ptr + e__13 * 8 + 6, mask=m__6, other=0.0) * keep__70
+            sp__126 = tl.load(s_ptr + e__13 * 8 + 2, mask=m__6, other=0.0) * keep__70
             pass
             pass
             pass
@@ -19009,115 +19020,115 @@ def _amoeba_forward_r_t(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_
             pass
             pass
             pass
-            us__126 = tl.load(s_ptr + e__12 * 8 + 7, mask=m__5, other=0.0) * tl.load(s_ptr + e__12 * 8 + 3, mask=m__5, other=0.0)
+            us__127 = tl.load(s_ptr + e__13 * 8 + 7, mask=m__6, other=0.0) * tl.load(s_ptr + e__13 * 8 + 3, mask=m__6, other=0.0)
             pass
             pass
     if GROUP != 2:
         if POLAR:
-            _cot__127 = tl.load(gdu_ptr + e__12 * 2 + 1, mask=m__5, other=0.0)
-            t2__100_b = t2__100_b + (_cot__127 * us__126 * keep__69).to(t2__100.dtype)
-            t2__100_b_t = t2__100_b_t
-            _cot__128 = tl.load(gdu_ptr + e__12 * 2, mask=m__5, other=0.0)
-            t1__99_b = t1__99_b + (_cot__128 * us__126 * keep__69).to(t1__99.dtype)
-            t1__99_b_t = t1__99_b_t
-            _cot__129 = tl.load(gfp_ptr + 2 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fiz__107_b = fiz__107_b + (_cot__129 * sp__125).to(acc__1).to(fiz__107.dtype)
-            _cot__130 = tl.load(gfp_ptr + 1 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fiy__106_b = fiy__106_b + (_cot__130 * sp__125).to(acc__1).to(fiy__106.dtype)
-            _cot__131 = tl.load(gfp_ptr + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fix__105_b = fix__105_b + (_cot__131 * sp__125).to(acc__1).to(fix__105.dtype)
-            _cot__132 = tl.load(gfp_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-            fkz__104_b = fkz__104_b + (_cot__132 * sp__125).to(acc__1).to(fkz__104.dtype)
-            _cot__133 = tl.load(gfp_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-            fky__103_b = fky__103_b + (_cot__133 * sp__125).to(acc__1).to(fky__103.dtype)
-            _cot__134 = tl.load(gfp_ptr + k__16 * 3, mask=m__5, other=0.0)
-            fkx__102_b = fkx__102_b + (_cot__134 * sp__125).to(acc__1).to(fkx__102.dtype)
-            _cot__135 = tl.load(gfd_ptr + 2 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fiz__107_b = fiz__107_b + (_cot__135 * sd__124).to(acc__1).to(fiz__107.dtype)
-            _cot__136 = tl.load(gfd_ptr + 1 + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fiy__106_b = fiy__106_b + (_cot__136 * sd__124).to(acc__1).to(fiy__106.dtype)
-            _cot__137 = tl.load(gfd_ptr + i__15 * 3, mask=same__19 | tail__20 | rest__21, other=0.0)
-            fix__105_b = fix__105_b + (_cot__137 * sd__124).to(acc__1).to(fix__105.dtype)
-            _cot__138 = tl.load(gfd_ptr + k__16 * 3 + 2, mask=m__5, other=0.0)
-            fkz__104_b = fkz__104_b + (_cot__138 * sd__124).to(acc__1).to(fkz__104.dtype)
-            _cot__139 = tl.load(gfd_ptr + k__16 * 3 + 1, mask=m__5, other=0.0)
-            fky__103_b = fky__103_b + (_cot__139 * sd__124).to(acc__1).to(fky__103.dtype)
-            _cot__140 = tl.load(gfd_ptr + k__16 * 3, mask=m__5, other=0.0)
-            fkx__102_b = fkx__102_b + (_cot__140 * sd__124).to(acc__1).to(fkx__102.dtype)
-            (_adj__141, _adj__142, _adj__143, _adj__144, _adj__141_t, _adj__142_t, _adj__143_t, _adj__144_t) = _field_r_10000000000001110_t_11111111111111110000(qk__46 * t1__99, dkx__50, dky__51, dkz__52, qkxx__59, qkxy__60, qkxz__61, qkyy__62, qkyz__63, qkzz__64, rx__22, ry__23, rz__24, t1__99, t2__100, t3__101, 1.0, fix__105_b, fiy__106_b, fiz__107_b, qk__46_t * t1__99 + qk__46 * t1__99_t, dkx__50_t, dky__51_t, dkz__52_t, qkxx__59_t, qkxy__60_t, qkxz__61_t, qkyy__62_t, qkyz__63_t, qkzz__64_t, rx__22_t, ry__23_t, rz__24_t, t1__99_t, t2__100_t, t3__101_t)
-            t1__99_b = t1__99_b + (qk__46 * _adj__141).to(t1__99.dtype)
-            t1__99_b_t = t1__99_b_t + (qk__46_t * _adj__141 + qk__46 * _adj__141_t).to(t1__99.dtype)
-            t1__99_b = t1__99_b + _adj__142.to(t1__99.dtype)
-            t1__99_b_t = t1__99_b_t + _adj__142_t.to(t1__99.dtype)
-            t2__100_b = t2__100_b + _adj__143.to(t2__100.dtype)
-            t2__100_b_t = t2__100_b_t + _adj__143_t.to(t2__100.dtype)
-            t3__101_b = t3__101_b + _adj__144.to(t3__101.dtype)
-            t3__101_b_t = t3__101_b_t + _adj__144_t.to(t3__101.dtype)
-            (_adj__145, _adj__146, _adj__147, _adj__148, _adj__145_t, _adj__146_t, _adj__147_t, _adj__148_t) = _field_r_10000000000001110_t_11111111111111110000(qi__45 * t1__99, dix__47, diy__48, diz__49, qixx__53, qixy__54, qixz__55, qiyy__56, qiyz__57, qizz__58, rx__22, ry__23, rz__24, t1__99, t2__100, t3__101, -1.0, fkx__102_b, fky__103_b, fkz__104_b, qi__45_t * t1__99 + qi__45 * t1__99_t, dix__47_t, diy__48_t, diz__49_t, qixx__53_t, qixy__54_t, qixz__55_t, qiyy__56_t, qiyz__57_t, qizz__58_t, rx__22_t, ry__23_t, rz__24_t, t1__99_t, t2__100_t, t3__101_t)
-            t1__99_b = t1__99_b + (qi__45 * _adj__145).to(t1__99.dtype)
-            t1__99_b_t = t1__99_b_t + (qi__45_t * _adj__145 + qi__45 * _adj__145_t).to(t1__99.dtype)
-            t1__99_b = t1__99_b + _adj__146.to(t1__99.dtype)
-            t1__99_b_t = t1__99_b_t + _adj__146_t.to(t1__99.dtype)
-            t2__100_b = t2__100_b + _adj__147.to(t2__100.dtype)
-            t2__100_b_t = t2__100_b_t + _adj__147_t.to(t2__100.dtype)
-            t3__101_b = t3__101_b + _adj__148.to(t3__101.dtype)
-            t3__101_b_t = t3__101_b_t + _adj__148_t.to(t3__101.dtype)
-            l7__97_b = l7__97_b + (t3__101_b.to(dtype__26) * c3__73).to(l7__97.dtype)
-            l7__97_b_t = l7__97_b_t + (t3__101_b_t.to(dtype__26) * c3__73 + t3__101_b.to(dtype__26) * c3__73_t).to(l7__97.dtype)
-            l5__96_b = l5__96_b + (t2__100_b.to(dtype__26) * c2__72).to(l5__96.dtype)
-            l5__96_b_t = l5__96_b_t + (t2__100_b_t.to(dtype__26) * c2__72 + t2__100_b.to(dtype__26) * c2__72_t).to(l5__96.dtype)
-            l3__95_b = l3__95_b + (t1__99_b.to(dtype__26) * c1__71).to(l3__95.dtype)
-            l3__95_b_t = l3__95_b_t + (t1__99_b_t.to(dtype__26) * c1__71 + t1__99_b.to(dtype__26) * c1__71_t).to(l3__95.dtype)
-            (_adj__149, _adj__150, _adj__151, _adj__152, _adj__149_t, _adj__150_t, _adj__151_t, _adj__152_t) = _thole_r_011110_t_1000001110(R64__90, _h__91.to(tl.float64), _h__92.to(tl.float64), _h__93.to(tl.float64), _h__94.to(tl.float64), sc_ptr, l3__95_b, l5__96_b, l7__97_b, l9__98_b, R64__90_t, l3__95_b_t, l5__96_b_t, l7__97_b_t)
-            _h__91_b = _h__91_b + _adj__149.to(tl.float64).to(_h__91.dtype)
-            _h__91_b_t = _h__91_b_t + _adj__149_t.to(tl.float64).to(_h__91.dtype)
-            _h__92_b = _h__92_b + _adj__150.to(tl.float64).to(_h__92.dtype)
-            _h__92_b_t = _h__92_b_t + _adj__150_t.to(tl.float64).to(_h__92.dtype)
-            _h__93_b = _h__93_b + _adj__151.to(tl.float64).to(_h__93.dtype)
-            _h__93_b_t = _h__93_b_t + _adj__151_t.to(tl.float64).to(_h__93.dtype)
-            _h__94_b = _h__94_b + _adj__152.to(tl.float64).to(_h__94.dtype)
-            _h__94_b_t = _h__94_b_t + _adj__152_t.to(tl.float64).to(_h__94.dtype)
-            tl.atomic_add(par_ptr_g + k__16 * NP + 3, _h__94_b, mask=m__5, sem='relaxed')
-            tl.atomic_add(par_ptr_g_t + k__16 * NP + 3, _h__94_b_t, mask=m__5, sem='relaxed')
-            tl.atomic_add(par_ptr_g + i__15 * NP + 3, _h__93_b, mask=m__5, sem='relaxed')
-            tl.atomic_add(par_ptr_g_t + i__15 * NP + 3, _h__93_b_t, mask=m__5, sem='relaxed')
-            tl.atomic_add(par_ptr_g + k__16 * NP + 2, _h__92_b, mask=m__5, sem='relaxed')
-            tl.atomic_add(par_ptr_g_t + k__16 * NP + 2, _h__92_b_t, mask=m__5, sem='relaxed')
-            tl.atomic_add(par_ptr_g + i__15 * NP + 2, _h__91_b, mask=m__5, sem='relaxed')
-            tl.atomic_add(par_ptr_g_t + i__15 * NP + 2, _h__91_b_t, mask=m__5, sem='relaxed')
+            _cot__128 = tl.load(gdu_ptr + e__13 * 2 + 1, mask=m__6, other=0.0)
+            t2__101_b = t2__101_b + (_cot__128 * us__127 * keep__70).to(t2__101.dtype)
+            t2__101_b_t = t2__101_b_t
+            _cot__129 = tl.load(gdu_ptr + e__13 * 2, mask=m__6, other=0.0)
+            t1__100_b = t1__100_b + (_cot__129 * us__127 * keep__70).to(t1__100.dtype)
+            t1__100_b_t = t1__100_b_t
+            _cot__130 = tl.load(gfp_ptr + 2 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fiz__108_b = fiz__108_b + (_cot__130 * sp__126).to(acc__2).to(fiz__108.dtype)
+            _cot__131 = tl.load(gfp_ptr + 1 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fiy__107_b = fiy__107_b + (_cot__131 * sp__126).to(acc__2).to(fiy__107.dtype)
+            _cot__132 = tl.load(gfp_ptr + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fix__106_b = fix__106_b + (_cot__132 * sp__126).to(acc__2).to(fix__106.dtype)
+            _cot__133 = tl.load(gfp_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+            fkz__105_b = fkz__105_b + (_cot__133 * sp__126).to(acc__2).to(fkz__105.dtype)
+            _cot__134 = tl.load(gfp_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+            fky__104_b = fky__104_b + (_cot__134 * sp__126).to(acc__2).to(fky__104.dtype)
+            _cot__135 = tl.load(gfp_ptr + k__17 * 3, mask=m__6, other=0.0)
+            fkx__103_b = fkx__103_b + (_cot__135 * sp__126).to(acc__2).to(fkx__103.dtype)
+            _cot__136 = tl.load(gfd_ptr + 2 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fiz__108_b = fiz__108_b + (_cot__136 * sd__125).to(acc__2).to(fiz__108.dtype)
+            _cot__137 = tl.load(gfd_ptr + 1 + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fiy__107_b = fiy__107_b + (_cot__137 * sd__125).to(acc__2).to(fiy__107.dtype)
+            _cot__138 = tl.load(gfd_ptr + i__16 * 3, mask=same__20 | tail__21 | rest__22, other=0.0)
+            fix__106_b = fix__106_b + (_cot__138 * sd__125).to(acc__2).to(fix__106.dtype)
+            _cot__139 = tl.load(gfd_ptr + k__17 * 3 + 2, mask=m__6, other=0.0)
+            fkz__105_b = fkz__105_b + (_cot__139 * sd__125).to(acc__2).to(fkz__105.dtype)
+            _cot__140 = tl.load(gfd_ptr + k__17 * 3 + 1, mask=m__6, other=0.0)
+            fky__104_b = fky__104_b + (_cot__140 * sd__125).to(acc__2).to(fky__104.dtype)
+            _cot__141 = tl.load(gfd_ptr + k__17 * 3, mask=m__6, other=0.0)
+            fkx__103_b = fkx__103_b + (_cot__141 * sd__125).to(acc__2).to(fkx__103.dtype)
+            _adj__142, _adj__143, _adj__144, _adj__145, _adj__142_t, _adj__143_t, _adj__144_t, _adj__145_t = _field_r_10000000000001110_t_11111111111111110000(qk__47 * t1__100, dkx__51, dky__52, dkz__53, qkxx__60, qkxy__61, qkxz__62, qkyy__63, qkyz__64, qkzz__65, rx__23, ry__24, rz__25, t1__100, t2__101, t3__102, 1.0, fix__106_b, fiy__107_b, fiz__108_b, qk__47_t * t1__100 + qk__47 * t1__100_t, dkx__51_t, dky__52_t, dkz__53_t, qkxx__60_t, qkxy__61_t, qkxz__62_t, qkyy__63_t, qkyz__64_t, qkzz__65_t, rx__23_t, ry__24_t, rz__25_t, t1__100_t, t2__101_t, t3__102_t)
+            t1__100_b = t1__100_b + (qk__47 * _adj__142).to(t1__100.dtype)
+            t1__100_b_t = t1__100_b_t + (qk__47_t * _adj__142 + qk__47 * _adj__142_t).to(t1__100.dtype)
+            t1__100_b = t1__100_b + _adj__143.to(t1__100.dtype)
+            t1__100_b_t = t1__100_b_t + _adj__143_t.to(t1__100.dtype)
+            t2__101_b = t2__101_b + _adj__144.to(t2__101.dtype)
+            t2__101_b_t = t2__101_b_t + _adj__144_t.to(t2__101.dtype)
+            t3__102_b = t3__102_b + _adj__145.to(t3__102.dtype)
+            t3__102_b_t = t3__102_b_t + _adj__145_t.to(t3__102.dtype)
+            _adj__146, _adj__147, _adj__148, _adj__149, _adj__146_t, _adj__147_t, _adj__148_t, _adj__149_t = _field_r_10000000000001110_t_11111111111111110000(qi__46 * t1__100, dix__48, diy__49, diz__50, qixx__54, qixy__55, qixz__56, qiyy__57, qiyz__58, qizz__59, rx__23, ry__24, rz__25, t1__100, t2__101, t3__102, -1.0, fkx__103_b, fky__104_b, fkz__105_b, qi__46_t * t1__100 + qi__46 * t1__100_t, dix__48_t, diy__49_t, diz__50_t, qixx__54_t, qixy__55_t, qixz__56_t, qiyy__57_t, qiyz__58_t, qizz__59_t, rx__23_t, ry__24_t, rz__25_t, t1__100_t, t2__101_t, t3__102_t)
+            t1__100_b = t1__100_b + (qi__46 * _adj__146).to(t1__100.dtype)
+            t1__100_b_t = t1__100_b_t + (qi__46_t * _adj__146 + qi__46 * _adj__146_t).to(t1__100.dtype)
+            t1__100_b = t1__100_b + _adj__147.to(t1__100.dtype)
+            t1__100_b_t = t1__100_b_t + _adj__147_t.to(t1__100.dtype)
+            t2__101_b = t2__101_b + _adj__148.to(t2__101.dtype)
+            t2__101_b_t = t2__101_b_t + _adj__148_t.to(t2__101.dtype)
+            t3__102_b = t3__102_b + _adj__149.to(t3__102.dtype)
+            t3__102_b_t = t3__102_b_t + _adj__149_t.to(t3__102.dtype)
+            l7__98_b = l7__98_b + (t3__102_b.to(dtype__27) * c3__74).to(l7__98.dtype)
+            l7__98_b_t = l7__98_b_t + (t3__102_b_t.to(dtype__27) * c3__74 + t3__102_b.to(dtype__27) * c3__74_t).to(l7__98.dtype)
+            l5__97_b = l5__97_b + (t2__101_b.to(dtype__27) * c2__73).to(l5__97.dtype)
+            l5__97_b_t = l5__97_b_t + (t2__101_b_t.to(dtype__27) * c2__73 + t2__101_b.to(dtype__27) * c2__73_t).to(l5__97.dtype)
+            l3__96_b = l3__96_b + (t1__100_b.to(dtype__27) * c1__72).to(l3__96.dtype)
+            l3__96_b_t = l3__96_b_t + (t1__100_b_t.to(dtype__27) * c1__72 + t1__100_b.to(dtype__27) * c1__72_t).to(l3__96.dtype)
+            _adj__150, _adj__151, _adj__152, _adj__153, _adj__150_t, _adj__151_t, _adj__152_t, _adj__153_t = _thole_r_011110_t_1000001110(R64__91, _h__92.to(wide__1), _h__93.to(wide__1), _h__94.to(wide__1), _h__95.to(wide__1), sc_ptr, l3__96_b, l5__97_b, l7__98_b, l9__99_b, R64__91_t, l3__96_b_t, l5__97_b_t, l7__98_b_t)
+            _h__92_b = _h__92_b + _adj__150.to(wide__1).to(_h__92.dtype)
+            _h__92_b_t = _h__92_b_t + _adj__150_t.to(wide__1).to(_h__92.dtype)
+            _h__93_b = _h__93_b + _adj__151.to(wide__1).to(_h__93.dtype)
+            _h__93_b_t = _h__93_b_t + _adj__151_t.to(wide__1).to(_h__93.dtype)
+            _h__94_b = _h__94_b + _adj__152.to(wide__1).to(_h__94.dtype)
+            _h__94_b_t = _h__94_b_t + _adj__152_t.to(wide__1).to(_h__94.dtype)
+            _h__95_b = _h__95_b + _adj__153.to(wide__1).to(_h__95.dtype)
+            _h__95_b_t = _h__95_b_t + _adj__153_t.to(wide__1).to(_h__95.dtype)
+            tl.atomic_add(par_ptr_g + k__17 * NP + 3, _h__95_b, mask=m__6, sem='relaxed')
+            tl.atomic_add(par_ptr_g_t + k__17 * NP + 3, _h__95_b_t, mask=m__6, sem='relaxed')
+            tl.atomic_add(par_ptr_g + i__16 * NP + 3, _h__94_b, mask=m__6, sem='relaxed')
+            tl.atomic_add(par_ptr_g_t + i__16 * NP + 3, _h__94_b_t, mask=m__6, sem='relaxed')
+            tl.atomic_add(par_ptr_g + k__17 * NP + 2, _h__93_b, mask=m__6, sem='relaxed')
+            tl.atomic_add(par_ptr_g_t + k__17 * NP + 2, _h__93_b_t, mask=m__6, sem='relaxed')
+            tl.atomic_add(par_ptr_g + i__16 * NP + 2, _h__92_b, mask=m__6, sem='relaxed')
+            tl.atomic_add(par_ptr_g_t + i__16 * NP + 2, _h__92_b_t, mask=m__6, sem='relaxed')
     if GROUP != 1:
-        _cot__153 = tl.load(ge_ptr + k__16 * 2 + 1, mask=m__5, other=0.0)
-        e_vdw__41_b = e_vdw__41_b + (0.5 * _cot__153).to(acc__1).to(e_vdw__41.dtype)
-        _cot__154 = tl.load(ge_ptr + 1 + i__15 * 2, mask=same__19 | tail__20 | rest__21, other=0.0)
-        e_vdw__41_b = e_vdw__41_b + (0.5 * _cot__154).to(acc__1).to(e_vdw__41.dtype)
-        e_vdw__40_b = e_vdw__40_b + e_vdw__41_b.to(dtype__26).to(e_vdw__40.dtype)
+        _cot__154 = tl.load(ge_ptr + k__17 * 2 + 1, mask=m__6, other=0.0)
+        e_vdw__42_b = e_vdw__42_b + (0.5 * _cot__154).to(acc__2).to(e_vdw__42.dtype)
+        _cot__155 = tl.load(ge_ptr + 1 + i__16 * 2, mask=same__20 | tail__21 | rest__22, other=0.0)
+        e_vdw__42_b = e_vdw__42_b + (0.5 * _cot__155).to(acc__2).to(e_vdw__42.dtype)
+        e_vdw__41_b = e_vdw__41_b + e_vdw__42_b.to(dtype__27).to(e_vdw__41.dtype)
         if SW_VDW > 0:
-            e_vdw__39_b = e_vdw__39_b + e_vdw__40_b.to(e_vdw__39.dtype)
-            e_vdw__35_b = e_vdw__35_b + (e_vdw__39_b * sw__38).to(e_vdw__35.dtype)
-            e_vdw__35_b_t = e_vdw__35_b_t + (e_vdw__39_b * sw__38_t).to(e_vdw__35.dtype)
-            sw__38_b = sw__38_b + (e_vdw__35 * e_vdw__39_b).to(sw__38.dtype)
-            sw__38_b_t = sw__38_b_t + (e_vdw__35_t * e_vdw__39_b).to(sw__38.dtype)
+            e_vdw__40_b = e_vdw__40_b + e_vdw__41_b.to(e_vdw__40.dtype)
+            e_vdw__36_b = e_vdw__36_b + (e_vdw__40_b * sw__39).to(e_vdw__36.dtype)
+            e_vdw__36_b_t = e_vdw__36_b_t + (e_vdw__40_b * sw__39_t).to(e_vdw__36.dtype)
+            sw__39_b = sw__39_b + (e_vdw__36 * e_vdw__40_b).to(sw__39.dtype)
+            sw__39_b_t = sw__39_b_t + (e_vdw__36_t * e_vdw__40_b).to(sw__39.dtype)
             if SW_VDW == 1:
-                sw__37_b = sw__37_b + sw__38_b.to(sw__37.dtype)
-                sw__37_b_t = sw__37_b_t + sw__38_b_t.to(sw__37.dtype)
-                sw__36_b = sw__36_b + tl.where(per__25 > 0.0, sw__37_b, 0.0).to(sw__36.dtype)
-                sw__36_b_t = sw__36_b_t + tl.where(per__25 > 0.0, sw__37_b_t, 0.0).to(sw__36.dtype)
+                sw__38_b = sw__38_b + sw__39_b.to(sw__38.dtype)
+                sw__38_b_t = sw__38_b_t + sw__39_b_t.to(sw__38.dtype)
+                sw__37_b = sw__37_b + tl.where(per__26 > 0.0, sw__38_b, 0.0).to(sw__37.dtype)
+                sw__37_b_t = sw__37_b_t + tl.where(per__26 > 0.0, sw__38_b_t, 0.0).to(sw__37.dtype)
             else:
-                sw__36_b = sw__36_b + sw__38_b.to(sw__36.dtype)
-                sw__36_b_t = sw__36_b_t + sw__38_b_t.to(sw__36.dtype)
-            (_adj__155, _adj__155_t) = _switch_r_100_t_1001(rv__30, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), sw__36_b, rv__30_t, sw__36_b_t)
-            rv__30_b = rv__30_b + _adj__155.to(rv__30.dtype)
-            rv__30_b_t = rv__30_b_t + _adj__155_t.to(rv__30.dtype)
+                sw__37_b = sw__37_b + sw__39_b.to(sw__37.dtype)
+                sw__37_b_t = sw__37_b_t + sw__39_b_t.to(sw__37.dtype)
+            _adj__156, _adj__156_t = _switch_r_100_t_1001(rv__31, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5), sw__37_b, rv__31_t, sw__37_b_t)
+            rv__31_b = rv__31_b + _adj__156.to(rv__31.dtype)
+            rv__31_b_t = rv__31_b_t + _adj__156_t.to(rv__31.dtype)
         else:
-            e_vdw__35_b = e_vdw__35_b + e_vdw__40_b.to(e_vdw__35.dtype)
-            e_vdw__35_b_t = e_vdw__35_b_t
-        e_vdw__33_b = e_vdw__33_b + (e_vdw__35_b * tl.load(s_ptr + e__12 * 8, mask=m__5, other=0.0).to(tl.float64)).to(e_vdw__33.dtype)
-        e_vdw__33_b_t = e_vdw__33_b_t + (e_vdw__35_b_t * tl.load(s_ptr + e__12 * 8, mask=m__5, other=0.0).to(tl.float64)).to(e_vdw__33.dtype)
-        (_adj__156, _adj__157, _adj__158, _adj__156_t, _adj__157_t, _adj__158_t) = _halgren_r_11100_t_1000010(rv__30, rmin__31, eps__32, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8), e_vdw__33_b, de_vdw__34_b, rv__30_t, e_vdw__33_b_t)
-        rv__30_b = rv__30_b + _adj__156.to(rv__30.dtype)
-        rv__30_b_t = rv__30_b_t + _adj__156_t.to(rv__30.dtype)
-        rmin__31_b = rmin__31_b + _adj__157.to(rmin__31.dtype)
-        rmin__31_b_t = rmin__31_b_t + _adj__157_t.to(rmin__31.dtype)
-        eps__32_b = eps__32_b + _adj__158.to(eps__32.dtype)
-        eps__32_b_t = eps__32_b_t + _adj__158_t.to(eps__32.dtype)
-        _vdw_pair_r_00200000000_t_220000000002000111(r_ptr, off_ptr, par_ptr, sc_ptr, e__12, i__15, k__16, m__5, NP, RADIUS, EPSILON, par_ptr_g, vx__27_b, vy__28_b, vz__29_b, rv__30_b, rmin__31_b, eps__32_b, r_ptr_t, off_ptr_t, par_ptr_g_t, rv__30_b_t, rmin__31_b_t, eps__32_b_t)
+            e_vdw__36_b = e_vdw__36_b + e_vdw__41_b.to(e_vdw__36.dtype)
+            e_vdw__36_b_t = e_vdw__36_b_t
+        e_vdw__34_b = e_vdw__34_b + (e_vdw__36_b * tl.load(s_ptr + e__13 * 8, mask=m__6, other=0.0).to(wide__1)).to(e_vdw__34.dtype)
+        e_vdw__34_b_t = e_vdw__34_b_t + (e_vdw__36_b_t * tl.load(s_ptr + e__13 * 8, mask=m__6, other=0.0).to(wide__1)).to(e_vdw__34.dtype)
+        _adj__157, _adj__158, _adj__159, _adj__157_t, _adj__158_t, _adj__159_t = _halgren_r_11100_t_1000010(rv__31, rmin__32, eps__33, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8), e_vdw__34_b, de_vdw__35_b, rv__31_t, e_vdw__34_b_t)
+        rv__31_b = rv__31_b + _adj__157.to(rv__31.dtype)
+        rv__31_b_t = rv__31_b_t + _adj__157_t.to(rv__31.dtype)
+        rmin__32_b = rmin__32_b + _adj__158.to(rmin__32.dtype)
+        rmin__32_b_t = rmin__32_b_t + _adj__158_t.to(rmin__32.dtype)
+        eps__33_b = eps__33_b + _adj__159.to(eps__33.dtype)
+        eps__33_b_t = eps__33_b_t + _adj__159_t.to(eps__33.dtype)
+        _vdw_pair_r_00200000000_t_220000000002000111(r_ptr, off_ptr, par_ptr, sc_ptr, e__13, i__16, k__17, m__6, NP, RADIUS, EPSILON, par_ptr_g, vx__28_b, vy__29_b, vz__30_b, rv__31_b, rmin__32_b, eps__33_b, r_ptr_t, off_ptr_t, par_ptr_g_t, rv__31_b_t, rmin__32_b_t, eps__33_b_t)

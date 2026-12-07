@@ -267,7 +267,7 @@ def half_edges(data: AtomicGraph, excl_index: Tensor, n: int, module) -> tuple:
     shift = None if data.cell is None else data.cell_shifts.index_select(0, once)
     vec = pair_vectors(data, src, dst, shift)
     r2 = (vec * vec).sum(1)
-    half = torch.where(src == dst, 0.5, 1.0).to(r2.dtype)
+    half = 1.0 - 0.5 * (src == dst).to(r2.dtype)
     included = ~excluded_pairs(src, dst, excl_index, n, B, module)
     return src, dst, vec, r2, half, included, shift
 

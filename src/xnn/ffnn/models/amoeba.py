@@ -120,6 +120,9 @@ COULOMB = COULOMB_KCAL * KCAL_TO_EV
 BOHR = 0.52917721067
 DEG = math.pi / 180.0
 _DEBYE = 4.80320427            # Debye per e Angstrom (the unit of the induction convergence)
+#: The tightest convergence of the induced dipoles in a pure float32 model, in Debye: a tighter float32
+#: solve takes more iterations without bringing its dipoles closer to the converged ones.
+PURE_FLOAT32_POLAR_EPS = 1e-6
 _MAX_Z = 100
 
 # frame types of the permanent multipoles
@@ -469,22 +472,23 @@ class _LadderPlan:
         self.n_basis = len(basis)
         self._on: dict = {}
 
-    def _tensors(self, device):
-        key = str(device)
+    def _tensors(self, device, dtype: torch.dtype = torch.float64):
+        key = (str(device), dtype)
         if key not in self._on:
             def ints(v):
                 return torch.tensor(v, dtype=torch.long, device=device)
-            f64 = torch.float64
+
+            def table(v):
+                return torch.tensor(v, dtype=dtype, device=device)
             self._on[key] = (ints(self.feature_t), ints(self.feature_a), ints(self.feature_b),
-                             ints(self.basis_p), ints(self.basis_e),
-                             torch.tensor([n for n, _ in self.exps], dtype=f64, device=device),
-                             torch.tensor([m for _, m in self.exps], dtype=f64, device=device),
-                             torch.tensor(self.weights, dtype=f64, device=device))
+                             ints(self.basis_p), ints(self.basis_e), table([n for n, _ in self.exps]),
+                             table([m for _, m in self.exps]), table(self.weights))
         return self._on[key]
 
     def evaluate(self, coeffs: Tensor, R: Tensor, zi: Tensor, zj: Tensor) -> Tensor:
-        """The ladder ``(M, order + 1)`` for float64 coefficients ``(M, T)`` and pairs."""
-        ft, fa, fb, bp, be, en, em, W = self._tensors(R.device)
+        """The ladder ``(M, order + 1)`` for coefficients ``(M, T)`` and pairs, in their precision
+        (float64, or the working one of a pure float32 evaluation)."""
+        ft, fa, fb, bp, be, en, em, W = self._tensors(R.device, R.dtype)
         zi_pow = torch.stack([zi ** a for a in range(max(self.feature_a) + 1)], 1)
         zj_pow = torch.stack([zj ** b for b in range(max(self.feature_b) + 1)], 1)
         features = coeffs[:, ft] * zi_pow[:, fa] * zj_pow[:, fb]                   # (M, F)
@@ -505,7 +509,7 @@ def _ladder_plan(keys: tuple, order: int) -> _LadderPlan:
 
 
 def _coulomb64(R64: Tensor, order: int) -> list[Tensor]:
-    """The ladder of ``1/R`` in float64, ``(-1)^n (2n - 1)!! / R^(2n + 1)``."""
+    """The ladder of ``1/R`` in the ladder precision, ``(-1)^n (2n - 1)!! / R^(2n + 1)``."""
     inv = 1.0 / R64
     inv2 = inv * inv
     out, c = [], inv
@@ -515,29 +519,50 @@ def _coulomb64(R64: Tensor, order: int) -> list[Tensor]:
     return out
 
 
-def _finish_ladder(values64: list, R64: Tensor, dtype: torch.dtype, deficit: bool) -> list[Tensor]:
-    """The float64 ladder in the working precision, or its deficit ``C_n - D_n`` from the
-    Coulomb ladder of ``1/R``: the damping's exponential parts alone, formed before the cast so
-    that no core-sized term is cancelled in the working precision."""
-    if deficit:
+def _finish_ladder(values64: list, R64: Tensor, dtype: torch.dtype, deficit: bool, split: bool = False
+                   ) -> list[Tensor]:
+    """The ladder, evaluated in float64 unless the evaluation keeps its dtype, in the working
+    precision, or its deficit ``C_n - D_n`` from the Coulomb ladder of ``1/R``: the damping's
+    exponential parts alone, formed before the cast so that no core-sized term is cancelled in
+    the working precision. With ``split`` the values are those exponential parts already (the
+    ladder of the kernel without its ``1/R``), and the deficit is their negative: an evaluation
+    in the working precision has no wider type to subtract in."""
+    if deficit and split:
+        values64 = [-v for v in values64]
+    elif deficit:
         values64 = [c - v for c, v in zip(_coulomb64(R64, len(values64) - 1), values64)]
     return [v.to(dtype) for v in values64]
 
 
+def _coulomb_split(kernel: RadialSeries) -> Optional[RadialSeries]:
+    """The series without its Coulomb term ``1/R``, or ``None`` when it has none of unit weight."""
+    c = kernel.terms.get((-1, 0, 0))
+    if not isinstance(c, float) or c != 1.0:
+        return None
+    return RadialSeries({key: value for key, value in kernel.terms.items() if key != (-1, 0, 0)})
+
+
 @region("hippo.ladder")
-def derivative_ladder(kernel: RadialSeries, R: Tensor, zi: Tensor, zj: Tensor, order: int, deficit: bool = False
-                      ) -> list[Tensor]:
+def derivative_ladder(kernel: RadialSeries, R: Tensor, zi: Tensor, zj: Tensor, order: int, deficit: bool = False,
+                      keep_dtype: bool = False) -> list[Tensor]:
     """``[D_0, ..., D_order]`` with ``D_n = (1/R d/dR)^n g`` evaluated per pair, or with
     ``deficit`` the deficits ``C_n - D_n`` from the Coulomb ladder.
 
     The ladder of a series with plain coefficients comes from its
     :class:`_LadderPlan`, derived once per term layout; a series that is
-    itself a symbolic ladder is differentiated term by term.
+    itself a symbolic ladder is differentiated term by term. ``keep_dtype``
+    computes in the dtype of ``R`` instead of float64.
     """
     dtype = R.dtype
     # the series of unequal exponents cancel strongly: evaluate in float64 and
     # return in the working precision
-    R64, zi64, zj64 = R.double(), zi.double(), zj.double()
+    wide = dtype if keep_dtype else torch.float64
+    R64, zi64, zj64 = R.to(wide), zi.to(wide), zj.to(wide)
+    # (a float64 evaluation keeps the subtraction: the option changes none of its numbers)
+    rest = _coulomb_split(kernel) if deficit and keep_dtype and dtype != torch.float64 else None
+    split = rest is not None
+    if split:
+        kernel = rest
     coeffs = list(kernel.terms.values())
     if any(isinstance(c, tuple) for c in coeffs):
         out = []
@@ -546,8 +571,8 @@ def derivative_ladder(kernel: RadialSeries, R: Tensor, zi: Tensor, zj: Tensor, o
             out.append(series.evaluate(R64, zi64, zj64))
             if n < order:
                 series = series.ladder()
-        return _finish_ladder(out, R64, dtype, deficit)
-    parts = [c.double() if isinstance(c, Tensor) else R64.new_tensor(float(c)) for c in coeffs]
+        return _finish_ladder(out, R64, dtype, deficit, split)
+    parts = [c.to(wide) if isinstance(c, Tensor) else R64.new_tensor(float(c)) for c in coeffs]
     shape = torch.broadcast_shapes(R64.shape, zi64.shape, zj64.shape, *[c.shape for c in parts])
 
     def flat(t: Tensor) -> Tensor:
@@ -555,7 +580,8 @@ def derivative_ladder(kernel: RadialSeries, R: Tensor, zi: Tensor, zj: Tensor, o
 
     stacked = torch.stack([flat(c) for c in parts], 1)
     values = _ladder_plan(tuple(kernel.terms), order).evaluate(stacked, flat(R64), flat(zi64), flat(zj64))
-    return _finish_ladder([values[:, n].reshape(shape) for n in range(order + 1)], R64.expand(shape), dtype, deficit)
+    return _finish_ladder([values[:, n].reshape(shape) for n in range(order + 1)], R64.expand(shape), dtype, deficit,
+                          split)
 
 
 def _warm_hippo_ladders() -> None:
@@ -572,13 +598,14 @@ def _warm_hippo_ladders() -> None:
 
 
 @fusable
-def core_valence_ladder(R: Tensor, zi: Tensor, zk: Tensor, slot: str, order: int, deficit: bool = False
-                        ) -> list[Tensor]:
+def core_valence_ladder(R: Tensor, zi: Tensor, zk: Tensor, slot: str, order: int, deficit: bool = False,
+                        keep_dtype: bool = False) -> list[Tensor]:
     """The ladder of the one-center (core-valence) kernel of the exponent of
     ``zi`` (``slot="i"``) or ``zk`` (``slot="j"``), or its deficit, with a zero
-    ``D_4`` (a core carries no quadrupole)."""
+    ``D_4`` (a core carries no quadrupole); ``keep_dtype`` as in :func:`derivative_ladder`."""
     zeta = zi if slot == "i" else zk
-    ladder = derivative_ladder(core_valence_kernel(zeta.double(), slot), R, zi, zk, order, deficit)
+    wide = R.dtype if keep_dtype else torch.float64
+    ladder = derivative_ladder(core_valence_kernel(zeta.to(wide), slot), R, zi, zk, order, deficit, keep_dtype)
     return ladder + [torch.zeros_like(R)]
 
 
@@ -592,17 +619,20 @@ def _near_pairs(R: Tensor, zi: Tensor, zk: Tensor) -> Tensor:
 
 
 @fusable
-def two_center_ladder(R: Tensor, zi: Tensor, zk: Tensor, order: int, kernel, deficit: bool = False) -> list[Tensor]:
+def two_center_ladder(R: Tensor, zi: Tensor, zk: Tensor, order: int, kernel, deficit: bool = False,
+                      keep_dtype: bool = False) -> list[Tensor]:
     """The ladder of a two-center kernel (:func:`overlap_coulomb_kernel` or
     :func:`squared_overlap`), or its deficit, on every pair, selected between
     its series for equal and nearly equal exponents and its closed form without
     a host synchronization; each form sees a stand-in exponent on the pairs of
-    the other (equal exponents for the series, distinct ones for the closed form)."""
+    the other (equal exponents for the series, distinct ones for the closed form).
+    ``keep_dtype`` as in :func:`derivative_ladder`."""
     near = _near_pairs(R, zi, zk)
-    zi64, zk64 = zi.double(), zk.double()
+    wide = R.dtype if keep_dtype else torch.float64
+    zi64, zk64 = zi.to(wide), zk.to(wide)
     zk_un = torch.where(near, 1.5 * zi64 + 1.0, zk64)
-    series = _near_ladder(kernel, R, zi64, torch.where(near, zk64, zi64), order, deficit)
-    closed = derivative_ladder(kernel(zi64, zk_un, False), R, zi64, zk_un, order, deficit)
+    series = _near_ladder(kernel, R, zi64, torch.where(near, zk64, zi64), order, deficit, keep_dtype)
+    closed = derivative_ladder(kernel(zi64, zk_un, False), R, zi64, zk_un, order, deficit, keep_dtype)
     return [torch.where(near, a, b) for a, b in zip(series, closed)]
 
 
@@ -629,7 +659,8 @@ def _slater_near_form(zi: Tensor, zk: Tensor) -> tuple:
 _NEAR_FORMS = {overlap_coulomb_kernel: (_coulomb_near_form, False), squared_overlap: (_slater_near_form, True)}
 
 
-def _near_ladder(kernel, R: Tensor, zi: Tensor, zk: Tensor, order: int, deficit: bool = False) -> list[Tensor]:
+def _near_ladder(kernel, R: Tensor, zi: Tensor, zk: Tensor, order: int, deficit: bool = False,
+                 keep_dtype: bool = False) -> list[Tensor]:
     """The ladder of the near-equal series of a two-center kernel, or its deficit. With a single
     exponential, ``(1/R d/dR) e^(-lambda R) Q = e^(-lambda R) (Q' - lambda Q) / R``
     is a recurrence on the coefficients of ``Q``, ``(1/R d/dR)^n (1/R)`` is
@@ -637,16 +668,19 @@ def _near_ladder(kernel, R: Tensor, zi: Tensor, zk: Tensor, order: int, deficit:
     that of its root by the Leibniz rule (``1/R d/dR`` is a derivation)."""
     form, squared = _NEAR_FORMS[kernel]
     shape = torch.broadcast_shapes(R.shape, zi.shape, zk.shape)
-    R64 = R.double().expand(shape)
-    inverse, Q, lowest, lam = form(zi.double().expand(shape), zk.double().expand(shape))
+    wide = R.dtype if keep_dtype else torch.float64
+    R64 = R.to(wide).expand(shape)
+    inverse, Q, lowest, lam = form(zi.to(wide).expand(shape), zk.to(wide).expand(shape))
     start = min(lowest, -1) - 2 * order
     r_pow = _powers(R64, start, lowest + Q.shape[-1] - 1)
     decay = torch.exp(-lam * R64)
+    # the deficit in the working precision: the exponential part alone, negated (see _finish_ladder)
+    split = deficit and keep_dtype and R.dtype != torch.float64 and inverse == 1.0 and not squared
     ladder, low, factor = [], lowest, 1.0
     for level in range(order + 1):
         lo = low - start
         value = decay * (Q * r_pow[..., lo:lo + Q.shape[-1]]).sum(-1)
-        if inverse:
+        if inverse and not split:
             value = value + inverse * factor * r_pow[..., -1 - 2 * level - start]
         ladder.append(value)
         if level < order:
@@ -657,28 +691,30 @@ def _near_ladder(kernel, R: Tensor, zi: Tensor, zk: Tensor, order: int, deficit:
             factor *= -1.0 - 2.0 * level
     if squared:
         ladder = [sum(math.comb(n, k) * ladder[k] * ladder[n - k] for k in range(n + 1)) for n in range(order + 1)]
-    return _finish_ladder(ladder, R64, R.dtype, deficit)
+    return _finish_ladder(ladder, R64, R.dtype, deficit, split)
 
 
-def two_center(R: Tensor, zi: Tensor, zk: Tensor, order: int, kernel, deficit: bool = False) -> list[Tensor]:
+def two_center(R: Tensor, zi: Tensor, zk: Tensor, order: int, kernel, deficit: bool = False,
+               keep_dtype: bool = False) -> list[Tensor]:
     """The ladder of a two-center kernel (:func:`overlap_coulomb_kernel` or
     :func:`squared_overlap`), or its deficit, with its series in the exponent difference where
     ``|zeta_i - zeta_k| R`` is small (equal exponents included) and its closed
     form elsewhere. Each form runs on its own pairs, which takes a host
     synchronization; on a GPU inside the fused path, a compiled region or a
     CUDA-graph capture both forms run on every pair instead
-    (:func:`two_center_ladder`)."""
+    (:func:`two_center_ladder`). ``keep_dtype`` as in :func:`derivative_ladder`."""
     if R.is_cuda and (fused_active() or torch.compiler.is_compiling() or torch.cuda.is_current_stream_capturing()):
-        return two_center_ladder(R, zi, zk, order, kernel, deficit)
+        return two_center_ladder(R, zi, zk, order, kernel, deficit, keep_dtype)
     near_pairs = _near_pairs(R, zi, zk)
     # the near pairs first; an empty side still runs, so its device tables exist before any graph capture
     perm = torch.argsort((~near_pairs).to(torch.int8), stable=True)
     n_near = int(near_pairs.sum())
     inverse = torch.empty_like(perm).scatter_(0, perm, torch.arange(perm.shape[0], device=perm.device))
-    Rp, zip_, zkp = R.index_select(0, perm), zi.double().index_select(0, perm), zk.double().index_select(0, perm)
-    near = _near_ladder(kernel, Rp[:n_near], zip_[:n_near], zkp[:n_near], order, deficit)
+    wide = R.dtype if keep_dtype else torch.float64
+    Rp, zip_, zkp = R.index_select(0, perm), zi.to(wide).index_select(0, perm), zk.to(wide).index_select(0, perm)
+    near = _near_ladder(kernel, Rp[:n_near], zip_[:n_near], zkp[:n_near], order, deficit, keep_dtype)
     zi_far, zk_far = zip_[n_near:], zkp[n_near:]
-    far = derivative_ladder(kernel(zi_far, zk_far, False), Rp[n_near:], zi_far, zk_far, order, deficit)
+    far = derivative_ladder(kernel(zi_far, zk_far, False), Rp[n_near:], zi_far, zk_far, order, deficit, keep_dtype)
     values = torch.stack([torch.cat([a, b]) for a, b in zip(near, far)]).index_select(1, inverse)
     return [values[n] for n in range(order + 1)]
 
@@ -740,7 +776,7 @@ def amoeba_pair_block(R, r_vec, scales, q_i, q_k, d_i, d_k, Q_i, Q_k, i_, k_, N:
 
 @fusable
 def hippo_pair_block(R, r_vec, scales, q_i, q_k, d_i, d_k, Q_i, Q_k, i_, k_, N: int, params: dict, keep,
-                     alpha_e, alpha_p, alpha_d, keep_d, switches: dict, polar: bool) -> dict:
+                     alpha_e, alpha_p, alpha_d, keep_d, switches: dict, polar: bool, keep_dtype: bool = False) -> dict:
     """The HIPPO pairs as one function of per-pair tensors: charge-penetration
     electrostatics, Pauli repulsion, damped dispersion and charge transfer
     (per pair and summed to the atoms) and, with ``polar``, the real-space
@@ -748,7 +784,8 @@ def hippo_pair_block(R, r_vec, scales, q_i, q_k, d_i, d_k, Q_i, Q_k, i_, k_, N: 
     per-pair class parameters (``"name_i"`` / ``"name_k"``), ``switches`` the
     switches of the short-range terms (or ``None``); ``keep``, the Ewald
     coefficients and ``keep_d`` are the inputs of cells (``None`` for
-    molecules)."""
+    molecules). ``keep_dtype`` evaluates the radial ladders in the dtype of
+    the inputs instead of float64."""
     p = params
     core_i, core_k, zi, zk = p["core_i"], p["core_k"], p["zeta_i"], p["zeta_k"]
     val_i = q_i - core_i
@@ -764,9 +801,9 @@ def hippo_pair_block(R, r_vec, scales, q_i, q_k, d_i, d_k, Q_i, Q_k, i_, k_, N: 
     # valence-valence with the two-center overlap), so that no core-sized term is cancelled in the
     # working precision; the mesh and self terms complete the sum of a cell
     Dc = coulomb_ladder(R, 4)
-    X_ki = core_valence_ladder(R, zi, zk, "i", 3, deficit=True)
-    X_ik = core_valence_ladder(R, zi, zk, "j", 3, deficit=True)
-    X_ov = two_center(R, zi, zk, 4, overlap_coulomb_kernel, deficit=True)
+    X_ki = core_valence_ladder(R, zi, zk, "i", 3, deficit=True, keep_dtype=keep_dtype)
+    X_ik = core_valence_ladder(R, zi, zk, "j", 3, deficit=True, keep_dtype=keep_dtype)
+    X_ov = two_center(R, zi, zk, 4, overlap_coulomb_kernel, deficit=True, keep_dtype=keep_dtype)
     s1 = scales[:, 1]
     if keep is None:
         U = [s1 * c for c in Dc]
@@ -786,7 +823,7 @@ def hippo_pair_block(R, r_vec, scales, q_i, q_k, d_i, d_k, Q_i, Q_k, i_, k_, N: 
     # 1/R stays outside, and the valence electron density carries the valence
     # electron count as its monopole with dipoles and quadrupoles of the opposite
     # sign to those of the total charge distribution
-    D_rep = two_center(R, p["rep_alpha_i"], p["rep_alpha_k"], 4, squared_overlap)
+    D_rep = two_center(R, p["rep_alpha_i"], p["rep_alpha_k"], 4, squared_overlap, keep_dtype=keep_dtype)
     e_rep = p["rep_k_i"] * p["rep_k_k"] * multipole_energy(p["rep_valence_i"], -d_i, -Q_i, p["rep_valence_k"],
                                                            -d_k, -Q_k, r_vec, D_rep) / R * scales[:, 4]
     if switches["repulsion"] is not None:
@@ -795,7 +832,7 @@ def hippo_pair_block(R, r_vec, scales, q_i, q_k, d_i, d_k, Q_i, Q_k, i_, k_, N: 
 
     # damped dispersion: -C6_i C6_k / R^6 [ (3 lambda_5 - lambda_3) / 2 ]^2; in cells the
     # Ewald real-space share replaces the bare 1/R^6 and the mesh adds the rest
-    D_d = two_center(R, p["disp_alpha_i"], p["disp_alpha_k"], 2, overlap_coulomb_kernel)
+    D_d = two_center(R, p["disp_alpha_i"], p["disp_alpha_k"], 2, overlap_coulomb_kernel, keep_dtype=keep_dtype)
     lam3 = -D_d[1] * R ** 3
     lam5 = D_d[2] * R ** 5 / 3.0
     fdamp = 0.5 * (3.0 * lam5 - lam3)
@@ -829,7 +866,7 @@ def hippo_pair_block(R, r_vec, scales, q_i, q_k, d_i, d_k, Q_i, Q_k, i_, k_, N: 
                   - multipole_field(val_i, d_i, Q_i, r_vec, X_ki, at_k=True))
         f_at_i = (multipole_field(q_k, d_k, Q_k, r_vec, Dc, at_k=False)
                   - multipole_field(val_k, d_k, Q_k, r_vec, X_ik, at_k=False))
-        D_mut = two_center(R, zi, zk, 2, overlap_coulomb_kernel)
+        D_mut = two_center(R, zi, zk, 2, overlap_coulomb_kernel, keep_dtype=keep_dtype)
         out["fields"] = _real_space_fields(f_at_k, f_at_i, D_mut[1], D_mut[2], scales, i_, k_, N, r_vec, R,
                                            q_i, q_k, d_i, d_k, Q_i, Q_k, keep, alpha_p)
     return out
@@ -1178,7 +1215,7 @@ def _take(t: Tensor, idx: Tensor) -> Tensor:
 
 
 def _plan_vectors(data: AtomicGraph, i: Tensor, k: Tensor, shift: Optional[Tensor], count: Optional[Tensor] = None,
-                  kernels: bool = False, rows: Optional[tuple] = None) -> Tensor:
+                  kernels: bool = False, rows: Optional[tuple] = None, keep_dtype: bool = False) -> Tensor:
     """``pos[k] - pos[i]`` plus the image shift of the plan's pairs. The gathers
     are :func:`_take`, whose backward adds atomically: the advanced indexing of
     :func:`pair_vectors` sorts the indices of every pair in its backward. With
@@ -1190,11 +1227,12 @@ def _plan_vectors(data: AtomicGraph, i: Tensor, k: Tensor, shift: Optional[Tenso
     the vectors cost one launch (a cell that carries a gradient receives one
     product of the shifts with the vectors' gradient); given the plan's compressed ``rows``, its
     backward sums each atom's row instead (no atomic adds). Otherwise a single
-    cell enters as one product rather than a copy per pair."""
+    cell enters as one product rather than a copy per pair. ``keep_dtype`` sums
+    the kernel's cell gradient in the dtype of the vectors instead of float64."""
     pos = data.pos
     if kernels and (shift is None or data.cell.shape[0] == 1):
         cell = None if shift is None else data.cell[0].to(pos.dtype)
-        return _kernels().PairDifference.apply(pos, i, k, count, shift, cell, data.model_dtype, rows)
+        return _kernels().PairDifference.apply(pos, i, k, count, shift, cell, data.model_dtype, rows, keep_dtype)
     vec = _kernels().PairDifference.apply(pos, i, k, count) if kernels else _take(pos, k) - _take(pos, i)
     if shift is not None:
         cell = data.cell.to(vec.dtype)
@@ -1326,7 +1364,8 @@ class StepPlan:
 
     def checks(self, pos: Tensor, last: Tensor, steps: int = 1) -> Tensor:
         """:meth:`outdated` and :meth:`due` of ``pos`` with the solves' convergence and needed
-        iterations, as one float64 tensor ``[outdated, due, converged, *needed]``, and ``last`` set to
+        iterations, as one tensor ``[outdated, due, converged, *needed]`` in the dtype of ``needed``
+        (float64; float32 on the plan of a pure float32 model), and ``last`` set to
         ``pos`` after: one kernel on a GPU, so a recorded CUDA graph ends a step with one launch
         and its caller reads everything at once.
 
@@ -1342,13 +1381,14 @@ class StepPlan:
         Returns
         -------
         Tensor
-            ``(3 + len(needed),)``, float64.
+            ``(3 + len(needed),)``, in the dtype of ``needed``.
         """
+        wide = self.needed.dtype
         if pos.is_cuda and _kernels_supported(pos.device, torch.float64) and last.is_contiguous():
             return _kernels().plan_checks(pos, self.reference, last, self.converged, self.needed, self.skin, steps)
         out = torch.cat([torch.stack([self.outdated(pos), self.due(pos, last, steps),
-                                      self.converged.reshape(())]).to(torch.float64),
-                         self.needed.reshape(-1).to(torch.float64)])
+                                      self.converged.reshape(())]).to(wide),
+                         self.needed.reshape(-1)])
         last.copy_(pos.detach())
         return out
 
@@ -1458,12 +1498,13 @@ class _Images:
 
 @fusable
 def _direct_outputs(rows: Tensor, e_ref: Tensor, strain: Tensor, grad: Tensor, cell: Tensor,
-                    pbc: Optional[Tensor]) -> tuple:
+                    pbc: Optional[Tensor], keep_dtype: bool = False) -> tuple:
     """What an inner step formed directly returns (one compiled block on the fused path): the per-atom
-    energy, the totals of the terms ``(9, 1)`` in float64, the energy, the forces and the stress from the
+    energy, the totals of the terms ``(9, 1)`` in float64 (in the dtype of ``rows`` with ``keep_dtype``),
+    the energy, the forces and the stress from the
     sum ``strain`` ``(3, 3)`` of every bonded vector times its gradient."""
     stacked = torch.cat([rows, e_ref.reshape(1, -1)])
-    totals = stacked.to(torch.float64).sum(1, keepdim=True)
+    totals = stacked.to(stacked.dtype if keep_dtype else torch.float64).sum(1, keepdim=True)
     volume = cell_volume(cell.reshape(-1, 3, 3))
     periodic = volume > 1e-8
     if pbc is not None:
@@ -2183,7 +2224,10 @@ class Amoeba(InteratomicPotential):
     polar_eps : float, optional
         Convergence of the iterative induced-dipole solve, the rms change
         per iteration in Debye (``1e-8``). The adjoint solve of the forces
-        converges the dipoles of the polar field to the same tolerance.
+        converges the dipoles of the polar field to the same tolerance. A
+        float32 model with ``pure_float32`` solves to ``1e-6`` Debye when
+        ``polar_eps`` is tighter: its solve runs in float32 throughout, where
+        a tighter tolerance only adds iterations.
     preconditioner : str, optional
         Preconditioner of the iterative solve: ``"diagonal"`` (default,
         the polarizabilities), ``"block"`` (the exact inverse of every
@@ -2217,13 +2261,6 @@ class Amoeba(InteratomicPotential):
         zero at zero while they train, by default ``True``. The quadrupoles
         stay symmetric and traceless in any case, and ``export_library``
         writes the multipoles the model uses.
-    mixed_precision : bool, optional
-        How the fast implementation evaluates the radial ladders of the pair
-        terms in a float32 model: ``False`` (default) in float64, cast
-        afterwards, at the round-off of the float32 reference; ``True`` in
-        float32 throughout, as Tinker9's mixed precision does, faster, with
-        the energies at the float32 round-off and the forces up to one digit
-        off. No effect on a float64 model.
     use_fast : bool or str, optional
         The fast path: ``False`` runs the reference implementation, the
         eager composition of the equations (any device, second derivatives);
@@ -2246,13 +2283,15 @@ class Amoeba(InteratomicPotential):
         of the device and the mode (evaluation or training) and the reference
         otherwise.
     mixed_precision : bool, optional
-        How the fast implementation of HIPPO evaluates the radial ladders of
-        the pair terms in a float32 model: ``False`` (default) in float64,
-        cast afterwards, which keeps the float32 numbers at the round-off of
-        the float32 reference; ``True`` in float32 throughout, as Tinker9's
-        mixed precision does, which is faster, with the energies at the
-        float32 round-off and the forces up to one digit off. No effect on a
-        float64 model or on AMOEBA.
+        HIPPO only: how its fast implementation evaluates the radial ladders
+        of the pair terms in a float32 model. ``False`` (default) evaluates
+        them in float64 and casts, which keeps the float32 numbers at the
+        round-off of the float32 reference; ``True`` evaluates them in
+        float32, as Tinker9's mixed precision does, which is faster, with the
+        energies at the float32 round-off and the forces up to one digit off.
+        The pair distances and the per-atom sums keep their float64 steps.
+        No effect on a float64 model. AMOEBA has no such option and raises
+        an error for ``True``.
 
     Notes
     -----
@@ -2267,6 +2306,8 @@ class Amoeba(InteratomicPotential):
     """
 
     nonbonded = "amoeba"
+    #: Whether the fast pair kernels read ``mixed_precision`` (HIPPO's only).
+    supports_mixed_precision = False
 
     def __init__(self, ffield, topology: Union[MolecularTopology, str, Path], *,
                  cutoff: float = 10.0,
@@ -2330,6 +2371,8 @@ class Amoeba(InteratomicPotential):
         self.solver = solver
         self.max_iter = int(max_iter)
         self.set_use_fast(use_fast)
+        if mixed_precision and not self.supports_mixed_precision:
+            raise ValueError(f"mixed_precision is a HIPPO option; {type(self).__name__} has none")
         self.mixed_precision = bool(mixed_precision)
         self.predictor: Optional[DipolePredictor] = None
         self.set_dipole_predictor(predictor, predictor_history)
@@ -3000,7 +3043,7 @@ class Amoeba(InteratomicPotential):
                     # kernel (its backward a kernel scatter, not a gather's index_add over every edge)
                     i, k = src[sel], dst[sel]
                     shift = None if data.cell is None else _take(data.cell_shifts, sel).to(data.pos.dtype)
-                    r = _plan_vectors(data, i, k, shift, kernels=True)
+                    r = _plan_vectors(data, i, k, shift, kernels=True, keep_dtype=self.pure_float32)
                     return i, k, r, self._pair_scales(data, i, k, r), torch.sqrt((r * r).sum(1) + TINY)
             i, k, r, scales = self._select_pairs(data, src, dst, data.edge_vectors())
             return i, k, r, scales, torch.sqrt((r * r).sum(1) + TINY)
@@ -3009,7 +3052,7 @@ class Amoeba(InteratomicPotential):
         i, k, shift = plan.pairs
         kernels = (bool(self.use_fast) and not self.training
                    and _kernels_supported(data.pos.device, data.pos.dtype))
-        r = _plan_vectors(data, i, k, shift, plan.count, kernels, plan.rows if kernels else None)
+        r = _plan_vectors(data, i, k, shift, plan.count, kernels, plan.rows if kernels else None, self.pure_float32)
         plan.select = None
         if self._pair_kernels_active(r) and (self.nonbonded == "hippo" or not self.ff.has_exchpol):
             # nothing differentiates the distances on the pair kernels (AMOEBA's exchange polarization
@@ -3319,7 +3362,7 @@ class Amoeba(InteratomicPotential):
         energy = self.aggregate_energy(node_energy, data)
         # every term's totals in one scatter, outside the compiled block (whose reduction over the atoms of a
         # few rows the compiler spreads over a few programs)
-        totals = structure_sums(stacked, data.batch, B)
+        totals = structure_sums(stacked, data.batch, B, keep_dtype=self.pure_float32)
 
         if self.keep_intermediates:
             self.intermediates = dict(bond_r=br, e_bond=e_bond, angle_theta=theta, e_angle=e_angle,
@@ -3358,7 +3401,7 @@ class Amoeba(InteratomicPotential):
                 keys = tuple(out_terms)
                 stacked = torch.stack([v.to(dtype) for v in out_terms.values()])
         node_energy = stacked.sum(0)
-        totals = structure_sums(stacked, data.batch, B)
+        totals = structure_sums(stacked, data.batch, B, keep_dtype=self.pure_float32)
         result = {"node_energy": node_energy, "energy": self.aggregate_energy(node_energy, data)}
         for t, k in enumerate(keys):
             result[k] = totals[t]
@@ -3424,7 +3467,7 @@ class Amoeba(InteratomicPotential):
             # the reference energies of the plan's atoms, constant with them
             table.e_ref = self.atom_ref(data.atomic_numbers).reshape(-1).to(dtype).detach()
         node_energy, totals, energy, forces, stress = _direct_outputs(rows, table.e_ref, virial, grad, data.cell,
-                                                                      data.pbc)
+                                                                      data.pbc, self.pure_float32)
         out = {"node_energy": node_energy, "energy": energy, "forces": forces, "stress": stress}
         for t, key in enumerate(kv.TERMS + ("e_ref",)):
             out[key] = totals[t]
@@ -3567,7 +3610,7 @@ class Amoeba(InteratomicPotential):
                   **{f"angle_{k}": float(s[f"angle-{k}"]) for k in ("cubic", "quartic", "pentic", "sextic")},
                   **{f"opbend_{k}": float(s[f"opbend-{k}"]) for k in ("cubic", "quartic", "pentic", "sextic")},
                   "angle_bound": min(0.9999999999, 1.0 - 4.0 * eps), "opbend_bound": 1.0 - 1e-15}
-        scalars = torch.tensor([values[k] for k in kv.SCALARS], dtype=torch.float64, device=device)
+        scalars = torch.tensor([values[k] for k in kv.SCALARS], dtype=self._wide_dtype(dtype), device=device)
         table = kv.ValenceTable(N, kinds, scalars, self._inplane_any, str(s["opbendtype"]).upper().startswith("ALL"),
                                 ff.torsion_nmax, slots)
         table.pairs = (torch.cat([a for a, _ in pairs]), torch.cat([b for _, b in pairs]))
@@ -3916,8 +3959,21 @@ class Amoeba(InteratomicPotential):
             self.forward(data, plan)
         plan.recording = False
         plan.converged = torch.ones((), dtype=torch.bool, device=data.pos.device)
-        plan.needed = torch.zeros(len(SOLVE_PHASES), dtype=torch.float64, device=data.pos.device)
+        plan.needed = torch.zeros(len(SOLVE_PHASES), dtype=self._wide_dtype(data.model_dtype),
+                                  device=data.pos.device)
         return plan
+
+    def _wide_dtype(self, dtype: torch.dtype) -> torch.dtype:
+        """The dtype of the steps a ``dtype`` model keeps in float64 (sums, radial factors, solver
+        scalars): ``dtype`` itself when the model is pure float32."""
+        return dtype if self.pure_float32 else torch.float64
+
+    def _solve_tolerance(self, dtype: torch.dtype) -> float:
+        """``polar_eps``, or the float32 level :data:`PURE_FLOAT32_POLAR_EPS` when a pure float32 model
+        asks for a tighter solve in ``dtype`` float32."""
+        if self.pure_float32 and dtype == torch.float32:
+            return max(self.polar_eps, PURE_FLOAT32_POLAR_EPS)
+        return self.polar_eps
 
     def set_use_fast(self, use_fast: Union[bool, str]) -> "Amoeba":
         """Set when the fast implementation runs (see ``use_fast`` of the class).
@@ -4088,8 +4144,9 @@ class Amoeba(InteratomicPotential):
                 pos = ew["pos"] if ew is not None else data.pos.to(dtype)
                 cell = (ew["cells"] if ew is not None
                         else torch.zeros(B, 3, 3, dtype=dtype, device=R.device))
-                op = _MutualField(i_, k_, N, polar, ew, self.polar_eps, self.max_iter, pos, cell)
+                op = _MutualField(i_, k_, N, polar, ew, self._solve_tolerance(dtype), self.max_iter, pos, cell)
                 op.kernels = kernels
+                op.keep_dtype = self.pure_float32
                 op.count = None if plan is None else plan.count
                 if plan is not None and plan.select is not None:
                     op.select = (plan.select[1], plan.select[0])
@@ -4600,11 +4657,12 @@ class Amoeba(InteratomicPotential):
                  2 if erule == "HHG" else (1 if erule.startswith("ARITH") else 0))
         window = (tap, cut) if modes[0] else (0.0, 0.0)
         rc = 0.0 if ew is None else float(ew["rc"])
-        key = (float(alpha_e), float(alpha_p), window, rc, str(device))
+        wide = self._wide_dtype(r_vec.dtype)
+        key = (float(alpha_e), float(alpha_p), window, rc, str(device), wide)
         tables = self.__dict__.setdefault("_kernel_scalars", {})
         if key not in tables:
             tables[key] = km.amoeba_scalar_table(COULOMB, alpha_e, alpha_p, window, rc, float(s["delta-halgren"]),
-                                                 float(s["gamma-halgren"]), TINY, device)
+                                                 float(s["gamma-halgren"]), TINY, device, wide)
         select, count = None, None if plan is None else plan.count
         if plan is not None and plan.select is not None:
             select, count = plan.select
@@ -4731,6 +4789,7 @@ class Hippo(Amoeba):
 
     nonbonded = "hippo"
     default_library = "hippo-water-2021"
+    supports_mixed_precision = True
 
     @region("hippo.nonbonded")
     def _nonbonded(self, data, i_, k_, r_vec, R, scales, q, d, Q, cls_idx, typ_idx, B, N, ew, img=None,
@@ -4759,7 +4818,7 @@ class Hippo(Amoeba):
         pb = block(R, r_vec, scales, q_i, q_k, d_i, d_k, Q_i, Q_k, i_, k_, N, params,
                               None if ew is None else ew["keep"], None if ew is None else ew["alpha_e"],
                               None if ew is None else ew["alpha_p"], None if ew is None else ew["alpha_d"],
-                              None if ew is None else ew["keep_d"], switches, polar)
+                              None if ew is None else ew["keep_d"], switches, polar, self.pure_float32)
         e_mp, e_rep, e_disp, e_ct = pb["e_mp"], pb["e_rep"], pb["e_disp"], pb["e_ct"]
         e_node, e_dnode = pb["e_mp_node"], pb["e_disp_node"]
         if ew is not None:
@@ -4837,10 +4896,12 @@ class Hippo(Amoeba):
         # the scalar table is made once per set of values (no host-to-device copy per step, which
         # would block the capture of a CUDA graph)
         rcs = (0.0, 0.0) if ew is None else (float(ew["rc"]), float(ew["rc_d"]))
-        key = (float(alpha_e), float(alpha_p), float(alpha_d), tuple(sorted(windows.items())), rcs, str(device))
+        wide = self._wide_dtype(r_vec.dtype)
+        key = (float(alpha_e), float(alpha_p), float(alpha_d), tuple(sorted(windows.items())), rcs, str(device), wide)
         tables = self.__dict__.setdefault("_kernel_scalars", {})
         if key not in tables:
-            tables[key] = km.scalar_table(COULOMB, alpha_e, alpha_p, alpha_d, windows, self.cutoff, device, rcs)
+            tables[key] = km.scalar_table(COULOMB, alpha_e, alpha_p, alpha_d, windows, self.cutoff, device, rcs,
+                                          wide)
         scalars = tables[key]
         polar = self.polarization != "none"
         expol = polar and bool(self.ff.has_exchpol)
@@ -5035,10 +5096,10 @@ class DipolePredictor:
         if self._buffer is None:
             # zeros: the rows beyond the stored sets meet zero weights
             self._buffer = mu.new_zeros((self.history + 1,) + tuple(mu.shape))
-            table = torch.zeros(self.history, self.history, dtype=torch.float64)
+            table = torch.zeros(self.history, self.history, dtype=mu.dtype)
             for m in range(1, self.history + 1):
-                table[m - 1, :m] = torch.tensor(self.coefficients(self.kind, m), dtype=torch.float64)
-            self._weights = table.to(device=mu.device, dtype=mu.dtype)
+                table[m - 1, :m] = torch.tensor(self.coefficients(self.kind, m), dtype=mu.dtype)
+            self._weights = table.to(mu.device)
         self.pushed = True
         self._buffer.copy_(torch.cat([mu[None], self._buffer[:-1]]))
         self._grew = self._count < self.history
@@ -5259,6 +5320,8 @@ class _MutualField:
         self.polar_dipoles: Optional[Tensor] = None
         self.polar = polar
         self.tol, self.max_iter = tol, max_iter
+        # the solve's scalars and counters in the dtype of the dipoles instead of float64 (a pure float32 model)
+        self.keep_dtype = False
         # the Coulomb constant of the polarization energy -C/2 mu . E (the adjoint shortcut and tolerance)
         self.coulomb = COULOMB
         self.ew = ew
@@ -5422,7 +5485,8 @@ def _diagonal_inverse(alpha: Tensor, expol: Optional[Tensor], mask: Tensor):
 def _pcg(rhs: Tensor, alpha: Tensor, field_of, polar: Tensor, tol: float, max_iter: int,
          x0: Optional[Tensor] = None, precond=None, n_polar: Optional[int] = None,
          fixed: Optional[int] = None, expol: Optional[Tensor] = None,
-         kernels: bool = False) -> tuple[Tensor, int, Tensor, Optional[Tensor], Optional[Tensor]]:
+         kernels: bool = False, keep_dtype: bool = False
+         ) -> tuple[Tensor, int, Tensor, Optional[Tensor], Optional[Tensor]]:
     """Preconditioned conjugate gradients for ``(1/alpha - T) mu = rhs`` on the
     polarizable atoms (``((I + K)/alpha - T) mu = rhs`` with the
     exchange-polarization tensors ``expol``), converged when the rms change of
@@ -5446,7 +5510,8 @@ def _pcg(rhs: Tensor, alpha: Tensor, field_of, polar: Tensor, tol: float, max_it
     from the device: once converged, the iterate stops changing, so with
     enough iterations it returns the dipoles of the tested solve. The
     iterations it needed are the tested solve's count, or one more than the
-    length when it did not converge.
+    length when it did not converge. ``keep_dtype`` keeps the scalars of the
+    iterations and that count in the dtype of the dipoles instead of float64.
     """
     mask = polar[:, None].to(rhs.dtype)
     n_polar = max(int(polar.sum()), 1) if n_polar is None else n_polar
@@ -5460,7 +5525,7 @@ def _pcg(rhs: Tensor, alpha: Tensor, field_of, polar: Tensor, tol: float, max_it
                                                                  None if xg is None else field_of(xg), expol,
                                                                  blocks)
         x, iterations, converged, needed = _pcg_kernels(x, r, z, p, rz, field_of, inv_alpha, expol, flat, diag,
-                                                        blocks, tol, max_iter, n_polar, fixed)
+                                                        blocks, tol, max_iter, n_polar, fixed, keep_dtype)
         return x, iterations, used, converged, needed
     inv_alpha = torch.where(polar, 1.0 / alpha.clamp_min(1e-30), torch.zeros_like(alpha))[:, None]
     diagonal = _diagonal_inverse(alpha, expol, mask)
@@ -5484,7 +5549,8 @@ def _pcg(rhs: Tensor, alpha: Tensor, field_of, polar: Tensor, tol: float, max_it
     p = z
     rz = (r * z).sum()
     if fixed is not None:
-        x, iterations, converged, needed = _pcg_fixed(x, r, z, p, rz, apply, precond, tol, n_polar, fixed)
+        x, iterations, converged, needed = _pcg_fixed(x, r, z, p, rz, apply, precond, tol, n_polar, fixed,
+                                                      keep_dtype)
         return x, iterations, used, converged, needed
     iterations = 0
     for _ in range(max_iter):
@@ -5543,14 +5609,14 @@ def _pcg_start(rhs: Tensor, polar: Tensor, alpha: Tensor, xg: Optional[Tensor], 
 
 
 def _pcg_kernels(x, r, z, p, rz, field_of, inv_alpha, expol, mask, diag, blocks, tol: float, max_iter: int,
-                 n_polar: int, fixed: Optional[int]):
+                 n_polar: int, fixed: Optional[int], keep_dtype: bool = False):
     """The iterations of :func:`_pcg` on the kernels: the vectors are updated in place and the
     scalars of an iteration alternate between two device buffers, so a solve of fixed length
     reads nothing from the device; the convergence test of a free solve reads its two numbers.
     Returns the dipoles, the iterations and, for a fixed length, whether the solve converged and
     the iterations it needed (on the device)."""
     km = _kernels()
-    scal = km.pcg_scalars(rz)
+    scal = km.pcg_scalars(rz, keep_dtype)
     bound = (tol / _DEBYE) ** 2 * n_polar if fixed is not None else -1.0
     k = 0
     iterations = 0
@@ -5572,7 +5638,7 @@ def _pcg_kernels(x, r, z, p, rz, field_of, inv_alpha, expol, mask, diag, blocks,
     return x, iterations, scal[k, 4] != 0.0, scal[k, 5] + 1.0
 
 
-def _pcg_fixed(x, r, z, p, rz, apply, precond, tol: float, n_polar: int, length: int):
+def _pcg_fixed(x, r, z, p, rz, apply, precond, tol: float, n_polar: int, length: int, keep_dtype: bool = False):
     """The iterations of :func:`_pcg` for a solve of fixed length: every update
     is taken while the solve has not converged, the test on the device. Returns
     the dipoles, the length, whether the solve converged and the iterations it
@@ -5580,7 +5646,7 @@ def _pcg_fixed(x, r, z, p, rz, apply, precond, tol: float, n_polar: int, length:
     # the convergence test of _pcg, squared: rms change per atom below tol Debye
     bound = (tol / _DEBYE) ** 2 * n_polar
     done = torch.zeros((), dtype=torch.bool, device=x.device)
-    taken = torch.zeros((), dtype=torch.float64, device=x.device)
+    taken = torch.zeros((), dtype=x.dtype if keep_dtype else torch.float64, device=x.device)
     for _ in range(length):
         ap = apply(p)
         denom = (p * ap).sum()
@@ -5637,12 +5703,12 @@ class _ImplicitInduction(torch.autograd.Function):
                 both, iterations, used, converged, needed = _pcg(
                     torch.cat([rhs, op.paired_rhs]), torch.cat([alpha, alpha]), field_of,
                     torch.cat([op.polar, op.polar]), tol, op.max_iter, x0, None, op.n_polar, fixed,
-                    None if ex is None else torch.cat([ex, ex]), kernels=op.kernels)
+                    None if ex is None else torch.cat([ex, ex]), kernels=op.kernels, keep_dtype=op.keep_dtype)
                 mu, op.polar_dipoles = both[:n], both[n:]
             else:
                 mu, iterations, used, converged, needed = _pcg(rhs, alpha, field_of, op.polar, tol, op.max_iter,
                                                                op.guess, op.precond, op.n_polar, fixed, ex,
-                                                               kernels=op.kernels)
+                                                               kernels=op.kernels, keep_dtype=op.keep_dtype)
             if converged is not None and op.converged is not None:
                 op.converged.logical_and_(converged)
             if needed is not None and op.needed is not None and op.phase in SOLVE_PHASES:
