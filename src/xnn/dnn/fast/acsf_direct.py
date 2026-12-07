@@ -268,8 +268,8 @@ def _triplet_rows(order: Tensor, offsets: Tensor, pair_start: Tensor, pair_end: 
     p = torch.arange(total, device=order.device)
     center = torch.bucketize(p, pair_end, right=True)
     local = p - pair_start[center]
-    b = torch.floor((1.0 + torch.sqrt(1.0 + 8.0 * local.to(torch.float64))) * 0.5).to(torch.long)
-    # exact integer b despite rounding: b (b - 1) / 2 <= local < b (b + 1) / 2
+    b = torch.floor((1.0 + torch.sqrt(1.0 + 8.0 * local.to(vec.dtype))) * 0.5).to(torch.long)
+    # exact integer b despite rounding (in float32 too): b (b - 1) / 2 <= local < b (b + 1) / 2
     b = b - (b * (b - 1) // 2 > local).to(torch.long)
     b = b + ((b + 1) * b // 2 <= local).to(torch.long)
     a = local - b * (b - 1) // 2

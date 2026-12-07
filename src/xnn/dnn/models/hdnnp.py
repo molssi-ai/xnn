@@ -266,6 +266,8 @@ class HDNNP(DescriptorPotential):
         self.hardness_raw = None
         self.hardness = hardness
         self.constrain_charges = bool(constrain_charges)
+        # an instance attribute: the exported (scripted) evaluation reads it
+        self.pure_float32 = False
         self.screening = None
         # the screening as typed attributes, and placeholders of the 3G / 4G tensors (not saved),
         # so that one TorchScript core serves every generation
@@ -345,6 +347,9 @@ class HDNNP(DescriptorPotential):
         """The charges of a 3G or 4G model, with the network outputs that set them.
 
         ``matrices`` are the :meth:`coulomb_matrices` of ``data`` (computed when not given).
+        The 4G charge equilibration is a direct LU solve (no convergence threshold): a float32
+        model refines it once with float64 residuals, or not at all with ``pure_float32``,
+        which leaves a relative residual near the float32 rounding of 1.2e-7.
         """
         z = data.atomic_numbers
         total = (data.total_charge.to(desc.dtype) if data.total_charge is not None
@@ -368,7 +373,7 @@ class HDNNP(DescriptorPotential):
         if matrices is None:
             matrices = self.coulomb_matrices(data, desc.dtype)
         for b, (idx, amat) in enumerate(matrices):
-            qb, mub = solve_charges(chi[idx], hard[idx], amat, total[b])
+            qb, mub = solve_charges(chi[idx], hard[idx], amat, total[b], None, self.pure_float32)
             q = q.index_put((idx,), qb)
             mu = mu.index_put((torch.tensor([b], device=mu.device),), mub)
         out.update(charges=q, electronegativities=chi, hardness=hard, chemical_potential=mu)
@@ -472,7 +477,8 @@ class HDNNP(DescriptorPotential):
                     else:
                         hard = torch.ones_like(chi)
                     hard = self.hardness_scale.to(dtype) * hard
-                    q = solve_charges(chi, hard, amat, desc.new_full((1,), total_charge))[0]
+                    q = solve_charges(chi, hard, amat, desc.new_full((1,), total_charge), None,
+                                      self.pure_float32)[0]
                     if self.charge_neuron:
                         extra = ((q - self.charge_input_shift.to(dtype)[z])
                                  * self.charge_input_factor.to(dtype)[z]).unsqueeze(-1)
