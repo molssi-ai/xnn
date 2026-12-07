@@ -17,6 +17,7 @@ the linear response of the self-consistent equations.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -31,6 +32,20 @@ from xnn.common.models import InteratomicPotential
 #: cycle reads ``ao_shell``, ``ao_atom``, ``ao_struct``, ``ao_index``, ``n_ao``, ``nb``, ``shell_atom``,
 #: ``shell_struct``, ``shell_struct_t`` and ``shell_l``.
 Basis = Any
+
+
+def _host_graph(data: AtomicGraph, dtype: torch.dtype) -> AtomicGraph:
+    """``data`` on the CPU; for a model that computes in float32 its floating fields move as float32 (a float64
+    charge or cell then never makes a float64 tensor)."""
+    if dtype != torch.float32:
+        return data.to("cpu")
+    kwargs = {}
+    for f in dataclasses.fields(data):
+        v = getattr(data, f.name)
+        if isinstance(v, Tensor):
+            v = v.to("cpu", torch.float32) if v.is_floating_point() else v.to("cpu")
+        kwargs[f.name] = v
+    return AtomicGraph(**kwargs)
 
 
 class TightBinding(InteratomicPotential):
@@ -57,8 +72,12 @@ class TightBinding(InteratomicPotential):
     long_cycle = 100
     #: Electronic temperature (K) of the warm start of a cycle that did not converge.
     warm_temperature = 3000.0
-    #: Relative residual that ends the linear solve of the density response in training.
+    #: Relative residual that ends the linear solve of the density response in training (in float32 at least
+    #: :data:`FLOAT32_RESPONSE_TOLERANCE`).
     response_tolerance = 1e-10
+    #: Smallest convergence threshold of the cycle (:meth:`_scc_threshold`) of a float32 model with
+    #: ``pure_float32``: a few times the round-off of the float32 charges and moments.
+    float32_scc_threshold = 5e-6
     #: Orbitals with occupations below this are left out of the density matrix.
     occupation_neglect = 1e-20
     #: Level (hartree) of the padding orbitals of a batch.
@@ -72,6 +91,22 @@ class TightBinding(InteratomicPotential):
     trainable: Tuple[str, ...] = ()
     scc_terms: Tuple[str, ...] = ()
     reported_terms: Tuple[str, ...] = ()
+
+    @property
+    def computes_in_float64(self) -> bool:
+        """Whether the model computes in float64 whatever its dtype (see
+        :func:`~xnn.common.models.outputs.dtype_source`): always, but for a float32 model with ``pure_float32``."""
+        return self.work_dtype() == torch.float64
+
+    def work_dtype(self, like: torch.dtype = torch.float32) -> torch.dtype:
+        """The dtype the model computes in: float64, or float32 for a float32 model with ``pure_float32`` (a
+        model without floating tensors then takes ``like``, the dtype of the positions)."""
+        if not self.pure_float32:
+            return torch.float64
+        for t in itertools.chain(self.parameters(), self.buffers()):
+            if t.is_floating_point():
+                return torch.float32 if t.dtype == torch.float32 else torch.float64
+        return torch.float32 if like == torch.float32 else torch.float64
 
     def _make_basis(self, z: List[int], batch: List[int], n_struct: int, dtype, device) -> Basis:
         """The shells and atomic orbitals of a batch."""
@@ -203,10 +238,10 @@ class TightBinding(InteratomicPotential):
         density_pos = self.__dict__.get("_density_positions") if torch.is_grad_enabled() else None
         if density_pos is None and self._on_host(data):
             twin = self._host_model()
-            out = twin(data.to("cpu"))
+            out = twin(_host_graph(data, self.work_dtype(data.pos.dtype)))
             self.last_scf = twin.last_scf
             return {k: (v.to(data.pos.device) if isinstance(v, Tensor) else v) for k, v in out.items()}
-        dtype = torch.float64
+        dtype = self.work_dtype(data.pos.dtype)
         device = data.pos.device
         pos = data.pos.to(dtype) / self.bohr
         z = data.atomic_numbers.long()
@@ -405,7 +440,8 @@ class TightBinding(InteratomicPotential):
     def reference_density(self, basis: Basis, n0: Tensor, S: Tensor) -> Tensor:
         """The density matrices of the neutral reference atoms (diagonal; the shell occupations spread over the
         shell's orbitals), ``(B, nb, nb)``."""
-        per = n0.index_select(0, basis.ao_shell) / (2.0 * basis.shell_l_t.index_select(0, basis.ao_shell) + 1.0)
+        width = (2 * basis.shell_l_t.index_select(0, basis.ao_shell) + 1).to(n0.dtype)
+        per = n0.index_select(0, basis.ao_shell) / width
         diag = S.new_zeros(S.shape[0], S.shape[-1])
         diag[basis.ao_struct, basis.ao_index] = per
         return torch.diag_embed(diag)
@@ -587,6 +623,10 @@ class TightBinding(InteratomicPotential):
             x2 = x1 + M @ (density(x1)[3] - x1)
             return density(x2)[:3]
 
+        tolerance = self.response_tolerance
+        if x_out.dtype == torch.float32:
+            tolerance = max(tolerance, FLOAT32_RESPONSE_TOLERANCE)
+
         def adjoint(v: Tensor) -> Tensor:
             scale = float(v.detach().abs().max())
             if scale == 0.0:
@@ -595,7 +635,7 @@ class TightBinding(InteratomicPotential):
             for _ in range(self.max_iter):
                 back = torch.autograd.grad(x_out, x_in, y, retain_graph=True, allow_unused=True)[0]
                 r = v - y if back is None else v + back - y
-                if float(r.abs().max()) <= self.response_tolerance * scale:
+                if float(r.abs().max()) <= tolerance * scale:
                     break
                 ys, rs = (ys + [y])[-self.history:], (rs + [r])[-self.history:]
                 y = _anderson(ys, rs, 1.0)
@@ -708,6 +748,8 @@ class TightBinding(InteratomicPotential):
             owner = torch.cat([owner, atom_struct.repeat_interleave(3), atom_struct.repeat_interleave(6)])
         count = torch.zeros(n_struct, dtype=dtype, device=device).index_add(0, owner, torch.ones_like(x))
         threshold = self._scc_threshold()
+        if dtype == torch.float32:
+            threshold = max(threshold, self.float32_scc_threshold)
         xs, rs = [], []
         converged = False
         result = None
@@ -755,7 +797,7 @@ class _Orthogonalizer:
     """The transformation ``T`` that turns ``F C = S C eps`` into a standard eigenproblem of
     ``T F T^T``: the inverse of the Cholesky factor of the overlap, ``S = L L^T``, or, where the
     factorization fails (a numerically singular overlap), ``T^T = U s^-1/2`` from the eigenvectors
-    and eigenvalues of ``S``."""
+    and eigenvalues of ``S`` (eigenvalues below :func:`_round_off_floor` are raised to it)."""
 
     def __init__(self, S: Tensor):
         L, info = torch.linalg.cholesky_ex(S)
@@ -763,7 +805,7 @@ class _Orthogonalizer:
         self.X: Optional[Tensor] = None
         if self.L is None:
             es, us = torch.linalg.eigh(S)
-            self.X = us * es.clamp_min(1e-14).rsqrt()[:, None, :]
+            self.X = us * es.clamp_min(_round_off_floor(S.dtype)).rsqrt()[:, None, :]
 
     def left(self, M: Tensor) -> Tensor:
         """``T M`` for ``M`` of shape ``(B, nb, nb)`` or ``(B, k, nb, nb)``."""
@@ -785,6 +827,12 @@ class _Orthogonalizer:
         return torch.linalg.solve_triangular(self.L.transpose(-1, -2), C, upper=True)
 
 
+def _round_off_floor(dtype: torch.dtype) -> float:
+    """The relative size below which a matrix element is round-off: ``1e-14`` in float64, ``5e-6`` in float32
+    (about 45 units in the last place of either)."""
+    return 5e-6 if dtype == torch.float32 else 1e-14
+
+
 def _stacked(M: Tensor) -> Tensor:
     """Integral matrices ``(B, n_ops, mu, nu)`` as ``(B, nu, mu, n_ops)``: the operators of an element
     side by side, the elements of a column in a row."""
@@ -792,16 +840,24 @@ def _stacked(M: Tensor) -> Tensor:
 
 
 def _anderson(xs: List[Tensor], rs: List[Tensor], beta: float) -> Tensor:
-    """Anderson (Pulay) mixing of the iterates ``xs`` with residuals ``rs``."""
+    """Anderson (Pulay) mixing of the iterates ``xs`` with residuals ``rs``. The normal equations are
+    regularized at :func:`_round_off_floor`: in float64 relative to the largest residual, in float32 relative
+    to each residual (the equations scaled to a unit diagonal), where a term relative to the largest would hide
+    the newest residuals of a converging cycle."""
     m = len(xs)
     if m == 1:
         return xs[0] + beta * rs[0]
     R = torch.stack(rs)
     A = R @ R.T
-    A = A + torch.eye(m, dtype=A.dtype, device=A.device) * 1e-14 * A.diagonal().max()
-    ones = torch.ones(m, dtype=A.dtype, device=A.device)
+    eye = torch.eye(m, dtype=A.dtype, device=A.device)
+    scale = torch.ones(m, dtype=A.dtype, device=A.device)
+    if A.dtype == torch.float32:
+        scale = A.diagonal().clamp_min(torch.finfo(A.dtype).tiny).rsqrt()
+        A = A * scale[:, None] * scale[None, :] + eye * _round_off_floor(A.dtype)
+    else:
+        A = A + eye * _round_off_floor(A.dtype) * A.diagonal().max()
     try:
-        w = torch.linalg.solve(A, ones)
+        w = torch.linalg.solve(A, scale) * scale
     except RuntimeError:
         return xs[-1] + beta * rs[-1]
     c = w / w.sum()
@@ -859,7 +915,7 @@ def _fermi_channels(eps: Tensor, n_alpha: Tensor, n_beta: Tensor, kt: float, n_a
     valid = np.arange(nb)[None, :] < n_valid[:, None]
     nel = np.stack([n_alpha.detach().cpu().numpy(), n_beta.detach().cpu().numpy()], 1)       # (B, 2)
     if kt <= 0:
-        f = ((np.arange(nb)[None, None, :] < nel[:, :, None]) & valid[:, None, :]).astype(np.float64)
+        f = ((np.arange(nb)[None, None, :] < nel[:, :, None]) & valid[:, None, :]).astype(e_host.dtype)
         return (torch.as_tensor(f, dtype=eps.dtype, device=eps.device),
                 torch.zeros(eps.shape[0], 2, dtype=eps.dtype, device=eps.device))
     e = np.where(valid, e_host, np.inf)[:, None, :]
@@ -871,7 +927,9 @@ def _fermi_channels(eps: Tensor, n_alpha: Tensor, n_beta: Tensor, kt: float, n_a
     below = e_host[rows, top - 1]
     above = e_host[rows, np.minimum(top, n_valid[:, None] - 1)]
     mid = 0.5 * (below + above)
-    target = 4.0 * np.finfo(np.float64).eps * np.maximum(nel, 1.0)
+    # the electron count to four units of round-off of the levels' dtype
+    target = 4.0 * float(np.finfo(e_host.dtype).eps) * np.maximum(nel, 1.0)
+    least = 1e-300 if e_host.dtype == np.float64 else 1e-30
     for _ in range(200):
         f = 0.5 * (1.0 - np.tanh(0.5 * (e - mid[:, :, None]) / kt))
         res = f.sum(-1) - nel
@@ -882,7 +940,7 @@ def _fermi_channels(eps: Tensor, n_alpha: Tensor, n_beta: Tensor, kt: float, n_a
         hi = np.where(over, mid, hi)
         lo = np.where(over, lo, mid)
         slope = (f * (1.0 - f)).sum(-1) / kt
-        step = mid - res / np.maximum(slope, 1e-300)
+        step = mid - res / np.maximum(slope, least)
         inside = (step > lo) & (step < hi)
         new = np.where(inside, step, 0.5 * (lo + hi))
         if (done | (new == mid)).all():
@@ -896,13 +954,22 @@ def _fermi_channels(eps: Tensor, n_alpha: Tensor, n_beta: Tensor, kt: float, n_a
 
 #: Levels closer than this (hartree) take the derivative limits of the divided differences.
 _NEAR = 1e-8
+#: The same for float32 levels, whose differences below it are mostly round-off.
+_NEAR_FLOAT32 = 1e-4
+#: Smallest relative residual of the density-response solve of a float32 model with ``pure_float32``.
+FLOAT32_RESPONSE_TOLERANCE = 1e-5
+
+
+def _near(lam: Tensor) -> float:
+    """The distance below which two of the levels ``lam`` count as equal."""
+    return _NEAR_FLOAT32 if lam.dtype == torch.float32 else _NEAR
 
 
 def _divided1(lam: Tensor, v: Tensor, dv: Tensor) -> Tensor:
     """First divided differences ``[v_i, v_j]`` ``(B, n, n)`` of a function with values ``v`` and derivatives
     ``dv`` at the levels ``lam`` ``(B, n)`` (the mean derivative for close levels)."""
     d = lam[:, :, None] - lam[:, None, :]
-    near = d.abs() < _NEAR
+    near = d.abs() < _near(lam)
     return torch.where(near, 0.5 * (dv[:, :, None] + dv[:, None, :]),
                        (v[:, :, None] - v[:, None, :]) / torch.where(near, torch.ones_like(d), d))
 
@@ -913,7 +980,7 @@ def _divided2(lam: Tensor, v: Tensor, dv: Tensor, d2v: Tensor) -> Tensor:
     d1 = _divided1(lam, v, dv)
     dij = lam[:, :, None, None] - lam[:, None, None, :]
     dik = lam[:, :, None, None] - lam[:, None, :, None]
-    far_ij, far_ik = dij.abs() >= _NEAR, dik.abs() >= _NEAR
+    far_ij, far_ik = dij.abs() >= _near(lam), dik.abs() >= _near(lam)
     general = (d1[:, :, :, None] - d1[:, None, :, :]) / torch.where(far_ij, dij, torch.ones_like(dij))
     pair = (dv[:, :, None, None] - d1[:, :, :, None]) / torch.where(far_ik, dik, torch.ones_like(dik))
     triple = (d2v[:, :, None, None] + d2v[:, None, :, None] + d2v[:, None, None, :]) / 6.0
@@ -939,7 +1006,7 @@ def _spectral_gradient(eps: Tensor, U: Tensor, f: Tensor, level: Tensor, kt: flo
     A = None if gP is None else Ut @ _sym(gP) @ U
     B = None if gW is None else Ut @ _sym(gW) @ U
     gap = eps[:, :, None] - eps[:, None, :]
-    near = gap.abs() < _NEAR
+    near = gap.abs() < _near(eps)
     gap = torch.where(near, torch.ones_like(gap), gap)
 
     def quotient(a: Tensor, slope: Tensor) -> Tensor:

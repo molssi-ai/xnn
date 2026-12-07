@@ -7,7 +7,8 @@ the bond direction (:func:`~xnn.sqmnn.models.slater_koster.rotation_polynomials`
 transpose for a pair of different atoms, into the dense matrices. A second kernel per class reads the gradient of
 both matrices and gives the derivative in the pair's vector; a third differentiates that along given vectors (the
 tangent matrices and the Hessian-vector product), so that Hessians and force losses run on the kernels too. The
-rotation coefficients come from a float64 table, so the kernels hold no inexact literal.
+rotation coefficients come from a float64 table, so the kernels hold no inexact literal. The kernels compute in the
+dtype of their tensors; for float32 the interpolation sums the differences from one row, as the reference does.
 """
 # no postponed annotations: Triton's interpreter (TRITON_INTERPRET=1) recognizes the
 # tl.constexpr parameters of a kernel only from evaluated annotations
@@ -109,9 +110,10 @@ def _head(name: str, extra: str) -> List[str]:
     ]
 
 
-def _interpolation(which: str, cols: List[int], order: int) -> List[str]:
+def _interpolation(which: str, cols: List[int], order: int, centered: bool = False) -> List[str]:
     """Values ``<which><k>`` of the class's columns of one table, with their first (``d<which><k>``) and second
-    (``dd<which><k>``) derivatives in the distance up to ``order``."""
+    (``dd<which><k>``) derivatives in the distance up to ``order``. ``centered`` (float32 tables): the sums run
+    over the differences from the fourth row, as :func:`~xnn.sqmnn.models.dftb._interpolant`."""
     tid = "tab" if which == "H" else "tab + NTAB"
     lines = [
         f"    t_{which} = {tid}",
@@ -156,10 +158,16 @@ def _interpolation(which: str, cols: List[int], order: int) -> List[str]:
             lines.append(f"    dw{j}_{w} = (d{lp} * {rs} + {lp} * d{rs}) / {den}")
         if order >= 2:
             lines.append(f"    d2w{j}_{w} = (dd{lp} * {rs} + 2.0 * d{lp} * d{rs} + {lp} * dd{rs}) / {den}")
+    def summed(weight: str, k: int, col: int) -> str:
+        row = [f"tl.load(rows_ptr + (first_{which} + {j}) * C + {col}, mask=m, other=0.0)" for j in range(8)]
+        if centered:
+            return " + ".join(f"{weight}{j}_{which} * ({row[j]} - mid{k}_{which})" for j in range(8) if j != 3)
+        return " + ".join(f"{weight}{j}_{which} * {row[j]}" for j in range(8))
+
     for k, col in enumerate(cols):
-        acc = " + ".join(f"w{j}_{which} * tl.load(rows_ptr + (first_{which} + {j}) * C + {col}, mask=m, other=0.0)"
-                         for j in range(8))
-        lines.append(f"    in{k}_{which} = {acc}")
+        if centered:
+            lines.append(f"    mid{k}_{which} = tl.load(rows_ptr + (first_{which} + 3) * C + {col}, mask=m, other=0.0)")
+        lines.append(f"    in{k}_{which} = " + (f"mid{k}_{which} + " if centered else "") + summed("w", k, col))
         c = [f"tl.load(coef_ptr + (t_{which} * 6 + {q}) * C + {col}, mask=m, other=0.0)" for q in range(6)]
         lines.append(f"    c0_{k}_{which} = {c[0]}")
         lines.append(f"    c1_{k}_{which} = {c[1]}")
@@ -173,17 +181,13 @@ def _interpolation(which: str, cols: List[int], order: int) -> List[str]:
         lines.append(f"    {which}{k} = tl.where(r < r0_{which}, in{k}_{which}, tl.where(r < r0_{which} + 1.0, "
                      f"out{k}_{which}, 0.0))")
         if order >= 1:
-            dacc = " + ".join(f"dw{j}_{which} * tl.load(rows_ptr + (first_{which} + {j}) * C + {col}, mask=m, "
-                              f"other=0.0)" for j in range(8))
-            lines.append(f"    din{k}_{which} = ({dacc}) / g_{which}")
+            lines.append(f"    din{k}_{which} = ({summed('dw', k, col)}) / g_{which}")
             lines.append(f"    dout{k}_{which} = c1_{k}_{which} + {s} * (2.0 * c2_{k}_{which} + {s} * (3.0 * "
                          f"c3_{k}_{which} + {s} * (4.0 * c4_{k}_{which} + {s} * 5.0 * c5_{k}_{which})))")
             lines.append(f"    d{which}{k} = tl.where(r < r0_{which}, din{k}_{which}, tl.where(r < r0_{which} + 1.0, "
                          f"dout{k}_{which}, 0.0))")
         if order >= 2:
-            dacc = " + ".join(f"d2w{j}_{which} * tl.load(rows_ptr + (first_{which} + {j}) * C + {col}, mask=m, "
-                              f"other=0.0)" for j in range(8))
-            lines.append(f"    d2in{k}_{which} = ({dacc}) / (g_{which} * g_{which})")
+            lines.append(f"    d2in{k}_{which} = ({summed('d2w', k, col)}) / (g_{which} * g_{which})")
             lines.append(f"    d2out{k}_{which} = 2.0 * c2_{k}_{which} + {s} * (6.0 * c3_{k}_{which} + {s} * (12.0 * "
                          f"c4_{k}_{which} + {s} * 20.0 * c5_{k}_{which}))")
             lines.append(f"    dd{which}{k} = tl.where(r < r0_{which}, d2in{k}_{which}, tl.where(r < r0_{which} + 1.0, "
@@ -270,9 +274,10 @@ def _contracted(la: int, lb: int, which: str, gptr: str, sign: str) -> List[str]
     return lines
 
 
-def _values_source(name: str, la: int, lb: int, names: Sequence[str]) -> str:
+def _values_source(name: str, la: int, lb: int, names: Sequence[str], centered: bool = False) -> str:
     cols = _columns(la, lb, names)
-    lines = _head(name, "s_ptr, h_ptr") + _interpolation("H", cols, 0) + _interpolation("S", cols, 0)
+    lines = _head(name, "s_ptr, h_ptr") + _interpolation("H", cols, 0, centered)
+    lines += _interpolation("S", cols, 0, centered)
     lines += _monomials(la + lb, 0) + _coefficients(la, lb)
     sign = _sign(la, lb)
     for which, ptr in (("S", "s_ptr"), ("H", "h_ptr")):
@@ -302,10 +307,11 @@ def _table_lines(which: str, k: int, col: int, amount: str, slope: str = "") -> 
     return lines
 
 
-def _gradient_source(name: str, la: int, lb: int, names: Sequence[str], tables: bool = False) -> str:
+def _gradient_source(name: str, la: int, lb: int, names: Sequence[str], tables: bool = False,
+                     centered: bool = False) -> str:
     cols = _columns(la, lb, names)
     extra = "gs_ptr, gh_ptr, out_ptr" + (", tr_ptr, tc_ptr" if tables else "")
-    lines = _head(name, extra) + _interpolation("H", cols, 1) + _interpolation("S", cols, 1)
+    lines = _head(name, extra) + _interpolation("H", cols, 1, centered) + _interpolation("S", cols, 1, centered)
     lines += _monomials(la + lb, 1) + _coefficients(la, lb)
     sign = _sign(la, lb)
     lines += ["    fr = r * 0.0"] + [f"    w{c} = r * 0.0" for c in "xyz"]
@@ -329,14 +335,15 @@ def _gradient_source(name: str, la: int, lb: int, names: Sequence[str], tables: 
     return "\n".join(lines) + "\n"
 
 
-def _second_source(name: str, la: int, lb: int, names: Sequence[str], tables: bool = False) -> str:
+def _second_source(name: str, la: int, lb: int, names: Sequence[str], tables: bool = False,
+                   centered: bool = False) -> str:
     """The derivative of the gradient kernel along the vectors ``delta``: the tangent matrices (the derivative of
     both matrices along ``delta``, the gradient in ``gS`` and ``gH``) and the Hessian of the contracted matrices
     applied to ``delta``."""
     cols = _columns(la, lb, names)
     used = _used(la, lb)
     lines = _head(name, "gs_ptr, gh_ptr, dl_ptr, ts_ptr, th_ptr, out_ptr" + (", tr_ptr, tc_ptr" if tables else ""))
-    lines += _interpolation("H", cols, 2) + _interpolation("S", cols, 2) + _monomials(la + lb, 2)
+    lines += _interpolation("H", cols, 2, centered) + _interpolation("S", cols, 2, centered) + _monomials(la + lb, 2)
     lines += _coefficients(la, lb)
     lines += [
         "    dx = tl.load(dl_ptr + e * 3, mask=m, other=0.0)",
@@ -397,19 +404,19 @@ def _second_source(name: str, la: int, lb: int, names: Sequence[str], tables: bo
 
 
 _SOURCES = {"values": _values_source, "gradient": _gradient_source, "second": _second_source,
-            "gradient_tables": lambda *a: _gradient_source(*a, tables=True),
-            "second_tables": lambda *a: _second_source(*a, tables=True)}
+            "gradient_tables": lambda *a, **k: _gradient_source(*a, tables=True, **k),
+            "second_tables": lambda *a, **k: _second_source(*a, tables=True, **k)}
 
 
-def _kernel(kind: str, la: int, lb: int, names: Sequence[str]):
-    """The kernel of a class (generated once per process)."""
-    key = (kind, la, lb, len(names))
+def _kernel(kind: str, la: int, lb: int, names: Sequence[str], centered: bool = False):
+    """The kernel of a class (generated once per process); ``centered``: the float32 interpolation."""
+    key = (kind, la, lb, len(names), centered)
     fn = _KERNELS.get(key)
     if fn is None:
         import triton
         import triton.language as tl
-        name = f"_sk_{kind}_{la}{lb}_{len(names)}"
-        src = _SOURCES[kind](name, la, lb, names)
+        name = f"_sk_{kind}_{la}{lb}_{len(names)}" + ("_c" if centered else "")
+        src = _SOURCES[kind](name, la, lb, names, centered=centered)
         # Triton reads a kernel's source through inspect, which finds it in linecache
         filename = f"<xnn-dftb-{name}>"
         linecache.cache[filename] = (len(src), None, src.splitlines(True), filename)
@@ -421,7 +428,7 @@ def _kernel(kind: str, la: int, lb: int, names: Sequence[str]):
 
 
 def _launch(kind: str, la: int, lb: int, names: Sequence[str], tensors: tuple, n: int, ints: tuple) -> None:
-    kernel = _kernel(kind, la, lb, names)
+    kernel = _kernel(kind, la, lb, names, tensors[0].dtype == torch.float32)
     import triton
     block = BLOCK if tensors[0].is_cuda else 4                       # a CPU runs them in Triton's interpreter
     extra = {"num_warps": WARPS} if tensors[0].is_cuda else {}

@@ -48,6 +48,7 @@ from .bond_order import fock as bond_order_fock
 from .bond_order import index as bond_order_index
 from .bond_order import load as load_bond_order
 from .graphed import GraphedFunction, synchronizes
+from .scf_host import energy_round_off, gradient_tolerance
 
 PAD_ENERGY = 1.0e4   # diagonal of the padding orbitals (eV)
 # below this many pairs, all pairs form one group padded to the largest orbital count (fewer, larger operations),
@@ -718,11 +719,11 @@ class SCFLoop:
 
     def settle(self, on: bool, tol_density: float, tol_energy: float) -> None:
         """Whether structures that meet the tolerances stop from the next commit on (in place: graphs read it);
-        the orbital gradient's tolerance is ``1e4 tol_density`` (eV)."""
+        the orbital gradient's tolerance is that of :func:`~.scf_host.gradient_tolerance` (eV)."""
+        tol_gradient = gradient_tolerance(tol_density, self.tol.dtype == torch.float32)
         self.tol.copy_(torch.cat([torch.full([1], tol_density, dtype=self.tol.dtype, device=self.tol.device),
                                   torch.full([1], tol_energy, dtype=self.tol.dtype, device=self.tol.device),
-                                  torch.full([1], 1.0e4 * tol_density, dtype=self.tol.dtype,
-                                             device=self.tol.device)]))
+                                  torch.full([1], tol_gradient, dtype=self.tol.dtype, device=self.tol.device)]))
         self.settling.fill_(on)
 
     def fock_step(self) -> None:
@@ -741,7 +742,7 @@ class SCFLoop:
         else:
             self.Fx = self._put(self.Fx, torch.where(self.stuck[None, :, None, None], F, Fx))
         # changes within the round-off of the energy (16 units in its last place) count as none
-        de = (energy - self.e_old).abs() - 3.552713678800501e-15 * energy.abs()
+        de = (energy - self.e_old).abs() - energy_round_off(energy.dtype == torch.float32) * energy.abs()
         self.dE = self._put(self.dE, torch.where(self.active, de.clamp(min=0.0), torch.zeros_like(de)))
         self.e_old.copy_(energy)
 
@@ -1095,7 +1096,7 @@ def run_scf(layout: Layout, H: Tensor, W1: Tensor, W2: Union[Tensor, PackedPairs
             pseudo_diagonalization: Optional[float] = None, graph_cache: Optional[SCFGraphCache] = None,
             graph_key: tuple = (), orbitals: Optional[Tensor] = None,
             occupations: Optional[Tensor] = None, bond_order: Optional[BondOrder] = None,
-            schedule: Optional[Tuple[Tensor, Tensor]] = None) -> SCFResult:
+            schedule: Optional[Tuple[Tensor, Tensor]] = None, kernels: bool = True) -> SCFResult:
     """Solve the SCF equations of a batch (no gradient tracking).
 
     Parameters
@@ -1145,6 +1146,9 @@ def run_scf(layout: Layout, H: Tensor, W1: Tensor, W2: Union[Tensor, PackedPairs
     schedule : tuple of Tensor, optional
         Smearing per structure, ``(smearing (B,), smear_steps (B,))``, in place of ``smearing`` and
         ``smear_steps``: runs of several schedules in one batch.
+    kernels : bool, optional
+        Whether the C++ kernels (:mod:`~.scf_cpp`) may run the iterations (default). Their float32 form sums
+        in float64, so a ``pure_float32`` model turns them off.
 
     Returns
     -------
@@ -1172,7 +1176,7 @@ def run_scf(layout: Layout, H: Tensor, W1: Tensor, W2: Union[Tensor, PackedPairs
             return scf_solve(layout, H, W1p, W2p, n_alpha, n_beta, unrestricted, guess, max_iter, tol_density,
                              tol_energy, diis_size, smearing, smear_steps, spin_guess, pseudo_diagonalization,
                              _pseudo_min_basis(H), orbitals, occupations, bond_order,
-                             STALL_PATIENCE, LEVEL_SHIFT, schedule)
+                             STALL_PATIENCE, LEVEL_SHIFT, schedule, kernels)
         loop = graphs.load(H, W1p, W2p, P, orbitals, occupations, layout, n_occ, bond_order)
         loop.schedule = None
         if schedule is not None:
@@ -1189,11 +1193,11 @@ def scf_solve(layout: Layout, H: Tensor, W1: Dict[str, Tensor], W2: PackedPairs,
               pseudo_diagonalization: float, min_basis: int, orbitals: Optional[Tensor] = None,
               occupations: Optional[Tensor] = None, bond_order: Optional[BondOrder] = None,
               patience: int = 40, shift: float = 1.0,
-              schedule: Optional[Tuple[Tensor, Tensor]] = None) -> SCFResult:
+              schedule: Optional[Tuple[Tensor, Tensor]] = None, kernels: bool = True) -> SCFResult:
     """:func:`run_scf` on packed integrals without graphs (detached inputs); pseudo-diagonalization from
     ``min_basis`` basis functions on, rotating the given ``orbitals`` (with their ``occupations``) from the
     first iteration where it is on and nothing is smeared; ``patience`` and ``shift`` as in :func:`solve_scf`
-    (defaults :data:`STALL_PATIENCE`, :data:`LEVEL_SHIFT`)."""
+    (defaults :data:`STALL_PATIENCE`, :data:`LEVEL_SHIFT`); ``kernels`` as in :func:`run_scf`."""
     P, n_occ, weight, filled, blocks = scf_start(guess, n_alpha, n_beta, unrestricted, spin_guess)
     filled, blocks = _fixed_shapes(layout, H, filled, blocks)
     rotate = pseudo_diagonalization if H.shape[-1] >= min_basis else 0.0
@@ -1203,7 +1207,7 @@ def scf_solve(layout: Layout, H: Tensor, W1: Dict[str, Tensor], W2: PackedPairs,
         if schedule is None and orbitals is None and scf_host.fits(H):
             # small arrays on the CPU: the same stages in NumPy (in C++ where those kernels are on), without the
             # cost of a PyTorch operation per step
-            make = scf_cpp.CppLoop if scf_cpp.supports(layout, H) else scf_host.HostLoop
+            make = scf_cpp.CppLoop if kernels and scf_cpp.supports(layout, H) else scf_host.HostLoop
             host = make(layout, H, W1, W2, n_occ, weight, unrestricted, diis_size, filled, blocks, bond_order)
             host.start(P)
             with scf_host.one_blas_thread():
@@ -1290,14 +1294,26 @@ def _smear_per_structure(loop: SCFLoop, schedule: Tuple[Tensor, Tensor]) -> int:
     return max(ends)
 
 
+def float32_tolerance(H: Tensor, tol_density: float) -> float:
+    """The density tolerance of an SCF on float32 core Hamiltonians ``H``: ``tol_density``, or where larger the
+    round-off level of float32 iterations, ``0.4 eps`` times the largest element of ``H`` in eV (``eps`` of
+    float32: 5e-6 at 100 eV). The orbital gradient's tolerance is then at least ``16 eps`` times that element
+    (:func:`~.scf_host.gradient_tolerance`), and an energy change counts from 16 units in the last place of the
+    float32 energy on."""
+    if H.numel() == 0:
+        return tol_density
+    return max(tol_density, 0.4 * 1.1920928955078125e-07 * float(H.abs().max()))
+
+
 def _iterate(loop: SCFLoop, max_iter: int, smear_steps: int, smearing: float, rotate: float, tol_density: float,
-             tol_energy: float, seeded: bool = False, patience: int = 0) -> Tuple[int, bool, bool]:
+             tol_energy: float, seeded: bool = False, patience: int = 0,
+             single: bool = False) -> Tuple[int, bool, bool]:
     """The SCF iterations on a started :class:`SCFLoop` (or the same replayed from graphs): the iteration count,
     whether the last one rotated the orbitals, and whether the run stalled (no new smallest density change for
     ``patience`` iterations after the smeared ones; 0 never). A loop ``seeded`` with orbitals rotates them from the
-    first iteration."""
+    first iteration; ``single`` tells a loop on float32 matrices (the orbital gradient's tolerance)."""
     it, have_orbitals, change, de_max, rotated = 0, seeded, 0.0 if seeded else float("inf"), float("inf"), False
-    dg_max, tol_gradient = float("inf"), 1.0e4 * tol_density
+    dg_max, tol_gradient = float("inf"), gradient_tolerance(tol_density, single)
     best, best_it, stalled = float("inf"), 0, False
     loop.settle(False, tol_density, tol_energy)
     schedule = loop.schedule
@@ -1366,9 +1382,15 @@ def solve_scf(loop: SCFLoop, layout: Layout, H: Tensor, W1: Dict[str, Tensor], W
     solutions, or over an energy far from quadratic in the density) goes on from its last density with plain
     iterations (no extrapolation) on the Fock matrices with the virtual orbitals raised by ``shift`` eV (level
     shifting: the same solutions, smaller steps that lower the energy), full diagonalizations and the aufbau
-    check."""
+    check.
+
+    On float32 matrices (a float32 model with ``pure_float32``) a density tolerance below their round-off is
+    raised to it (:func:`float32_tolerance`)."""
+    single = H.dtype == torch.float32
+    if single:
+        tol_density = float32_tolerance(H, tol_density)
     it, rotated, stalled = _iterate(loop, max_iter, smear_steps, smearing, rotate, tol_density, tol_energy, seeded,
-                                    patience)
+                                    patience, single)
     check = rotate
     if stalled and shift > 0.0 and it < max_iter:
         shifted = SCFLoop(layout, H, W1, W2, n_occ, weight, unrestricted, 1, filled, blocks, False,
@@ -1376,7 +1398,8 @@ def solve_scf(loop: SCFLoop, layout: Layout, H: Tensor, W1: Dict[str, Tensor], W
         shifted.shift = shift
         shifted.start(loop.P.clone())
         shifted.active.copy_(loop.active)               # the converged structures stay as they are
-        rest, rotated, _ = _iterate(shifted, max_iter - it, 0, smearing, 0.0, tol_density, tol_energy)
+        rest, rotated, _ = _iterate(shifted, max_iter - it, 0, smearing, 0.0, tol_density, tol_energy, False, 0,
+                                    single)
         loop, it, check = shifted, it + rest, 1.0
     result, P_aufbau = _converged(loop, layout, H, W1, W2, n_occ, weight, unrestricted, filled, blocks, it, rotated,
                                   smear_steps, max_iter, tol_density, tol_energy, check)
@@ -1390,7 +1413,7 @@ def solve_scf(loop: SCFLoop, layout: Layout, H: Tensor, W1: Dict[str, Tensor], W
                    loop.bond_order)
     loop.start(torch.where(moved[None, :, None, None], P_aufbau, result.densities))
     loop.active.copy_(still)
-    rest, _, _ = _iterate(loop, max_iter - it, 0, smearing, 0.0, tol_density, tol_energy)
+    rest, _, _ = _iterate(loop, max_iter - it, 0, smearing, 0.0, tol_density, tol_energy, False, 0, single)
     result, _ = _converged(loop, layout, H, W1, W2, n_occ, weight, unrestricted, filled, blocks, rest, False, 0,
                            max_iter - it, tol_density, tol_energy, 0.0)
     return SCFResult(result.densities, result.orbitals, result.energies, result.occupations, it + rest,
@@ -1418,7 +1441,8 @@ def _converged(loop: SCFLoop, layout: Layout, H: Tensor, W1: Dict[str, Tensor], 
         F, e_el = _fock_energy(layout, H, W1, W2, P, unrestricted, loop.bond_order)
     # and a stationary point: the orbital gradient of the final density
     FP = _bmm(F, P)
-    converged = converged & ((FP - FP.transpose(-1, -2)).abs().amax(dim=(0, 2, 3)) < 1.0e4 * tol_density)
+    tol_gradient = gradient_tolerance(tol_density, F.dtype == torch.float32)
+    converged = converged & ((FP - FP.transpose(-1, -2)).abs().amax(dim=(0, 2, 3)) < tol_gradient)
     # after rotations the converged orbitals separate the occupied and virtual spaces of F (to the SCF
     # tolerance): the eigenpairs from the two smaller blocks, a full diagonalization otherwise
     pairs = _block_eigenpairs(F, loop.C, blocks) if rotated and it < max_iter else None
@@ -1749,11 +1773,12 @@ def two_electron_fock(layout: Layout, W1: Dict[str, Tensor], W2: PackedPairs, P:
 
 
 def fock_matrices(layout: Layout, H: Tensor, W1: Tensor, W2: Tensor, P: Tensor,
-                  unrestricted: bool) -> Tensor:
-    """Fock matrices ``(S, B, n, n)`` of densities ``P`` ``(S, B, n, n)`` (differentiable)."""
+                  unrestricted: bool, kernels: bool = True) -> Tensor:
+    """Fock matrices ``(S, B, n, n)`` of densities ``P`` ``(S, B, n, n)`` (differentiable); ``kernels`` as in
+    :func:`run_scf`."""
     W1p, W2p = pack_one_center(W1), pack_pairs(layout, W2)
     if not torch.jit.is_scripting():
-        if (not (W1.requires_grad or W2.requires_grad or P.requires_grad) and scf_host.fits(H)
+        if (kernels and not (W1.requires_grad or W2.requires_grad or P.requires_grad) and scf_host.fits(H)
                 and scf_cpp.supports(layout, H)):
             # small arrays on the CPU without gradients: the kernel of the SCF iterations
             return scf_cpp.fock_matrices(layout, H, W1p, W2p, P, unrestricted)
@@ -1976,8 +2001,11 @@ def _cphf(layout: Layout, W1: Dict[str, Tensor], W2: PackedPairs, result: SCFRes
           bond_order: Optional[BondOrder] = None) -> CPHFLoop:
     """The coupled-perturbed equations of the converged ``result`` for the density gradient ``gP``, solved by
     :class:`CPHFLoop` (replayed from ``graphs`` when given), with the response of the bond-order term where
-    given."""
+    given. In float32 the residual tolerance is at least ``16 eps`` times the largest element of ``gP``."""
     C, eps, occ = result.orbitals, result.energies, result.occupations
+    if gP.dtype == torch.float32 and gP.numel() > 0:
+        # the round-off level of float32 residuals
+        tol = max(tol, 16.0 * 1.1920928955078125e-07 * float(gP.abs().max()))
     if graphs is not None:
         loop = graphs.load(W1, W2, C, eps, occ, gP, layout, bond_order)
         run = graphs.run

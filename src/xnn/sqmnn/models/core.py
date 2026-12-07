@@ -458,16 +458,17 @@ def initial_guess(occ_ref: Tensor, ea: Tensor, shells: Tensor, has: Tensor, batc
 def energy_outputs(layout: Layout, H: Tensor, W1: Tensor, W2: Tensor, P: Tensor, uhf: bool, e_core_pair: Tensor,
                    pa: Tensor, pb: Tensor, batch: Tensor, n_struct: int, eisol: Tensor, atom_heat: Tensor,
                    corr: Tensor, bond_order: Optional[BondOrder] = None, homo_vec: Optional[Tensor] = None,
-                   homo_spin: Optional[Tensor] = None) -> Dict[str, Tensor]:
+                   homo_spin: Optional[Tensor] = None, kernels: bool = True) -> Dict[str, Tensor]:
     """Heats of formation and energies from the converged densities ``P`` (differentiable in the integrals):
     the electronic energy partitioned over the atoms, the core-core terms, the isolated-atom energies
     ``eisol`` (eV), the atomic heats of formation ``atom_heat`` and the corrections ``corr`` (kcal/mol); the
     energy of a bond-order term (:mod:`~.bond_order`) is electronic, split equally over each pair's atoms.
     With the highest occupied orbitals ``homo_vec`` ``(B, n)`` and their spins ``homo_spin`` (see
     :func:`~.scf.homo_orbitals`), also their energies ``homo_energy`` (eV), ``c F c`` of the Fock matrix of
-    their spin: the orbital energy, differentiable through ``P`` and the integrals (the orbital is stationary)."""
+    their spin: the orbital energy, differentiable through ``P`` and the integrals (the orbital is stationary).
+    ``kernels`` as in :func:`~.scf.run_scf`."""
     dtype, device = H.dtype, H.device
-    F = fock_matrices(layout, H, W1, W2, P, uhf)
+    F = fock_matrices(layout, H, W1, W2, P, uhf, kernels)
     e_el = electronic_energy(H, F, P, uhf)
     if uhf:
         e_mat = 0.5 * ((P[0] + P[1]) * H + (P * F).sum(0))

@@ -24,7 +24,8 @@ from .scf import pack_one_center, pack_pairs, scf_with_starts
 
 class OMxExport(nn.Module):
     """The TorchScript core of an OMx model: ``node_features_energy_charges`` of one molecule (energies in eV,
-    the Mulliken charges), the interface of the exported potentials' charge-predicting cores."""
+    the Mulliken charges), the interface of the exported potentials' charge-predicting cores. Its tables are in
+    the dtype the model computes in (float64, or float32 for a float32 model with ``pure_float32``)."""
 
     second_order: bool
     one_group: int
@@ -38,7 +39,7 @@ class OMxExport(nn.Module):
 
     def __init__(self, model):
         super().__init__()
-        dtype = torch.float64
+        dtype = model.work_dtype()
         device = model.element_table.device
         # the working precision the exported potential reads from the parameters (the tables are attributes)
         self.precision = nn.Parameter(torch.zeros(0, dtype=dtype, device=device), requires_grad=False)

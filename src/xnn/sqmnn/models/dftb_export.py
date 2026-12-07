@@ -21,7 +21,6 @@ from xnn.common.models.eeq import ewald_alpha
 from ..common.skf import COLUMNS, EXTENDED_COLUMNS
 from .dftb import (
     BONDI_RADII,
-    CLOSE_WIDTHS,
     EQUAL_WIDTHS,
     EWALD_SPLIT,
     HH_CUTOFF,
@@ -29,7 +28,9 @@ from .dftb import (
     HYDROGEN_MASS,
     TAIL_LENGTH,
     _end_weights,
+    _interpolant,
     _lagrange8,
+    cell_volume,
     gamma_onsite,
     gamma_short,
     gamma_short_slope,
@@ -54,10 +55,12 @@ class _NoDispersion(nn.Module):
 
 class DFTBExport(TightBindingExport):
     """``node_features_energy_charges`` of one molecule or cell (energies in eV, the Mulliken charges) for a
-    :class:`~xnn.sqmnn.models.dftb.DFTB` model."""
+    :class:`~xnn.sqmnn.models.dftb.DFTB` model. The tables and the dispersion term are in the dtype the model
+    computes in at the export (float64, or float32 for a float32 model with ``pure_float32``: ``single``)."""
 
     bohr: float
     autoev: float
+    single: bool
     cutoff: float
     third: int
     has_damping: bool
@@ -70,7 +73,6 @@ class DFTBExport(TightBindingExport):
     disp_hartree: float
     tail: float
     equal_widths: float
-    close_widths: float
     shells: bool
     spin: bool
     density_mixing: bool
@@ -106,19 +108,23 @@ class DFTBExport(TightBindingExport):
         self.has_k = model.kpoints is not None and math.prod(model.kpoints["grid"]) > 1
         if self.has_k and self.density_mixing:
             raise NotImplementedError("range separation, the onsite correction and DFTB+U need the Gamma point")
-        kpts, kweight = torch.zeros(1, 3, dtype=torch.float64), torch.ones(1, dtype=torch.float64)
+        # the dtype the model computes in: float64, or float32 with pure_float32 (see TightBinding.work_dtype)
+        t, cpu = model.work_dtype(), torch.device("cpu")
+        self.single = t == torch.float32
+        kpts, kweight = torch.zeros(1, 3, dtype=t), torch.ones(1, dtype=t)
         if self.has_k:
-            axes = [(torch.arange(n, dtype=torch.float64) + s) / n
+            axes = [(torch.arange(n, dtype=t) + s) / n
                     for n, s in zip(model.kpoints["grid"], model.kpoints["shift"])]
             kpts, kweight = type(model)._time_reversal(torch.stack(torch.meshgrid(*axes, indexing="ij"), -1)
                                                        .reshape(-1, 3))
         self.copies = float(round(2.0 * float(kweight.sum()))) if self.has_k else 1.0
-        t, cpu = torch.float64, torch.device("cpu")
         self.bohr, self.autoev = float(model.bohr), float(model.hartree)
         self.cutoff = float(model.cutoff)
         self.multipoles = False
         self.kt = max(model.boltzmann * model.electronic_temperature, model.minimum_kt)
         self.threshold = float(model.scc_tolerance)
+        if self.single:
+            self.threshold = max(self.threshold, float(model.float32_scc_threshold))
         self.max_iter, self.mixing, self.history = int(model.max_iter), float(model.mixing), int(model.history)
         self.self_consistent = bool(model.scc)
         self.third = {None: 0, "onsite": 1, "full": 2}[model.third_order]
@@ -129,7 +135,7 @@ class DFTBExport(TightBindingExport):
         self.w_scaling = float(model.h5["w_scaling"]) if self.has_h5 else 0.0
         self.h5_width = 2.0 * math.sqrt(2.0 * math.log(2.0))
         self.hh = bool(model.hh_repulsion) if model.d3 is not None else False
-        self.tail, self.equal_widths, self.close_widths = TAIL_LENGTH, EQUAL_WIDTHS, CLOSE_WIDTHS
+        self.tail, self.equal_widths = TAIL_LENGTH, EQUAL_WIDTHS
         trained = set(model.trainable)
         elements = list(model.supported)
         size = max(elements) + 1
@@ -279,7 +285,8 @@ class DFTBExport(TightBindingExport):
             self.register_buffer(name, value.to(device))
         self.precision = nn.Parameter(torch.zeros(0, dtype=t, device=device), requires_grad=False)
         if model.d3 is not None:
-            self.dispersion = copy.deepcopy(model.d3).to(device)
+            # in the dtype of the tables, as the model evaluates it (whatever the dtype the model was cast to)
+            self.dispersion = copy.deepcopy(model.d3).to(device, t)
             self.disp_bohr, self.disp_hartree = float(model.d3.bohr), float(model.d3.hartree)
         else:
             self.dispersion = _NoDispersion()
@@ -309,7 +316,7 @@ class DFTBExport(TightBindingExport):
         i0 = torch.minimum((torch.floor(x.detach()) - 3).clamp(min=0).long(), n - 8)
         t = x - i0.to(x.dtype)
         rows = i0[:, None] + torch.arange(8, device=r.device)[None, :]
-        inner = (_lagrange8(t)[..., None] * tables[pid[:, None], rows]).sum(1)
+        inner = _interpolant(_lagrange8(t), tables[pid[:, None], rows])
         last = (n - 8)[:, None] + torch.arange(8, device=r.device)[None, :]
         f = torch.matmul(self.end_weights[None], tables[pid[:, None], last])        # (P, 3, C) in rows
         scale = (self.tail / grid)[:, None]
@@ -423,7 +430,7 @@ class DFTBExport(TightBindingExport):
         d = torch.where(same[:, None], torch.ones_like(x[ai]), x[aj] - x[ai])     # shells of one atom: no distance
         r = torch.linalg.norm(d, dim=-1)
         inside = r < self.gamma_cut[za, la, zb, lb]
-        short = gamma_short(3.2 * ua, 3.2 * ub, r, self.equal_widths, self.close_widths)
+        short = gamma_short(3.2 * ua, 3.2 * ub, r)
         short = torch.where(inside, short, torch.zeros_like(short))
         h = torch.ones_like(r)
         damp = self.hydrogen[za] | self.hydrogen[zb]
@@ -436,11 +443,11 @@ class DFTBExport(TightBindingExport):
         gons = 0.5 * self.derivs[z[site_atom]] if self.third > 0 else torch.zeros_like(onsite)
         if self.third == 2:
             # derivatives of S in the Hubbard parameters (tau = 3.2 U)
-            sa = torch.where(inside, 3.2 * gamma_short_slope(3.2 * ua, 3.2 * ub, r, self.equal_widths),
+            sa = torch.where(inside, 3.2 * gamma_short_slope(3.2 * ua, 3.2 * ub, r),
                              torch.zeros_like(r))
-            sb = torch.where(inside, 3.2 * gamma_short_slope(3.2 * ub, 3.2 * ua, r, self.equal_widths),
+            sb = torch.where(inside, 3.2 * gamma_short_slope(3.2 * ub, 3.2 * ua, r),
                              torch.zeros_like(r))
-            both = torch.where(3.2 * (ua - ub).abs() < self.equal_widths, 2.0, 1.0).to(r.dtype)
+            both = 1.0 + (3.2 * (ua - ub).abs() < self.equal_widths).to(r.dtype)
             dh = torch.zeros_like(r)
             if self.has_damping:
                 slope = -0.5 * self.damping * (0.5 * (ua + ub)) ** (self.damping - 1.0) * r * r
@@ -549,7 +556,7 @@ class DFTBExport(TightBindingExport):
         """The lattice sum of ``1 / |r_j - r_i + T|`` in a neutralizing background ``(N, N)``, as
         :func:`~xnn.sqmnn.models.dftb.ewald_matrix`."""
         n = x.shape[0]
-        volume = torch.det(cell).abs()
+        volume = cell_volume(cell)
         alpha = self.ewald_split / float(volume.detach()) ** (1.0 / 3.0)
         reach = self.ewald_real / alpha
         d0 = x[None, :, :] - x[:, None, :]
@@ -612,7 +619,7 @@ class DFTBExport(TightBindingExport):
         s, t, own, rr = s[within], t[within], own[within], rr[within]
         za, zb, la, lb = za[within], zb[within], la[within], lb[within]
         ua, ub = self.hubbard[za, la], self.hubbard[zb, lb]
-        short = gamma_short(3.2 * ua, 3.2 * ub, rr, self.equal_widths, self.close_widths)
+        short = gamma_short(3.2 * ua, 3.2 * ub, rr)
         h = torch.ones_like(rr)
         damp = self.hydrogen[za] | self.hydrogen[zb]
         if self.has_damping:
@@ -628,9 +635,9 @@ class DFTBExport(TightBindingExport):
         gons = 0.5 * self.derivs[z[site_atom]] if self.third > 0 else torch.zeros_like(onsite)
         gab, gba = torch.zeros_like(gamma), torch.zeros_like(gamma)
         if self.third == 2:
-            sa = 3.2 * gamma_short_slope(3.2 * ua, 3.2 * ub, rr, self.equal_widths)
-            sb = 3.2 * gamma_short_slope(3.2 * ub, 3.2 * ua, rr, self.equal_widths)
-            both = torch.where(3.2 * (ua - ub).abs() < self.equal_widths, 2.0, 1.0).to(rr.dtype)
+            sa = 3.2 * gamma_short_slope(3.2 * ua, 3.2 * ub, rr)
+            sb = 3.2 * gamma_short_slope(3.2 * ub, 3.2 * ua, rr)
+            both = 1.0 + (3.2 * (ua - ub).abs() < self.equal_widths).to(rr.dtype)
             dh = torch.zeros_like(rr)
             if self.has_damping:
                 slope = -0.5 * self.damping * (0.5 * (ua + ub)) ** (self.damping - 1.0) * rr * rr
@@ -672,7 +679,7 @@ class DFTBExport(TightBindingExport):
                 itself = torch.zeros_like(i, dtype=torch.bool)
             r = torch.linalg.norm(vec, dim=-1)
             ti, tj = tau[i], tau[j]
-            pair = 1.0 / r - gamma_short(ti, tj, r, self.equal_widths, self.close_widths) \
+            pair = 1.0 / r - gamma_short(ti, tj, r) \
                 - gamma_yukawa(ti, tj, r, self.omega)
             other = ~itself
             G = torch.zeros(n, n, dtype=x.dtype, device=device)
@@ -978,8 +985,9 @@ class DFTBExport(TightBindingExport):
         kinds = torch.unique(z)
         if bool((self.pair_id[kinds[:, None], kinds[None, :]] < 0).any()):
             raise ValueError("the parameter set has no parameters for a pair of elements of the structure")
-        x = pos.to(torch.float64) / self.bohr
-        lat = cell.to(torch.float64) / self.bohr
+        work = torch.float32 if self.single else torch.float64
+        x = pos.to(work) / self.bohr
+        lat = cell.to(work) / self.bohr
         counts = self.lmax[z] + 1
         shell_atom = torch.repeat_interleave(torch.arange(n, device=device), counts)
         sl = torch.arange(shell_atom.shape[0], device=device) - (torch.cumsum(counts, 0) - counts)[shell_atom]
@@ -1114,7 +1122,9 @@ class DFTBExport(TightBindingExport):
             energy = energy + node.sum() / self.disp_hartree
             if self.hh:
                 hh = (z[i] == 1) & (z[j] == 1) & (r < self.hh_cutoff)
-                e_hh = self.hh_height / (1.0 + torch.exp(self.hh_steepness * (r * self.bohr / self.hh_middle - 1.0)))
+                # the exponent of the pairs within the cutoff only: far beyond it the exponential overflows
+                e_hh = self.hh_height / (1.0 + torch.exp(torch.where(
+                    hh, self.hh_steepness * (r * self.bohr / self.hh_middle - 1.0), torch.zeros_like(r))))
                 energy = energy + torch.where(hh, e_hh, torch.zeros_like(r)).sum()
         charges = torch.zeros(n, dtype=x.dtype, device=device).index_add(0, shell_atom, q_shell)
         node_energy = (energy * self.autoev / n).expand(n)

@@ -117,6 +117,17 @@ _SERIES_LIMIT = 6.0
 _SERIES_TERMS = 80
 
 
+def _power_terms(t: Tensor, c: Dict[str, Tensor]) -> Tuple[Tensor, Tensor]:
+    """The orders ``k`` and the terms ``(-t)^k / k!`` of the series of :func:`_b_integrals` for ``|t| < 6``, as
+    integer powers (first and second derivatives finite at ``t = 0``; the backward of a running product reads back
+    whether it has zeros, which a CUDA graph cannot). Float32 keeps the terms whose ``1 / k!`` is a normal number
+    (``k < 34``): the later powers overflow, and those terms stay below 1e-12 of the sum."""
+    n_terms = 80 if t.dtype == torch.float64 else 34                    # _SERIES_TERMS in float64
+    k = torch.arange(n_terms, dtype=t.dtype, device=t.device)
+    mt = -t.unsqueeze(-1)
+    return k, torch.cat([torch.ones_like(mt), mt, mt.pow(k[2:]) * c["inverse_factorial"][:n_terms - 2]], -1)
+
+
 def _b_integrals(t: Tensor, n: int, order: Optional[Tensor], c: Dict[str, Tensor]) -> Tensor:
     """``B_k(t) = int_-1^1 eta^k exp(-t eta) deta`` for ``k < n``; shape ``(..., n)``.
 
@@ -142,11 +153,7 @@ def _b_integrals(t: Tensor, n: int, order: Optional[Tensor], c: Dict[str, Tensor
         # on a GPU every element with all terms (no host synchronization, fixed shapes), selected below
         idx = torch.zeros(0, dtype=torch.long, device=t.device)
         tz, o = torch.where(small, t, torch.zeros_like(t)), o_all
-        k = torch.arange(80, dtype=t.dtype, device=t.device)
-        # (-t)^k / k!: 1, -t, then integer powers from k = 2 (first and second derivatives finite at t = 0;
-        # the backward of a running product reads back whether it has zeros, which a CUDA graph cannot)
-        mt = -tz.unsqueeze(-1)
-        terms = torch.cat([torch.ones_like(mt), mt, mt.pow(k[2:]) * c["inverse_factorial"]], -1)
+        k, terms = _power_terms(tz, c)
     else:
         if not bool(small.any()):
             return rec.reshape(out_shape)
@@ -264,7 +271,9 @@ def overlap_local_batched(polys: Tensor, const: Tensor, na: Tensor, nb: Tensor, 
     b = _b_integrals(t, D, None if scheme is None else series_order(t, scheme), c)
     s = (torch.matmul(a.unsqueeze(-2), polys).squeeze(-2) * b).sum(-1)
     fact = c["sqrt_factorial_2n"]
-    norm = ((2.0 * za) ** (na + 0.5) / fact[na]) * ((2.0 * zb) ** (nb + 0.5) / fact[nb])
+    # the exponents in the dtype of the orbital exponents (an integer plus a float takes the default dtype)
+    norm = (((2.0 * za) ** (na.to(za.dtype) + 0.5) / fact[na])
+            * ((2.0 * zb) ** (nb.to(zb.dtype) + 0.5) / fact[nb]))
     return const * norm * half ** (na + nb + 1) * s
 
 

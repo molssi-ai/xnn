@@ -330,14 +330,14 @@ class _TapeOps:
 
     @staticmethod
     def index_add(n: int, idx: np.ndarray, e: Node) -> Node:
-        out = np.zeros(n)
+        out = np.zeros(n, dtype=e.v.dtype)
         np.add.at(out, idx, e.v)
         return e.tape.op(out, lambda g: e._acc(g[idx]))
 
     @staticmethod
     def host(x) -> "torch.Tensor":
-        """The positions as a float64 CPU tensor (the input of the topology searches)."""
-        return torch.from_numpy(np.ascontiguousarray(x.v if isinstance(x, Node) else x, dtype=np.float64))
+        """The positions as a CPU tensor (the input of the topology searches)."""
+        return torch.from_numpy(np.ascontiguousarray(x.v if isinstance(x, Node) else x))
 
     @staticmethod
     def vabs(x) -> np.ndarray:
@@ -386,8 +386,8 @@ class TorchOps:
         return x.detach()
 
     def host(self, x: Tensor) -> Tensor:
-        """The detached positions as a float64 tensor (the input of the topology searches)."""
-        return x.detach().to(torch.float64)
+        """The detached positions (the input of the topology searches)."""
+        return x.detach()
 
     def take(self, x: Tensor, idx: Tensor) -> Tensor:
         return x[idx]
@@ -527,12 +527,13 @@ class _HostTerm(torch.autograd.Function):
     @staticmethod
     def forward(ctx, pos: Tensor, term: Callable):
         tape = Tape()
-        x = tape.leaf(pos.detach().to("cpu", torch.float64).numpy())
+        x = tape.leaf(pos.detach().cpu().numpy())
         out = term(TAPE, x)
         ctx.save_for_backward(pos)
         ctx.term, ctx.tape, ctx.x, ctx.out = term, tape, x, out
-        value = out.v if isinstance(out, Node) else np.zeros(pos.shape[0])
-        return torch.as_tensor(value, dtype=pos.dtype, device=pos.device)
+        if not isinstance(out, Node):
+            return torch.zeros_like(pos[:, 0])
+        return torch.as_tensor(out.v, dtype=pos.dtype, device=pos.device)
 
     @staticmethod
     def backward(ctx, g: Tensor):
@@ -550,9 +551,11 @@ class _HostTerm(torch.autograd.Function):
                 return torch.autograd.grad(out, p, g.to(device), create_graph=True)[0].to(pos.device), None
         if not isinstance(ctx.out, Node):
             return torch.zeros_like(pos), None
-        ctx.tape.backward(ctx.out, g.detach().to("cpu", torch.float64).numpy())
-        grad = ctx.x.g if ctx.x.g is not None else np.zeros(pos.shape)
+        ctx.tape.backward(ctx.out, g.detach().cpu().numpy())
+        grad = ctx.x.g
         ctx.tape.release()
+        if grad is None:
+            return torch.zeros_like(pos), None
         return torch.as_tensor(grad, dtype=pos.dtype, device=pos.device), None
 
 
@@ -562,8 +565,9 @@ def host_term(term: Callable, pos: Tensor) -> Tensor:
     from the PyTorch form (on the host below :data:`HOST_FORM_ATOMS` atoms)."""
     if not (torch.is_grad_enabled() and pos.requires_grad):
         tape = Tape()
-        out = term(TAPE, tape.leaf(pos.detach().to("cpu", torch.float64).numpy()))
-        value = out.v if isinstance(out, Node) else np.zeros(pos.shape[0])
+        out = term(TAPE, tape.leaf(pos.detach().cpu().numpy()))
         tape.release()
-        return torch.as_tensor(value, dtype=pos.dtype, device=pos.device)
+        if not isinstance(out, Node):
+            return torch.zeros_like(pos[:, 0])
+        return torch.as_tensor(out.v, dtype=pos.dtype, device=pos.device)
     return _HostTerm.apply(pos, term)

@@ -48,6 +48,7 @@ import torch
 from torch import Tensor
 
 from xnn.common.models import register_model
+from xnn.common.models.ops import cell_volume
 
 from ..common.skf import COLUMNS, EXTENDED_COLUMNS, SlaterKosterFile, SlaterKosterSet, load_set
 from .slater_koster import shell_block
@@ -59,10 +60,9 @@ LETTERS = "spdf"
 HYDROGEN_MASS = 3.5
 #: Length (bohr) over which the integrals fall to zero past the last row of a table.
 TAIL_LENGTH = 1.0
-#: Density widths (inverse bohr) closer than this use the gamma function of equal widths.
+#: Density widths (inverse bohr) closer than this count as equal in the third-order Gamma, which then takes the
+#: derivative of the short-range gamma in the common width.
 EQUAL_WIDTHS = 1e-5
-#: Density widths closer than this take exponentials rounded as the C library rounds them in gamma.
-CLOSE_WIDTHS = 0.1
 #: Ewald splitting parameter times the cube root of the cell volume (balances the real and reciprocal sums).
 EWALD_SPLIT = 5.0
 #: Pair-image distances the real-space Ewald sum forms at once.
@@ -95,6 +95,12 @@ def _end_weights() -> np.ndarray:
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def _end_weights_tensor(dtype: torch.dtype, device: torch.device) -> Tensor:
+    """:func:`_end_weights` as a tensor (made once per dtype and device)."""
+    return torch.as_tensor(_end_weights(), dtype=dtype, device=device)
+
+
 def _lagrange8(t: Tensor) -> Tensor:
     """Lagrange weights ``(..., 8)`` of the nodes ``0, ..., 7`` at ``t``: the products of ``(t - m) / (j - m)`` over
     the other nodes, all eight weights at once."""
@@ -104,6 +110,16 @@ def _lagrange8(t: Tensor) -> Tensor:
         step = w * (t - m)[..., None] / torch.where(j == m, torch.ones_like(j), j - m)
         w = torch.where(j == m, w, step)
     return w
+
+
+def _interpolant(weights: Tensor, values: Tensor) -> Tensor:
+    """The sums ``(P, C)`` of the rows ``values`` ``(P, 8, C)`` with the Lagrange weights ``(P, 8)``. In float32
+    the differences from the fourth row are summed and that row added (the weights add up to one): the slope
+    of the direct sum cancels among rows that differ by a small part of their size."""
+    if values.dtype == torch.float32:
+        base = values[:, 3]
+        return base + (weights[..., None] * (values - base[:, None])).sum(1)
+    return (weights[..., None] * values).sum(1)
 
 
 def _point_value(table: np.ndarray, grid: float, r: float) -> np.ndarray:
@@ -166,7 +182,7 @@ def table_values(table: Tensor, grid: float, r: Tensor, tail: float = TAIL_LENGT
     i0 = (torch.floor(x.detach()) - 3).clamp(0, n - 8).long()
     t = x - i0.to(x.dtype)
     rows = i0[:, None] + torch.arange(8, device=r.device)
-    inner = (_lagrange8(t)[..., None] * table[rows]).sum(1)
+    inner = _interpolant(_lagrange8(t), table[rows])
     c = tail_polynomial(table, grid, tail, ends)
     r0 = n * grid
     s = ((r - r0) / tail).clamp(0.0, 1.0)[:, None]
@@ -179,7 +195,7 @@ def tail_polynomial(table: Tensor, grid: float, tail: float = TAIL_LENGTH, ends:
     """Coefficients ``(6, C)`` of the tail of ``table`` (see :func:`table_values`) in powers of
     ``(r - r0) / tail``, the second one halved."""
     n = table.shape[0]
-    w = torch.as_tensor(_end_weights(), dtype=table.dtype, device=table.device)
+    w = _end_weights_tensor(table.dtype, table.device)
     f = w @ table[n - 8:]                                       # (3, C) in rows
     f0, f1, f2 = f[0], f[1] * (tail / grid), f[2] * (tail / grid) ** 2
     if ends is not None:
@@ -199,7 +215,7 @@ def stacked_values(rows: Tensor, start: Tensor, count: Tensor, grid: Tensor, coe
     i0 = torch.minimum((torch.floor(x.detach()) - 3).clamp(min=0), (count - 8).to(x.dtype)).long()
     t = x - i0.to(x.dtype)
     index = (start + i0)[:, None] + torch.arange(8, device=r.device)
-    inner = (_lagrange8(t)[..., None] * rows[index]).sum(1)
+    inner = _interpolant(_lagrange8(t), rows[index])
     r0 = count.to(r.dtype) * grid
     s = ((r - r0) / tail).clamp(0.0, 1.0)[:, None]
     c = coef.unbind(1)
@@ -208,66 +224,95 @@ def stacked_values(rows: Tensor, start: Tensor, count: Tensor, grid: Tensor, coe
     return torch.where(rr < r0, inner, torch.where(rr < r0 + tail, outer, torch.zeros_like(outer)))
 
 
-def gamma_short(ta: Tensor, tb: Tensor, r: Tensor, equal_widths: float = EQUAL_WIDTHS,
-                close_widths: float = CLOSE_WIDTHS) -> Tensor:
+def gamma_short(ta: Tensor, tb: Tensor, r: Tensor) -> Tensor:
     """Short-range part ``S`` of the gamma function, ``gamma = 1 / R - S``, for atomic density widths
-    ``ta``, ``tb`` and distances ``r > 0`` (atomic units; Elstner et al. 1998).
-
-    Widths closer than ``EQUAL_WIDTHS`` take the form of equal widths at their mean. The form of unequal widths
-    cancels strongly for close widths; its products are grouped as in DFTB+, and for widths closer than
-    ``CLOSE_WIDTHS`` its exponentials are rounded correctly, so that both round alike.
+    ``ta``, ``tb`` and distances ``r > 0`` (atomic units; Elstner et al. 1998), in the form of
+    :func:`_gamma_short_ordered`, which has no pole at equal widths and keeps the round-off of the
+    arguments' dtype for equal, close and distant widths alike.
     """
-    equal = (ta - tb).abs() < equal_widths
-    # equal widths: the symmetric form in their mean, whose partial derivatives in either width are halves
-    tm = 0.5 * (ta + tb)
-    same = torch.exp(-tm * r) * (1.0 / r + 11.0 * tm / 16.0 + 3.0 * tm * tm * r / 16.0 + tm ** 3 * r * r / 48.0)
-    a2, b2 = ta * ta, tb * tb
-    a3, b3 = a2 * ta, b2 * tb
-    a4, b4, a6, b6 = a2 * a2, b2 * b2, a3 * a3, b3 * b3
-    d = torch.where(equal, torch.ones_like(ta), a2 - b2)
-    d2 = d * d
-    d3 = d2 * d
-    close = ((ta - tb).abs() < close_widths) & ~equal
-    fa = 0.5 * b4 * ta / d2 - (b6 - 3.0 * b4 * a2) / (r * d3)
-    fb = 0.5 * a4 * tb / d2 - (a6 - 3.0 * a4 * b2) / (-(r * d3))
-    other = _exp_rounded(-ta * r, close) * fa + _exp_rounded(-tb * r, close) * fb
-    return torch.where(equal, same, other)
+    return _gamma_short_ordered(torch.minimum(ta, tb), torch.maximum(ta, tb), r)[0]
 
 
-def gamma_short_slope(ta: Tensor, tb: Tensor, r: Tensor, equal_widths: float = EQUAL_WIDTHS) -> Tensor:
+def gamma_short_slope(ta: Tensor, tb: Tensor, r: Tensor) -> Tensor:
     """The derivative of :func:`gamma_short` in its first width ``ta``; the one in ``tb`` is the same function
     with the widths exchanged (``S`` is symmetric in them)."""
-    equal = (ta - tb).abs() < equal_widths
-    tm = 0.5 * (ta + tb)
-    em = torch.exp(-tm * r)
-    same = em * (1.0 / r + 11.0 * tm / 16.0 + 3.0 * tm * tm * r / 16.0 + tm ** 3 * r * r / 48.0)
-    d_same = -r * same + em * (11.0 / 16.0 + 6.0 * tm * r / 16.0 + tm * tm * r * r / 16.0)
-    a2, b2 = ta * ta, tb * tb
-    a3, b3 = a2 * ta, b2 * tb
-    a4, b4, a6, b6 = a2 * a2, b2 * b2, a3 * a3, b3 * b3
-    d = torch.where(equal, torch.ones_like(ta), a2 - b2)
-    d2 = d * d
-    d3, d4 = d2 * d, d2 * d2
-    fa = 0.5 * b4 * ta / d2 - (b6 - 3.0 * b4 * a2) / (r * d3)
-    dfa = b4 / (2.0 * d2) - 2.0 * b4 * a2 / d3 + (6.0 * ta * b4 * d + 6.0 * ta * (b6 - 3.0 * a2 * b4)) / (d4 * r)
-    dfb = (2.0 * a3 * tb / d2 - 2.0 * a4 * ta * tb / d3
-           + ((6.0 * a4 * ta - 12.0 * b2 * a3) * d - 6.0 * ta * (a6 - 3.0 * b2 * a4)) / (d4 * r))
-    ea, eb = torch.exp(-ta * r), torch.exp(-tb * r)
-    other = -r * ea * fa + ea * dfa + eb * dfb
-    return torch.where(equal, 0.5 * d_same, other)
+    _, low, high = _gamma_short_ordered(torch.minimum(ta, tb), torch.maximum(ta, tb), r)
+    return torch.where(ta <= tb, low, high)
 
 
-def _exp_rounded(x: Tensor, where: Tensor) -> Tensor:
-    """``exp(x)``, correctly rounded (the C library's) at the entries ``where``, with the gradient of ``exp``."""
-    e = torch.exp(x)
-    if not torch.jit.is_scripting():
-        if bool(where.any()) and x.dtype == torch.float64:
-            values = x.detach()[where].cpu().tolist()
-            exact = torch.tensor([math.exp(v) for v in values], dtype=x.dtype, device=x.device)
-            correction = torch.zeros_like(e)
-            correction[where] = exact - e.detach()[where]
-            return e + correction
-    return e
+def _exponential_tails(y: Tensor) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
+    """``e3 = (exp(y) - 1 - y - y^2 / 2) / y^2`` and ``e4 = (exp(y) - 1 - y - y^2 / 2 - y^3 / 6) / y^3`` at
+    ``y <= 0`` with their derivatives ``(e3, e4, e3', e4')``. Down to ``y = -8`` they are ``exp(y)`` times
+    series of positive terms in ``z = -y`` (by Kummer's transformation of the Taylor remainders), with no
+    cancellation; below, the closed forms, which cancel little there."""
+    small = y >= -8.0
+    z = torch.where(small, -y, torch.zeros_like(y))
+    # p = z^k / k!: e3 = -z exp(y) sum p / (2 (k + 3)), e4 = -z exp(y) sum p / (6 (k + 4)),
+    # e3' = exp(y) sum p / ((k + 2) (k + 3)), e4' = exp(y) sum p / (2 (k + 3) (k + 4))
+    p = torch.ones_like(z)
+    s3, s4 = p / 3.0, p / 4.0
+    t3, t4 = p / 6.0, p / 12.0
+    for k in range(1, 48):
+        p = p * z / k
+        s3 = s3 + p / (k + 3)
+        s4 = s4 + p / (k + 4)
+        t3 = t3 + p / ((k + 2) * (k + 3))
+        t4 = t4 + p / ((k + 3) * (k + 4))
+    ez = torch.exp(-z)
+    e3_s, e4_s = -0.5 * z * ez * s3, -z * ez * s4 / 6.0
+    d3_s, d4_s = ez * t3, 0.5 * ez * t4
+    yl = torch.where(small, torch.full_like(y, -9.0), y)
+    x, y2 = torch.expm1(yl), yl * yl
+    y3 = y2 * yl
+    e3_l = (x - yl - 0.5 * y2) / y2
+    e4_l = (x - yl - 0.5 * y2 - y3 / 6.0) / y3
+    d3_l = ((yl - 2.0) * x + 2.0 * yl) / y3
+    d4_l = ((yl - 3.0) * x + 3.0 * yl + 0.5 * y2) / (y3 * yl)
+    return (torch.where(small, e3_s, e3_l), torch.where(small, e4_s, e4_l), torch.where(small, d3_s, d3_l),
+            torch.where(small, d4_s, d4_l))
+
+
+def _gamma_short_ordered(a: Tensor, b: Tensor, r: Tensor) -> Tuple[Tensor, Tensor, Tensor]:
+    """:func:`gamma_short` for widths ``a <= b`` and its derivatives in ``a`` and in ``b``, without the poles of
+    the form of unequal widths (the same function, exact for equal widths too):
+
+        S = exp(-a r) [1 / r + c0 + c1 r + c2 r^2 + r^2 (e3(y) beta1 + e4(y) beta2)],    y = (a - b) r,
+
+    with ``e3`` and ``e4`` of :func:`_exponential_tails` and ratios of polynomials in the widths whose only
+    denominators are powers of ``a + b``. The smaller width leads, so that ``y <= 0`` and nothing overflows.
+    """
+    a2, b2, ab = a * a, b * b, a * b
+    a3 = a2 * a
+    a4 = a2 * a2
+    s = a + b
+    s2 = s * s
+    s3 = s2 * s
+    s4 = s2 * s2
+    c0 = a * (2.0 * a3 + 5.0 * a2 * b + 3.0 * a * b2 + b2 * b) / (2.0 * s3)
+    c1 = a4 * (a + 2.0 * b) / (2.0 * s3)
+    c2 = a4 * (2.0 * a2 + 3.0 * ab - 3.0 * b2) / (12.0 * s3)
+    beta1 = a4 * b / (2.0 * s2)
+    beta2 = a4 * (a2 - 3.0 * b2) / s3
+    y = (a - b) * r
+    e3, e4, d3, d4 = _exponential_tails(y)
+    r2 = r * r
+    decay = torch.exp(-a * r)
+    value = decay * (1.0 / r + c0 + c1 * r + c2 * r2 + r2 * (e3 * beta1 + e4 * beta2))
+    # the derivatives of the bracket in the leading width (y grows with it) and in the other one
+    c0_a = (2.0 * a4 + 8.0 * a3 * b + 12.0 * a2 * b2 + 4.0 * ab * b2 + b2 * b2) / (2.0 * s4)
+    c1_a = a3 * (2.0 * a2 + 7.0 * ab + 8.0 * b2) / (2.0 * s4)
+    c2_a = a3 * (a3 + 3.0 * a2 * b + 2.0 * a * b2 - 2.0 * b2 * b) / (2.0 * s4)
+    beta1_a = a3 * b * (a + 2.0 * b) / s3
+    beta2_a = 3.0 * a3 * (a3 + 2.0 * a2 * b - a * b2 - 4.0 * b2 * b) / s4
+    moved = r * (d3 * beta1 + d4 * beta2)
+    in_a = -r * value + decay * (c0_a + c1_a * r + c2_a * r2 + r2 * (moved + e3 * beta1_a + e4 * beta2_a))
+    c0_b = -a3 * (a + 4.0 * b) / (2.0 * s4)
+    c1_b = -a4 * (a + 4.0 * b) / (2.0 * s4)
+    c2_b = -a4 * (a2 + 4.0 * ab - b2) / (4.0 * s4)
+    beta1_b = a4 * (a - b) / (2.0 * s3)
+    beta2_b = -3.0 * a4 * (a2 + 2.0 * ab - b2) / s4
+    in_b = decay * (c0_b + c1_b * r + c2_b * r2 + r2 * (-moved + e3 * beta1_b + e4 * beta2_b))
+    return value, in_a, in_b
 
 
 def gamma_onsite(ta: Tensor, tb: Tensor) -> Tensor:
@@ -307,34 +352,101 @@ def short_range_cutoff(ta: float, tb: float, tolerance: float = 1e-10) -> float:
 def gamma_yukawa(ta: Tensor, tb: Tensor, r: Tensor, omega: float) -> Tensor:
     """The Yukawa-screened gamma of two exponential densities with widths ``ta``, ``tb`` at distances ``r > 0``,
     ``exp(-omega r12) / r12`` between them (the inverse Fourier transform of Lutsker, Aradi and Niehaus, J.
-    Chem. Phys. 143, 184107 (2015), eq 46, by partial fractions; equal widths by their own form)."""
-    w2 = omega * omega
-    equal = ta == tb
-    a, b = ta, torch.where(equal, ta + 1.0, tb)                  # safe unequal widths where they are equal
-    a2, b2 = a * a, b * b
-    ea, eb, ew = torch.exp(-a * r), torch.exp(-b * r), torch.exp(-omega * r)
-    d = (a2 - b2) ** 3 * (a2 - w2) ** 2 * (b2 - w2) ** 2
-    num = (-0.5 * r * a * (a2 - b2) * (a2 - w2) ** 2 * (b2 - w2) * eb
-           - 0.5 * r * b * (a2 - b2) * (a2 - w2) * (b2 - w2) ** 2 * ea
-           + a * b * (a2 - b2) ** 3 * ew
-           - a * b * (a2 - w2) ** 2 * (a2 - 3.0 * b2 + 2.0 * w2) * eb
-           + a * b * (b2 - w2) ** 2 * (-3.0 * a2 + b2 + 2.0 * w2) * ea)
-    unequal = a2 * a * b2 * b * num / (r * d)
-    t, t2 = ta, ta * ta
-    e = torch.exp(-t * r)
-    num_eq = (-0.5 * r * t2 * t2 * (t2 - w2) * e - 0.125 * r * t2 * (t2 - w2) ** 2 * (r * t + 1.0) * e
-              - r * (t2 - w2) ** 3 * (r * r * t2 + 3.0 * r * t + 3.0) * e / 48.0
-              + t2 * t2 * t * (ew - e))
-    same = t2 * t * num_eq / (r * (t2 - w2) ** 4)
-    return torch.where(equal, same, unequal)
+    Chem. Phys. 143, 184107 (2015), eq 46), in the form of :func:`_gamma_yukawa_ordered`, which has no pole at
+    equal widths or at a width equal to ``omega`` and keeps the round-off of the arguments' dtype there."""
+    return _gamma_yukawa_ordered(torch.minimum(ta, tb), torch.maximum(ta, tb), r, omega)
+
+
+def _decay(x: Tensor, r: Tensor) -> Tensor:
+    """``exp(-x r)`` with the rounding of the product ``x r`` restored (its exact remainder by Dekker's
+    splitting of the factors): the rounded product alone costs up to ``x r / 2`` units of round-off."""
+    split = 4097.0 if x.dtype == torch.float32 else 134217729.0
+    p = x * r
+    cx, cr = split * x, split * r
+    xh, rh = cx - (cx - x), cr - (cr - r)
+    xl, rl = x - xh, r - rh
+    rest = ((xh * rh - p) + xh * rl + xl * rh) + xl * rl
+    return torch.exp(-p) * (1.0 - rest)
+
+
+def _decay_differences(nodes: Tensor, r: Tensor) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
+    """Divided differences ``g[x0, ..., xn]`` of ``g(x) = exp(-r x)`` over the leading two to five of the five
+    ascending ``nodes`` (first dimension), each as the positive ``p_n = exp(r x0) (-1 / r)^n g[x0, ..., xn]``.
+
+    The differences of all runs of consecutive nodes are built order by order. A run that spans at most 3 in
+    ``r x`` is the Taylor series of the exponential of the bidiagonal matrix of its nodes about its last one, a
+    sum of positive terms; a wider run is the difference of its two shorter runs over its span, which cancels
+    little there. Equal nodes need no special case.
+    """
+    # the gaps before the products with r: close nodes subtract exactly
+    d1, d2 = r * (nodes[1:] - nodes[:-1]), r * (nodes[2:] - nodes[:-2])
+    d3, d4 = r * (nodes[3:] - nodes[:-3]), r * (nodes[4:] - nodes[:-4])
+    near1, near2, near3, near4 = d1 <= 3.0, d2 <= 3.0, d3 <= 3.0, d4 <= 3.0
+    z1, z2 = torch.where(near1, d1, 0.0), torch.where(near2, d2, 0.0)
+    z3, z4 = torch.where(near3, d3, 0.0), torch.where(near4, d4, 0.0)
+    # Horner sums of the first row of sum_k Z^k / k! for the runs that end at each node, Z = diag(0, z...) with
+    # ones above its diagonal; the terms left out are below the round-off of the dtype
+    s1, s2, s3, s4 = torch.zeros_like(z1), torch.zeros_like(z2), torch.zeros_like(z3), torch.zeros_like(z4)
+    terms = 22 if r.dtype == torch.float32 else 32
+    coefficient = 1.0
+    for k in range(2, terms + 1):
+        coefficient = coefficient / k
+    unit = torch.ones(1, dtype=r.dtype, device=r.device)
+    for step in range(terms):
+        s4 = torch.addcmul(s3[1:], s4, z4)
+        s3 = torch.addcmul(s2[1:], s3, z3)
+        s2 = torch.addcmul(s1[1:], s2, z2)
+        s1 = torch.addcmul(coefficient * unit, s1, z1)
+        coefficient = coefficient * (terms - step)
+    decay = torch.exp(r * (nodes[:1] - nodes))
+    p1 = torch.where(near1, decay[1:] * s1, (decay[:-1] - decay[1:]) / torch.where(near1, 1.0, d1))
+    p2 = torch.where(near2, decay[2:] * s2, (p1[:-1] - p1[1:]) / torch.where(near2, 1.0, d2))
+    p3 = torch.where(near3, decay[3:] * s3, (p2[:-1] - p2[1:]) / torch.where(near3, 1.0, d3))
+    p4 = torch.where(near4, decay[4:] * s4, (p3[:-1] - p3[1:]) / torch.where(near4, 1.0, d4))
+    return p1[0], p2[0], p3[0], p4[0]
+
+
+def _gamma_yukawa_ordered(a: Tensor, b: Tensor, r: Tensor, omega: float) -> Tensor:
+    """:func:`gamma_yukawa` for widths ``a <= b`` as a sum of positive terms, with no pole and no cancellation
+    at equal widths, at a width equal to ``omega`` or at all three equal.
+
+    The function is ``a^4 b^4 / r`` times the fourth divided difference of ``exp(-r sqrt(t))`` at the squares of
+    the nodes ``(a, a, b, b, omega)``. With the nodes in ascending order ``x0 <= ... <= x4`` and the ``p_n`` of
+    :func:`_decay_differences` it reads::
+
+        gamma = a^4 b^4 exp(-r x0) (c1 p1 + c2 r p2 + c3 r^2 p3 + c4 r^3 p4),
+
+    where the positive ``c_n`` are ratios of polynomials in the nodes whose only denominators are sums of two
+    nodes: ``c_n`` is the size of the divided difference of ``1 / ((sqrt(t) + x0) ... (sqrt(t) + x(n-1)))`` in
+    ``t`` at the squares of the remaining nodes. The form stays finite at ``r = 0``, where equal widths give
+    :func:`gamma_yukawa_onsite`.
+    """
+    a, b, r = torch.broadcast_tensors(a, b, r)
+    w = torch.full_like(a, omega)
+    below, above = w <= a, w > b
+    x0, x2, x4 = torch.where(below, w, a), torch.where(below, a, torch.where(above, b, w)), torch.where(above, w, b)
+    p1, p2, p3, p4 = _decay_differences(torch.stack([x0, a, x2, b, x4]), r)
+    ab, aw, bw, s = a * b, a + w, b + w, a + b
+    s2 = s * s
+    # c1 = (e1 e2 - e3) / (product of the sums of all pairs), with the elementary symmetric polynomials of the
+    # five nodes; c2 = c1 (x0 + x1)
+    e1 = 2.0 * s + w
+    e2 = s2 + 2.0 * (ab + w * s)
+    e3 = 2.0 * ab * s + w * (s2 + 2.0 * ab)
+    c1 = (e1 * e2 - e3) / (4.0 * ab * s2 * s2 * aw * aw * bw * bw)
+    c2 = c1 * (x0 + a)
+    # c4 = 1 / ((x0 + x4) (x1 + x4) (x2 + x4) (x3 + x4)); c3 = c4 (e2 + x3^2 + x4^2) / ((x0 + x3) (x1 + x3) (x2 + x3))
+    last = (x0 + x4) * (a + x4) * (x2 + x4) * (b + x4)
+    c3 = (e2 + b * b + x4 * x4) / (last * (x0 + b) * s * (x2 + b))
+    ab2 = ab * ab
+    return ab2 * ab2 * _decay(x0, r) * (c1 * p1 + r * (c2 * p2 + r * (c3 * p3 + r * p4 / last)))
 
 
 def gamma_yukawa_onsite(t: Tensor, omega: float) -> Tensor:
     """The Yukawa-screened gamma of a density with itself (``R = 0``)."""
-    w = omega
-    t2 = t * t
-    return t2 * t * (5.0 * t ** 6 - 16.0 * t ** 5 * w + 15.0 * t2 * t2 * w ** 2 - 5.0 * t2 * w ** 4 + w ** 6) / (
-        16.0 * (t2 - w * w) ** 4)
+    tw = t + omega
+    tw2 = tw * tw
+    return t * t * t * (5.0 * t * t + 4.0 * omega * t + omega * omega) / (16.0 * tw2 * tw2)
 
 
 def lattice_translations(cell: Tensor, pbc: Tensor, reach: float) -> Tensor:
@@ -359,7 +471,7 @@ def ewald_matrix(pos: Tensor, cell: Tensor, accuracy: float = 1e-16, split: floa
     images. Ewald splitting (``alpha = split / V^(1/3)``) with real and reciprocal sums converged to
     ``accuracy``; the reciprocal sum by structure factors."""
     from xnn.common.models.eeq import ewald_alpha, reciprocal_vectors
-    volume = torch.det(cell).abs()
+    volume = cell_volume(cell)
     alpha = split / float(volume.detach()) ** (1.0 / 3.0)
     reach = ewald_alpha(1.0, accuracy) / alpha                   # erfc(alpha reach) = accuracy
     n = pos.shape[0]
@@ -443,7 +555,9 @@ class DFTB(TightBinding):
     electronic_temperature : float
         Fermi smearing temperature in kelvin (default 0).
     scc_tolerance : float
-        The cycle ends when no charge changes by more than this between iterations (default 1e-5).
+        The cycle ends when no charge changes by more than this between iterations (default 1e-5). A model
+        that computes in float32 (``pure_float32``) takes at least 1e-5, a few times the round-off of its
+        charges.
     max_iter : int
         Iteration limit of the self-consistent cycle.
     mixing, history : float, int
@@ -662,6 +776,7 @@ class DFTB(TightBinding):
         opts = dict(options)
         kind = str(opts.pop("model", "d3")).lower()
         if kind == "d4":
+            from xnn.common.models.constants import register_constant
             from xnn.common.models.d4 import DFTD4
             opts.setdefault("s6", 1.0)
             cutoff = {"cutoff_pair": 64.0, "cutoff_triple": 40.0, "cutoff_cn": 40.0, "cutoff_eeq_cn": 40.0}
@@ -669,10 +784,12 @@ class DFTB(TightBinding):
             torch.set_default_dtype(torch.float64)
             try:
                 d4 = DFTD4(**opts, **{k: v * BOHR for k, v in cutoff.items()})
+                # covalent radii tabulated in Angstrom, converted with the Bohr radius of the DFTB models; set as
+                # the exact constant too, which a float64 cast restores
+                exact = d4.__dict__["_exact_constants"]["rcov"]
+                register_constant(d4, "rcov", exact * (d4.bohr / DFTB.bohr), persistent=False)
             finally:
                 torch.set_default_dtype(previous)
-            # covalent radii tabulated in Angstrom, converted with the Bohr radius of the DFTB models
-            d4.rcov.mul_(d4.bohr / DFTB.bohr)
             return d4
         if kind != "d3":
             raise ValueError(f"dispersion model must be 'd3' or 'd4', got {options.get('model')!r}")
@@ -726,18 +843,18 @@ class DFTB(TightBinding):
         """Whether a batch on a GPU is small enough for the host (fast path, see :attr:`host_basis`)."""
         if self.use_fast is False or data.pos.device.type != "cuda" or self.trainable:
             return False
-        per_element = torch.zeros(max(self.lmax) + 1, dtype=torch.float64)
+        per_element = torch.zeros(max(self.lmax) + 1, dtype=torch.long)
         for z, l in self.lmax.items():
             per_element[z] = (l + 1) ** 2
         z = data.atomic_numbers.long().cpu().clamp(max=per_element.shape[0] - 1)
-        counts = torch.zeros(data.num_graphs, dtype=torch.float64).index_add(0, data.batch.cpu(), per_element[z])
+        counts = torch.zeros(data.num_graphs, dtype=torch.long).index_add(0, data.batch.cpu(), per_element[z])
         return float((counts * counts).sum()) <= float(self.host_basis) ** 2
 
     def _host_model(self) -> "DFTB":
         """This model on the host with the same options (kept apart from the registered modules, so that it stays
         there)."""
         options = (self.scc_tolerance, self.max_iter, self.mixing, self.history, self.electronic_temperature,
-                   self.damping_exponent, self.use_fast)
+                   self.damping_exponent, self.use_fast, self.work_dtype())
         twin = self.__dict__.get("_twin")
         if twin is None or self.__dict__.get("_twin_options") != options:
             self.__dict__["_twin"] = None
@@ -837,10 +954,13 @@ class DFTB(TightBinding):
 
     def _table(self, za: int, zb: int, which: str, dtype, device) -> Tuple[Tensor, float, Tensor]:
         """The rows of one matrix of the file ``za-zb`` that the interpolation uses, its grid and the
-        correction of its tail join (``tail_correction``)."""
+        correction of its tail join (``tail_correction``; of a trained float32 table none: the correction is
+        far below its round-off, and differences of float32 rows do not resolve it)."""
         f = self.skset.pair(za, zb)
         if "tables" in self.trainable:
             table = self.params[f"{which}_{za}_{zb}"].to(device=device, dtype=dtype)
+            if dtype == torch.float32:
+                return table, f.grid, torch.zeros(3, table.shape[1], dtype=dtype, device=device)
             ends = tail_correction(table.detach().to("cpu", torch.float64).numpy(), f.grid)
             return table, f.grid, torch.as_tensor(ends, dtype=dtype, device=device)
         k = (za, zb, which, dtype, device)
@@ -956,12 +1076,12 @@ class DFTB(TightBinding):
         if cell is not None and pbc is not None and bool(pbc.any()):
             if bool((pbc.any(-1) & ~pbc.all(-1)).any()):
                 raise NotImplementedError("DFTB handles molecules and structures periodic in all three directions")
-            lattice = (cell.to(torch.float64) / self.bohr, pbc.all(-1))
+            lattice = (cell.to(self.work_dtype(data.pos.dtype)) / self.bohr, pbc.all(-1))
         kgrid = None
         if lattice is not None and self.kpoints is not None and math.prod(self.kpoints["grid"]) > 1:
             if self.density_mixing:
                 raise NotImplementedError("range separation, the onsite correction and DFTB+U need the Gamma point")
-            axes = [(torch.arange(n, dtype=torch.float64) + s) / n
+            axes = [(torch.arange(n, dtype=lattice[0].dtype) + s) / n
                     for n, s in zip(self.kpoints["grid"], self.kpoints["shift"])]
             kgrid = torch.stack(torch.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
             kgrid, kweight = self._time_reversal(kgrid)
@@ -1205,6 +1325,9 @@ class DFTB(TightBinding):
             return half, half.clone()
         return super()._electron_counts(n_el, multiplicity, dtype, device)
 
+    #: The largest charge change of float32 iterations stays at a few 1e-6 (round-off); see ``scc_tolerance``.
+    float32_scc_threshold = 1e-5
+
     def _scc_threshold(self) -> float:
         return self.scc_tolerance if self.scc else math.inf
 
@@ -1257,7 +1380,7 @@ class DFTB(TightBinding):
                     # equal Hubbard parameters: the derivative of the short-range part S(U, U) in the common U
                     # (twice the partial one), as the method defines Gamma for that case
                     close = 3.2 * (ua.detach() - ub.detach()).abs() < EQUAL_WIDTHS
-                    both = torch.where(close, 2.0, 1.0).to(dtype)
+                    both = 1.0 + close.to(dtype)
                     dh = self._damping_slope(ua, ub, r, damp) * h                    # dh / dU_a = dh / dU_b
                     # the H5 factor scales gamma in the second-order energy only, not Gamma
                     out["Gamma_ab"] = -(both * sa * h + short * dh) * derivs.index_select(0, si)
@@ -1367,7 +1490,7 @@ class DFTB(TightBinding):
             derivs = torch.tensor([self.hubbard_derivatives.get(zl[a], 0.0) for a in site_atom.tolist()],
                                   dtype=dtype, device=device)
             sa, sb = torch.autograd.grad(short.sum(), (ua, ub), create_graph=outer)
-            both = torch.where(3.2 * (ua.detach() - ub.detach()).abs() < EQUAL_WIDTHS, 2.0, 1.0).to(dtype)
+            both = 1.0 + (3.2 * (ua.detach() - ub.detach()).abs() < EQUAL_WIDTHS).to(dtype)
             dh = self._damping_slope(ua, ub, r, damp) * h
             ga = -(both * sa * h + short * dh) * derivs.index_select(0, i)
             gb = -(both * sb * h + short * dh) * derivs.index_select(0, j)
@@ -1675,11 +1798,12 @@ class DFTB(TightBinding):
         disp = zero.index_add(0, batch, node / d3.hartree)
         out = {"total": rep + disp, "repulsion": rep, "dispersion": disp}
         if self.hh_repulsion:
-            hh = (z.index_select(0, pi) == 1) & (z.index_select(0, pj) == 1)
+            hh = (z.index_select(0, pi) == 1) & (z.index_select(0, pj) == 1) & (dij.norm(dim=-1) < HH_CUTOFF)
             r_aa = dij.norm(dim=-1) * self.bohr
             height, steepness, middle = HH_REPULSION
-            e_hh = height / (1.0 + torch.exp(steepness * (r_aa / middle - 1.0)))
-            hh = hh & (dij.norm(dim=-1) < HH_CUTOFF)
+            # the exponent of the pairs within the cutoff only: far beyond it the exponential overflows
+            exponent = torch.where(hh, steepness * (r_aa / middle - 1.0), torch.zeros_like(r_aa))
+            e_hh = height / (1.0 + torch.exp(exponent))
             e_hh = torch.where(hh, torch.where(image, 0.5 * e_hh, e_hh), torch.zeros_like(r_aa))
             out["hh_repulsion"] = zero.index_add(0, batch.index_select(0, pi), e_hh)
             out["total"] = out["total"] + out["hh_repulsion"]
@@ -1701,10 +1825,13 @@ class DFTB(TightBinding):
             for k, c in enumerate(f.polynomial, start=2):
                 out = out + c * x ** k
             return out
-        starts = torch.as_tensor(spline.knots[:-1], dtype=r.dtype, device=r.device)
-        coef = torch.as_tensor(spline.coefficients, dtype=r.dtype, device=r.device)
-        a1, a2, a3 = spline.head
         key = f"{min(za, zb)}_{max(za, zb)}"
+        k = ("spline", key, r.dtype, r.device)
+        if k not in self._tables:
+            self._tables[k] = (torch.as_tensor(spline.knots[:-1], dtype=r.dtype, device=r.device),
+                               torch.as_tensor(spline.coefficients, dtype=r.dtype, device=r.device))
+        starts, coef = self._tables[k]
+        a1, a2, a3 = spline.head
         if "repulsive" in self.trainable:
             coef = self.params[f"spline_{key}"].to(device=r.device, dtype=r.dtype)
             a1, a2, a3 = self.params[f"head_{key}"].to(device=r.device, dtype=r.dtype)

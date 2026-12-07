@@ -210,7 +210,7 @@ template <typename T> struct LoopT : Loop {
   void settle(bool on, double tol_density, double tol_energy) override {
     tol[0] = T(tol_density);
     tol[1] = T(tol_energy);
-    tol[2] = T(1.0e4 * tol_density);
+    tol[2] = T((sizeof(T) == 4 ? 40.0 : 1.0e4) * tol_density);
     for (int64_t b = 0; b < B; ++b) settling[b] = on;
   }
 
@@ -504,7 +504,7 @@ template <typename T> struct LoopT : Loop {
       }
       // changes within the round-off of the energy (16 units in its last place) count as none
       const T en = T(energy[b]);
-      const T de = std::abs(en - eold[b]) - T(3.552713678800501e-15) * std::abs(en);
+      const T de = std::abs(en - eold[b]) - T(16) * std::numeric_limits<T>::epsilon() * std::abs(en);
       dE[b] = active[b] ? std::max(de, T(0)) : T(0);
       eold[b] = en;
     }

@@ -61,7 +61,9 @@ class TightBindingExport(nn.Module):
             top = min(max(int(math.ceil(nel)), 1), n)
             mid = 0.5 * (float(eps[top - 1]) + float(eps[min(top, n - 1)]))
             lo, hi = float(eps.min()) - 1.0, float(eps.max()) + 1.0
-            target = 4.0 * 2.220446049250313e-16 * max(nel, 1.0)
+            # the electron count to four units of round-off of the levels' dtype
+            target = 4.0 * (1.1920928955078125e-07 if eps.dtype == torch.float32
+                            else 2.220446049250313e-16) * max(nel, 1.0)
             for _ in range(200):
                 f = 0.5 * (1.0 - torch.tanh(0.5 * (eps - mid) / self.kt))
                 res = float(f.sum()) - nel
@@ -87,10 +89,18 @@ class TightBindingExport(nn.Module):
             return xs[0] + beta * rs[0]
         R = torch.stack(rs)
         A = R @ R.t()
-        A = A + torch.eye(m, dtype=A.dtype, device=A.device) * 1e-14 * A.diagonal().max()
-        w, info = torch.linalg.solve_ex(A, torch.ones(m, dtype=A.dtype, device=A.device))
+        # the regularization of the eager model (_anderson): in float32 of the equations with a unit diagonal
+        eye = torch.eye(m, dtype=A.dtype, device=A.device)
+        scale = torch.ones(m, dtype=A.dtype, device=A.device)
+        if A.dtype == torch.float32:
+            scale = A.diagonal().clamp_min(1e-37).rsqrt()
+            A = A * scale[:, None] * scale[None, :] + eye * 5e-6
+        else:
+            A = A + eye * 1e-14 * A.diagonal().max()
+        w, info = torch.linalg.solve_ex(A, scale)
         if int(info) != 0:
             return xs[m - 1] + beta * rs[m - 1]
+        w = w * scale
         c = w / w.sum()
         return (c[:, None] * (torch.stack(xs) + beta * R)).sum(0)
 

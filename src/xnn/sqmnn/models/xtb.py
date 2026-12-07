@@ -136,7 +136,8 @@ class GFN(TightBinding):
     accuracy : float
         Scale of the convergence threshold of the cycle, as in the xtb program (default 1.0, its
         tightest 0.0001): the cycle ends when the root-mean-square change of the shell charges and
-        atomic moments of every structure is below ``2e-5 * accuracy``.
+        atomic moments of every structure is below ``2e-5 * accuracy``. A model that computes in float32
+        (``pure_float32``) takes at least 5e-6, a few times the round-off of that change.
     mixing : float
         Damping of the Anderson mixing.
     history : int
@@ -296,8 +297,9 @@ class GFN(TightBinding):
         return values
 
     def table(self, name: str) -> Tensor:
-        """One table of :meth:`_element_tables` (a parameter when it is trained)."""
-        return getattr(self, f"table_{name}").double()
+        """One table of :meth:`_element_tables` (a parameter when it is trained), in the dtype the model
+        computes in."""
+        return getattr(self, f"table_{name}").to(self.work_dtype())
 
     def set_use_fast(self, use_fast) -> "GFN":
         """Choose the fast path: ``True``, ``False`` or ``"auto"``.
@@ -334,8 +336,8 @@ class GFN(TightBinding):
         if self.use_fast is False or data.pos.device.type != "cuda" or self.trainable:
             return False
         per_element = torch.tensor([sum(2 * l + 1 for _, l in self.par.shells.get(z, ())) for z in range(MAX_Z + 1)],
-                                   dtype=torch.float64)
-        counts = torch.zeros(data.num_graphs, dtype=torch.float64).index_add(
+                                   dtype=torch.long)
+        counts = torch.zeros(data.num_graphs, dtype=torch.long).index_add(
             0, data.batch.cpu(), per_element[data.atomic_numbers.long().cpu()])
         return float((counts * counts).sum()) <= float(self.host_basis) ** 2
 
@@ -343,7 +345,7 @@ class GFN(TightBinding):
         """This model on the host with the same options (kept apart from the registered modules, so
         that it stays there)."""
         options = (self.accuracy, self.max_iter, self.mixing, self.history, self.electronic_temperature, self.guess,
-                   self.use_fast)
+                   self.use_fast, self.work_dtype())
         twin = self.__dict__.get("_twin")
         if twin is None or self.__dict__.get("_twin_options") != options:
             self.__dict__["_twin"] = None
@@ -1444,7 +1446,7 @@ class GFN0(GFN):
 
     def _begin(self, z: Tensor, pos: Tensor, batch: Tensor, n_struct: int, charge: Tensor) -> None:
         """Charges, coordination numbers and electrostatic energy of the charge model."""
-        model = self.charge_model
+        model = self.charge_model.to(pos.dtype)
         if set(self.trainable) & set(self.charge_tables):
             # trained parameters of the charge model: it reads the tables
             for buffer, key in zip(("eeq_chi", "eeq_kcnchi", "eeq_eta", "eeq_rad"), self.charge_tables):
@@ -1561,7 +1563,7 @@ class GFN0(GFN):
         # two-body D4 dispersion
         ei = torch.cat([torch.stack([i, j]), torch.stack([j, i])], 1)
         dij = pos.index_select(0, j) - pos.index_select(0, i)
-        d4 = self.d4
+        d4 = self.d4.to(dt)
         out = d4.evaluate(z, pos * BOHR, ei, torch.cat([dij, -dij]) * BOHR, batch, n_struct,
                           torch.zeros(n_struct, 3, 3, dtype=dt, device=dev),
                           torch.zeros(n_struct, 3, dtype=torch.bool, device=dev), state["charge"])

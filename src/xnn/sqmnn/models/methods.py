@@ -49,20 +49,21 @@ class _PM6Family(NDDO):
 
 def _corrections(model, data: AtomicGraph, pos: Tensor) -> Tensor:
     names = ("YNE", "DISP", "HBOND") + (("HH_SHORT",) if model.hh_short else ())
-    constants = [model.correction_constants(name) for name in names]
+    constants = [model.correction_constants(name).to(pos.dtype) for name in names]
     flags = (model.yne_switch == "smooth", model.hbond_switch == "smooth", model.hbond_torsion == "smooth")
     if pos.is_cuda:
         # on a GPU the terms (small, with host searches per molecule) run on the host: the positions and constants
         # go there in one copy, the per-atom result comes back in one (with derivatives)
-        flat = torch.cat([pos.reshape(-1)] + [c.to(pos.dtype) for c in constants]).cpu()
+        flat = torch.cat([pos.reshape(-1)] + constants).cpu()
         parts = flat.split([pos.numel()] + [c.numel() for c in constants])
         ids = torch.stack([data.atomic_numbers.long(), data.batch.long()]).cpu()
         out = batch_corrections(model.correction_kind, ids[0].tolist(), parts[0].view(pos.shape), ids[1],
-                                data.num_graphs, correction_tables(torch.device("cpu")), model.peptide_barrier,
+                                data.num_graphs, correction_tables(torch.device("cpu"), pos.dtype),
+                                model.peptide_barrier,
                                 *parts[1:4], *flags, parts[4] if model.hh_short else None)
         return out.to(pos.device)
     return batch_corrections(model.correction_kind, data.atomic_numbers.tolist(), pos, data.batch, data.num_graphs,
-                             correction_tables(pos.device), model.peptide_barrier, *constants[:3], *flags,
+                             correction_tables(pos.device, pos.dtype), model.peptide_barrier, *constants[:3], *flags,
                              constants[3] if model.hh_short else None)
 
 
@@ -138,9 +139,15 @@ class PM6ORG(_PM6Family):
         super().__init__(*args, **kwargs)
         from xnn.common.models.d3 import DFTD3
         par = self.global_table
-        self.d3 = DFTD3(damping="zero", s6=float(par[7]), rs6=float(par[9]), alp=float(par[8]),
-                        s8=float(par[10]), rs8=1.0, references="2010", cutoff_pair=15.0,
-                        cutoff_triple=15.0, cutoff_cn=1.0e4)
+        # the D3 tables in float64 whatever the default dtype, as the rest of the model computes
+        previous = torch.get_default_dtype()
+        torch.set_default_dtype(torch.float64)
+        try:
+            self.d3 = DFTD3(damping="zero", s6=float(par[7]), rs6=float(par[9]), alp=float(par[8]),
+                            s8=float(par[10]), rs8=1.0, references="2010", cutoff_pair=15.0,
+                            cutoff_triple=15.0, cutoff_cn=1.0e4)
+        finally:
+            torch.set_default_dtype(previous)
 
     steric_pairs = True
 

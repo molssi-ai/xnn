@@ -154,6 +154,11 @@ def _bond_order_args(bo: Optional[BondOrder]) -> list:
     return [bo, bo.coef, bo.lower, bo.width] if bo is not None else [None, None, None, None]
 
 
+def _as(t: Tensor, dtype: Optional[torch.dtype]) -> Tensor:
+    """``t`` in ``dtype`` where given."""
+    return t if dtype is None else t.to(dtype)
+
+
 def _element_pair(key) -> Tuple[int, int]:
     """The atomic numbers of an element pair written ``"C-N"``."""
     parts = str(key).split("-")
@@ -319,7 +324,29 @@ def _result_on(device: torch.device, result: SCFResult) -> SCFResult:
 
 class ColdStartSCF:
     """The SCF of a cold start of a model with the attributes ``max_iter``, ``tol_density``, ``tol_energy``,
-    ``scf_starts``, ``restart_gap`` and ``search_starts`` (see :class:`NDDO`)."""
+    ``scf_starts``, ``restart_gap`` and ``search_starts`` (see :class:`NDDO`), and the dtype such a model (with
+    its parameters in ``element_table``) computes in."""
+
+    #: The dtype of the model this one is a part of, where that model keeps these tables in float64 whatever its
+    #: own dtype (PM6-ML); ``None``: the dtype of the tables.
+    model_dtype: Optional[torch.dtype] = None
+
+    @property
+    def computes_in_float64(self) -> bool:
+        """Whether the dtype of the model's tables says nothing about the dtype of a model that holds it (see
+        :func:`~xnn.common.models.outputs.dtype_source`): it computes in float64 whatever its dtype, except a
+        float32 model with ``pure_float32``, or its tables are kept in float64 (:attr:`model_dtype`)."""
+        return self.work_dtype() == torch.float64 or self.element_table.dtype == torch.float64
+
+    def work_dtype(self) -> torch.dtype:
+        """The dtype every step computes in: float64, or float32 in a float32 model with ``pure_float32`` (see
+        :func:`~xnn.common.models.base.set_pure_float32`)."""
+        model_dtype = self.element_table.dtype if self.model_dtype is None else self.model_dtype
+        return torch.float32 if self.pure_float32 and model_dtype == torch.float32 else torch.float64
+
+    def _kernels(self) -> bool:
+        """Whether the C++ kernels may run (see :func:`~.scf.run_scf`): not where the model computes in float32."""
+        return self.work_dtype() == torch.float64
 
     def _cold_scf(self, layout: Layout, H: Tensor, W1: Tensor, W2: Tensor, n_alpha: Tensor, n_beta: Tensor,
                   uhf: bool, open_shell: Tensor, guess: Tensor, bond_order: Optional[BondOrder] = None,
@@ -332,7 +359,7 @@ class ColdStartSCF:
         def start(lay, h, w1, w2, na, nb, g, bo, kt, steps, cache, key, spin=None, schedule=None):
             return run_scf(lay, h, w1, w2, na, nb, uhf, g, self.max_iter, self.tol_density, self.tol_energy,
                            smearing=kt, smear_steps=steps, spin_guess=spin, graph_cache=cache, graph_key=key,
-                           bond_order=bo, schedule=schedule)
+                           bond_order=bo, schedule=schedule, kernels=self._kernels())
         full = (layout, H, W1, W2, n_alpha, n_beta, guess, bond_order)
         result = start(*full, *self.scf_starts[0], graph_cache, graph_key)
         # the other runs where the first may have settled in an excited aufbau state: all of them in one batch,
@@ -463,7 +490,14 @@ class NDDO(ColdStartSCF, InteratomicPotential):
     max_iter, tol_density, tol_energy : optional
         SCF iteration limit and convergence thresholds (density, eV). A
         converged structure also has an orbital gradient (largest element of
-        ``F P - P F``) below ``1e4 tol_density`` (eV).
+        ``F P - P F``) below ``1e4 tol_density`` (eV). A float32 model with
+        ``pure_float32`` iterates in float32, where these thresholds are out
+        of reach: the density threshold is then at least ``0.4 eps`` times
+        the largest element of the core Hamiltonian in eV (``eps`` of
+        float32: 5e-6 at 100 eV), the orbital gradient's 40 times the
+        density's, an energy change counts from 16 units in the last place
+        of the energy on, and the density response is solved to ``16 eps``
+        of its right-hand side (see :func:`~.scf.float32_tolerance`).
     corrections : bool, optional
         Include the method's post-SCF and molecular-mechanics corrections
         (default ``True``; switching them off reproduces MOPAC's ``NOMM`` and
@@ -584,6 +618,8 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         self._q_cache = {}
         # the pairs of the bond-order term per batch composition (see _bond_order_pairs)
         self._bo_pairs = _PlanCache()
+        # the dtype of the kept plans, graphs and SCF solutions (see _forget)
+        self._state_dtype = torch.float64
 
         nz = el.MAX_Z + 1
         table = torch.zeros(len(_ELEMENT_NAMES), nz, dtype=torch.float64)
@@ -652,27 +688,32 @@ class NDDO(ColdStartSCF, InteratomicPotential):
 
     # parameter access
 
-    def element_parameter(self, name: str, given: Optional[Dict[str, Tensor]] = None) -> Tensor:
-        """Per-element table ``(MAX_Z + 1,)`` of a parameter (trainable copy if any, or the one ``given``)."""
+    def element_parameter(self, name: str, given: Optional[Dict[str, Tensor]] = None,
+                          dtype: Optional[torch.dtype] = None) -> Tensor:
+        """Per-element table ``(MAX_Z + 1,)`` of a parameter (trainable copy if any, or the one ``given``), cast
+        to ``dtype`` where given."""
         if given and name in given:
-            return given[name]
+            return _as(given[name], dtype)
         if name in self.params:
-            return self.params[name]
-        return self.element_table[_ELEMENT_NAMES.index(name)]
+            return _as(self.params[name], dtype)
+        return _as(self.element_table, dtype)[_ELEMENT_NAMES.index(name)]
 
-    def pair_parameter(self, name: str, given: Optional[Dict[str, Tensor]] = None) -> Tensor:
+    def pair_parameter(self, name: str, given: Optional[Dict[str, Tensor]] = None,
+                       dtype: Optional[torch.dtype] = None) -> Tensor:
         """Symmetric diatomic table ``(MAX_Z + 1, MAX_Z + 1)`` of ``ALPB`` or ``XFAC`` (from the trainable copy if
-        any, or the one ``given``)."""
+        any, or the one ``given``), cast to ``dtype`` where given."""
         if (given and name in given) or name in self.params:
-            m = given[name] if given and name in given else self.params[name]
+            m = _as(given[name] if given and name in given else self.params[name], dtype)
             return 0.5 * (m + m.transpose(0, 1))
-        return self.pair_table[PAIR_PARAMETERS.index(name)]
+        return _as(self.pair_table, dtype)[PAIR_PARAMETERS.index(name)]
 
-    def global_parameters(self, given: Optional[Dict[str, Tensor]] = None) -> Tensor:
-        """The ``PARn`` values ``(61,)`` (index ``n``; the trainable copy if any, or the one ``given``)."""
+    def global_parameters(self, given: Optional[Dict[str, Tensor]] = None,
+                          dtype: Optional[torch.dtype] = None) -> Tensor:
+        """The ``PARn`` values ``(61,)`` (index ``n``; the trainable copy if any, or the one ``given``), cast to
+        ``dtype`` where given."""
         if given and "PAR" in given:
-            return given["PAR"]
-        return self.params["PAR"] if "PAR" in self.params else self.global_table
+            return _as(given["PAR"], dtype)
+        return _as(self.params["PAR"] if "PAR" in self.params else self.global_table, dtype)
 
     def correction_constants(self, name: str) -> Tensor:
         """The constants of a correction, the trainable copy if any: ``"YNE"`` (see
@@ -754,7 +795,7 @@ class NDDO(ColdStartSCF, InteratomicPotential):
                 pa, pb = pa[keep], pb[keep]
             entry = None
             if pa.shape[0] > 0:
-                zero = pos.new_zeros(pa.shape[0], dtype=torch.float64)
+                zero = pos.new_zeros(pa.shape[0])
                 entry = (pa, pb, take0(z, pa), take0(z, pb),
                          bond_order_index(layout.atom_struct, layout.ao, pa, pb, n_struct, layout.n_basis, zero,
                                           zero, zero))
@@ -787,15 +828,15 @@ class NDDO(ColdStartSCF, InteratomicPotential):
     def bond_order_values(self, za: Tensor, zb: Tensor, r: Tensor) -> Tuple[Tensor, Tensor, Tensor]:
         """The values of :class:`~.bond_order.BondOrder` (eV, window edge and width) of pairs of atomic numbers
         ``za``, ``zb`` at distances ``r`` (Angstrom); zero energy for pairs without an entry."""
-        return bond_order_pair_values(self.bond_order_slots, self.term_values("BOND_ORDER"),
-                                      self.term_values("BOND_ORDER_WINDOW"), self.term_values("BOND_ORDER_CUTOFF"),
-                                      za, zb, r)
+        return bond_order_pair_values(self.bond_order_slots, self.term_values("BOND_ORDER").to(r.dtype),
+                                      self.term_values("BOND_ORDER_WINDOW").to(r.dtype),
+                                      self.term_values("BOND_ORDER_CUTOFF").to(r.dtype), za, zb, r)
 
     def resonance_factors(self, za: Tensor, zb: Tensor) -> Tensor:
         """The factors ``kappa`` ``(P, 1)`` or ``(P, 2)`` of :func:`~.core.resonance_overlap` of pairs of atomic
         numbers ``za``, ``zb`` (zero for pairs without an entry)."""
         slot = self.resonance_slots[za, zb]
-        values = self.term_values("RESONANCE_OVERLAP")
+        values = self.term_values("RESONANCE_OVERLAP").to(self.work_dtype())
         rows = values.index_select(0, slot.clamp(min=0))
         return torch.where((slot >= 0)[:, None], rows, torch.zeros_like(rows))
 
@@ -836,14 +877,16 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         return NDDOExport(self)
 
     def core_parameters(self, given: Optional[Dict[str, Tensor]] = None) -> Dict[str, Tensor]:
-        """The parameter tables of the core-core terms (trainable copies where trained); ``given``: trained
-        parameters (by name, as in :attr:`params`) in place of the model's, such as the inputs of a graph."""
-        out = {name: self.pair_parameter(name, given) for name in ("XFAC", "ALPB")}
-        out["ALP"] = self.element_parameter("ALP", given)
+        """The parameter tables of the core-core terms (trainable copies where trained), in the dtype the model
+        computes in; ``given``: trained parameters (by name, as in :attr:`params`) in place of the model's, such
+        as the inputs of a graph."""
+        dtype = self.work_dtype()
+        out = {name: self.pair_parameter(name, given, dtype) for name in ("XFAC", "ALPB")}
+        out["ALP"] = self.element_parameter("ALP", given, dtype)
         for n in (1, 2, 3):
             for j in (1, 2, 3, 4):
-                out[f"FN{n}{j}"] = self.element_parameter(f"FN{n}{j}", given)
-        out["PAR"] = self.global_parameters(given)
+                out[f"FN{n}{j}"] = self.element_parameter(f"FN{n}{j}", given, dtype)
+        out["PAR"] = self.global_parameters(given, dtype)
         return out
 
     def corrections(self, data: AtomicGraph, pos: Tensor) -> Tensor:
@@ -860,17 +903,29 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         # only the NDDO parameters and tables enter (not those of submodules such as a dispersion term)
         own = list(self.params.values()) + list(self.buffers(recurse=False))
         frozen = not (torch.is_grad_enabled() and any(p.requires_grad for p in self.params.values()))
-        key = (tuple(uz), str(self.element_table.device), tuple(t._version for t in own))
+        # in the dtype the model computes in, whatever that of the tables
+        dtype = self.work_dtype()
+        key = (tuple(uz), str(self.element_table.device), dtype, tuple(t._version for t in own))
         if frozen and key in self._q_cache:
             return self._q_cache[key]
         if self.element_table.is_cuda and self._graph_cache() is not None:
-            q = _host_quantities(uz, {name: self.element_parameter(name) for name in _ELEMENT_NAMES})
+            q = _host_quantities(uz, {name: self.element_parameter(name, dtype=dtype) for name in _ELEMENT_NAMES})
         else:
             idx = torch.as_tensor(list(uz), device=self.element_table.device)
-            q = element_quantities(uz, {name: self.element_parameter(name)[idx] for name in _ELEMENT_NAMES})
+            q = element_quantities(uz, {name: self.element_parameter(name, dtype=dtype)[idx]
+                                        for name in _ELEMENT_NAMES})
         if frozen:
             self._q_cache = {key: q}
         return q
+
+    def _forget(self, dtype: torch.dtype) -> None:
+        """Drop the plans, graphs, derived quantities and SCF solutions kept from evaluations in another dtype
+        (``pure_float32`` was switched); those kept from now on are of ``dtype``."""
+        for cache in (self._scf_graphs, self._plans, self._padded, self._warm, self._bo_pairs):
+            cache.clear()
+        self._q_cache = {}
+        self.last_scf = None
+        self._state_dtype = dtype
 
     def set_use_fast(self, use_fast) -> "NDDO":
         """Choose the fast path: ``True``, ``False`` or ``"auto"``.
@@ -1007,9 +1062,10 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         valid = torch.arange(n_basis, device=device).unsqueeze(0) < counts.unsqueeze(1)
         layout = Layout(n_struct, n_basis, k, batch_w, ao, pa, pb, valid)
         layout.fixed = True
-        offsets = torch.zeros(n_ghost, 3, dtype=torch.float64, device=device)
-        offsets[:, 0] = 50.0 * torch.arange(n_ghost, dtype=torch.float64, device=device)
-        pair_real = (torch.arange(n_pairs_b, device=device) < n_pairs).to(torch.float64)
+        dtype = self.work_dtype()
+        offsets = torch.zeros(n_ghost, 3, dtype=dtype, device=device)
+        offsets[:, 0] = 50.0 * torch.arange(n_ghost, dtype=dtype, device=device)
+        pair_real = (torch.arange(n_pairs_b, device=device) < n_pairs).to(dtype)
         index, spec = scf_module.pack_index([ea, z_w, n_orb, has, valid] + scf_module.layout_tensors(layout))
         plan = _Plan(q=q, ea=ea, n_orb=n_orb, k=k, pa=pa, pb=pb, layout=layout, has=has, valid=valid)
         padded = _Padded(n_real=n, real=real, pair_real=pair_real, ghost_pos=offsets, z=z_w, batch=batch_w,
@@ -1101,7 +1157,9 @@ class NDDO(ColdStartSCF, InteratomicPotential):
 
     def forward(self, data: AtomicGraph) -> Dict[str, Tensor]:
         """Heats of formation, energies, charges and dipoles of a batch of molecules."""
-        dtype = torch.float64
+        dtype = self.work_dtype()
+        if dtype != self._state_dtype:
+            self._forget(dtype)
         pos = data.pos.to(dtype)
         z = data.atomic_numbers.long()
         batch = data.batch
@@ -1181,7 +1239,7 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         n_q = len(q_in)
         # the trained parameters of the core-core terms enter the graphs as inputs (their gradients)
         core_names = [name for name in _CORE_PARAMETERS if name in self.params]
-        core_in = [self.params[name] for name in core_names]
+        core_in = [self.params[name].to(dtype) for name in core_names]
         n_core = len(core_in)
 
         def unpacked(values):
@@ -1253,7 +1311,7 @@ class NDDO(ColdStartSCF, InteratomicPotential):
                              self.tol_density, self.tol_energy, smear_steps=0,
                              spin_guess=last if uhf else None,
                              graph_cache=self._graph_cache(), graph_key=graph_key, orbitals=kept[0].orbitals,
-                             occupations=kept[0].occupations, bond_order=bo_scf)
+                             occupations=kept[0].occupations, bond_order=bo_scf, kernels=self._kernels())
         else:
             open_shell = (n_alpha != n_beta) | self.unrestricted
             if (uhf and not self.unrestricted and not bool(open_shell.all())
@@ -1324,7 +1382,7 @@ class NDDO(ColdStartSCF, InteratomicPotential):
             else:
                 lay, n_orb_, pa_, pb_, batch_ = layout, n_orb, pa, pb, batch_w
             res = energy_outputs(lay, H_, W1_, W2_, P_, uhf, e_core_, pa_, pb_, batch_, n_struct, eisol_, heat_,
-                                 corr_, bo_, homo_v, homo_s)
+                                 corr_, bo_, homo_v, homo_s, self._kernels())
             charges, dipole = charges_and_dipole(lay, P_, uhf, tore_, k, dfac, sp_mask, pd_mask, d_sp, d_pd, n_orb_,
                                                  mass_, batch_, n_struct, charge_, pos_)
             return tuple(res[key] for key in _ENERGY_KEYS) + (charges, dipole, res["homo_energy"])

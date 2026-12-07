@@ -27,6 +27,18 @@ HOST_SCF_ELEMENTS_THREADED = 110 * 110
 HOST_PSEUDO_MIN_BASIS = 64
 
 
+def gradient_tolerance(tol_density: float, single: bool) -> float:
+    """The tolerance of the orbital gradient ``F P - P F`` (eV) that goes with the density tolerance
+    ``tol_density``: ``1e4 tol_density``, or ``40 tol_density`` for float32 matrices (``single``), the ratio of
+    the round-off of their gradient to that of their density (see :func:`~.scf.float32_tolerance`)."""
+    return (40.0 if single else 1.0e4) * tol_density
+
+
+def energy_round_off(single: bool) -> float:
+    """Sixteen units in the last place of an energy (relative): changes below it count as none."""
+    return 16.0 * (1.1920928955078125e-07 if single else 2.220446049250313e-16)
+
+
 def fits(H: Tensor) -> bool:
     """Whether the SCF iterations on the core Hamiltonians ``H`` ``(B, n, n)`` run on the host: on a CPU, without
     gradients and with at most :data:`HOST_SCF_ELEMENTS` elements (:data:`HOST_SCF_ELEMENTS_THREADED` with more
@@ -148,8 +160,13 @@ class _TwoElectron:
             ka, kb = g["ka"], g["kb"]
             coul_a = np.matmul(g["Wc"], Pt[g["bb"]].reshape(-1, kb * kb, 1))
             coul_b = np.matmul(Pt[g["aa"]].reshape(-1, 1, ka * ka), g["Wc"])
-            flat = (flat + np.bincount(g["acc_a"], coul_a.reshape(-1), self.atom_size)
-                    + np.bincount(g["acc_b"], coul_b.reshape(-1), self.atom_size))
+            if flat.dtype == np.float64:
+                flat = (flat + np.bincount(g["acc_a"], coul_a.reshape(-1), self.atom_size)
+                        + np.bincount(g["acc_b"], coul_b.reshape(-1), self.atom_size))
+            else:
+                # in the arrays' dtype (bincount sums in float64)
+                np.add.at(flat, g["acc_a"], coul_a.reshape(-1))
+                np.add.at(flat, g["acc_b"], coul_b.reshape(-1))
             pair = (-exchange * np.matmul(g["Wx"], Ps[g["ab"]].reshape(-1, ka * kb, 1))).reshape(-1)
             # each off-diagonal block at (A, B) and its transpose at (B, A); every element has one source
             out[g["ab"]] = pair
@@ -288,7 +305,7 @@ class HostLoop:
         self.diis.reset()
 
     def settle(self, on: bool, tol_density: float, tol_energy: float) -> None:
-        self.tol[:] = (tol_density, tol_energy, 1.0e4 * tol_density)
+        self.tol[:] = (tol_density, tol_energy, gradient_tolerance(tol_density, self.tol.dtype == np.float32))
         self.settling.fill(on)
 
     def _fock_energy(self, P: np.ndarray):
@@ -318,7 +335,7 @@ class HostLoop:
         Fx = self.diis.extrapolate(F.transpose(1, 0, 2, 3), err.transpose(1, 0, 2, 3)).transpose(1, 0, 2, 3)
         self.Fx = np.where(self.stuck[None, :, None, None], F, Fx)
         # changes within the round-off of the energy (16 units in its last place) count as none
-        de = np.abs(energy - self.e_old) - 3.552713678800501e-15 * np.abs(energy)
+        de = np.abs(energy - self.e_old) - energy_round_off(energy.dtype == np.float32) * np.abs(energy)
         self._dE = np.where(self._active, np.maximum(de, 0.0), 0.0).astype(F.dtype, copy=False)
         self.e_old = energy.copy()
 

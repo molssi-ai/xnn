@@ -37,7 +37,8 @@ from .twocenter import pair_tables
 
 class NDDOExport(nn.Module):
     """The TorchScript core of an NDDO model: ``node_features_energy_charges`` of one molecule (energies in eV,
-    the Mulliken charges), the interface of the exported potentials' charge-predicting cores."""
+    the Mulliken charges), the interface of the exported potentials' charge-predicting cores. Its tables are in
+    the dtype the model computes in (float64, or float32 for a float32 model with ``pure_float32``)."""
 
     feather: bool
     balance: bool
@@ -64,7 +65,7 @@ class NDDOExport(nn.Module):
 
     def __init__(self, model):
         super().__init__()
-        dtype = torch.float64
+        dtype = model.work_dtype()
         device = model.element_table.device
         # the working precision the exported potential reads from the parameters (the tables are attributes)
         self.precision = nn.Parameter(torch.zeros(0, dtype=dtype, device=device), requires_grad=False)
@@ -87,7 +88,7 @@ class NDDOExport(nn.Module):
                         continue
                     self.tables[table_key(ka, kb, general)] = pair_tables(q, ka, kb, general, device, dtype)
         self.c: Dict[str, Tensor] = constants(device, dtype)
-        self.correction_data: Dict[str, Tensor] = correction_tables(device)
+        self.correction_data: Dict[str, Tensor] = correction_tables(device, dtype)
         self.yne = model.correction_constants("YNE").detach().to(device, dtype)
         self.disp = model.correction_constants("DISP").detach().to(device, dtype)
         self.hbond = model.correction_constants("HBOND").detach().to(device, dtype)
