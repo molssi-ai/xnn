@@ -18,7 +18,7 @@ from xnn.common.models.fast import FastPathModule
 from xnn.common.models.ops import he_orthogonal_, scatter_sum
 from xnn.common.models.registry import register_model
 
-from ..featurizers import BesselRBF, PolynomialCutoff, SphericalBesselBasis, real_spherical_harmonics, zonal_harmonics
+from ..featurizers import BesselRBF, PolynomialCutoff, SphericalBesselBasis, real_spherical_harmonics
 
 _MAX_Z = 100
 
@@ -70,6 +70,9 @@ class ScaleFactor(nn.Module):
         The scalar factor (a buffer, 1 until fitted).
     fitting : bool
         Whether :meth:`forward` accumulates the variances of its inputs.
+    pure_float32 : bool
+        Accumulate the variances in the input dtype instead of float64 (see
+        :func:`~xnn.common.models.base.set_pure_float32`), by default False.
     """
 
     def __init__(self):
@@ -77,14 +80,16 @@ class ScaleFactor(nn.Module):
         self.register_buffer("scale_factor", torch.tensor(1.0))
         self.register_buffer("stats", torch.zeros(3, dtype=torch.float64), persistent=False)
         self.fitting = False
+        self.pure_float32 = False
 
     def forward(self, ref: Tensor, y: Tensor) -> Tensor:
         y = y * self.scale_factor
         if self.fitting and ref.shape[0] > 1 and y.shape[0] > 1:
             # mean over features of the variance over rows, weighted by the rows of y
             n = float(y.shape[0])
-            var_ref = torch.var(ref.detach(), dim=0).mean().to(torch.float64)
-            var_y = torch.var(y.detach(), dim=0).mean().to(torch.float64)
+            dtype = y.dtype if self.pure_float32 else torch.float64
+            var_ref = torch.var(ref.detach(), dim=0).mean().to(dtype)
+            var_y = torch.var(y.detach(), dim=0).mean().to(dtype)
             self.stats.add_(torch.stack([var_ref * n, var_y * n,
                                          torch.ones_like(var_y) * n]))
         return y
@@ -608,6 +613,11 @@ class GemNet(InteratomicPotential):
     scaling factors keep activations normalized. The defaults are the paper's
     GemNet-Q (App. F, Table 6).
 
+    The spherical bases (and the statistics of the scaling-factor fit) are
+    computed in float64 whatever the model dtype; with ``pure_float32`` (see
+    :func:`~xnn.common.models.base.set_pure_float32`) a float32 model computes
+    them in float32 as well.
+
     Parameters
     ----------
     n_features : int, optional
@@ -794,7 +804,7 @@ class GemNet(InteratomicPotential):
         flat = norm_d <= 1e-9
         x = torch.where(flat, torch.zeros_like(x), x)
         y = torch.where(flat, torch.sqrt(torch.clamp(1.0 - z * z, min=1e-18)), y)
-        return cos_abd, real_spherical_harmonics(self.n_spherical - 1, x, y, z)
+        return cos_abd, real_spherical_harmonics(self.n_spherical - 1, x, y, z, self.cbf.pure_float32)
 
     def _plan(self, edge_index: Tensor, edge_vec: Tensor, num_nodes: int) -> Dict[str, Tensor]:
         """The index work of an evaluation (see :func:`index_plan`)."""
@@ -835,12 +845,12 @@ class GemNet(InteratomicPotential):
         fast3 = (len(self.interactions) > 0 and self.interactions[0].trip.fast_active
                  and not torch.jit.is_scripting())
         if fast3:
-            cbf3_sph = zonal_harmonics(L - 1, cos_cab)                # (T, L)
+            cbf3_sph = self.cbf.angular(cos_cab)                      # (T, L)
         else:
             if kmax3 < 0:
                 kmax3 = int(t_k.max()) + 1 if t_k.shape[0] > 0 else 0
             sph3 = vec.new_zeros(num_emb, kmax3, L)
-            sph3[t_out, t_k] = zonal_harmonics(L - 1, cos_cab)
+            sph3[t_out, t_k] = self.cbf.angular(cos_cab)
             cbf3_sph = sph3.transpose(1, 2)
         # the down-projection acts on the radial part only (App. D); its effective
         # weight comes from the layer itself, so adapters such as LoRA apply
@@ -863,7 +873,7 @@ class GemNet(InteratomicPotential):
             cos_abd, sph4 = self._quadruplet_angles(vec, r, v_ba, r_ba, plan)
             # e_CBF(x_ba, phi_abd) with the interaction cutoff, per intermediate triplet
             rad_ba = self.cbf_int.radial(r_ba) * self.int_envelope(r_ba)[:, None, None]
-            y_abd = zonal_harmonics(L - 1, cos_abd.clamp(-1.0, 1.0))
+            y_abd = self.cbf_int.angular(cos_abd.clamp(-1.0, 1.0))
             cbf4 = self.lin_cbf4((rad_ba[intm_q] * y_abd[:, :, None]).reshape(-1, L * N))
             # e_SBF(x_ca, phi_cab, theta_cabd): radial part per edge, angular per quadruplet
             quad = self.interactions[0].quad if len(self.interactions) > 0 else None
@@ -1043,6 +1053,8 @@ class GemNet(InteratomicPotential):
         self.use_fast = False
         self.eval()
         for name, factor in self.scale_factors().items():
+            if factor.pure_float32:
+                factor.stats = factor.stats.to(factor.scale_factor.dtype)
             factor.stats.zero_()
             factor.fitting = True
             try:
