@@ -7,7 +7,7 @@ kernel forms the kernel factors of every pair of a structure and a training term
 (and the energies), a second contracts them with the training terms into the
 gradient. A third pass of the same two kernels gives Hessian-vector products, so
 forces stay differentiable (Hessians) as in the reference. The arithmetic is
-float64, as in the reference, whatever the model's dtype.
+float64, as in the reference (the model computes in float64 only).
 """
 from __future__ import annotations
 
@@ -27,6 +27,6 @@ AUTO_POLICY_TRAINING = AutoPolicy(min_edges_float64={"T4": 6_000}, default_min_e
 
 
 def supported(device: torch.device, dtype: torch.dtype) -> bool:
-    """Triton kernels on a CUDA device (the expansion is evaluated in float64)."""
+    """Triton kernels on a CUDA device for descriptors of ``dtype`` (the model passes float64)."""
     from xnn.common.models.dispersion_fast._triton import supported as triton_supported
     return triton_supported(device, dtype)

@@ -26,7 +26,7 @@ PROGRAMS_PER_SM = 4
 
 @triton.jit
 def _poly(c_ptr, off: tl.constexpr, n: tl.constexpr, r):
-    """``sum_k c[off + k] r^k`` by Horner's rule (float64 coefficients from memory)."""
+    """``sum_k c[off + k] r^k`` by Horner's rule (coefficients from memory, in the dtype of ``r``)."""
     out = tl.zeros_like(r) + tl.load(c_ptr + off + n - 1)
     for k in tl.static_range(n - 1):
         out = out * r + tl.load(c_ptr + off + n - 2 - k)
@@ -53,10 +53,11 @@ def _pairs_kernel(x_ptr, v_ptr, xp_ptr, wp_ptr, ec_ptr, c_ptr, alpha_ptr, beta_p
     mj = oj < J
     ob64 = ob.to(tl.int64)
     oj64 = oj.to(tl.int64)
-    r2 = tl.zeros((BB, BJ), tl.float64)
-    s = tl.zeros((BB, BJ), tl.float64)
-    dv = tl.zeros((BB, BJ), tl.float64)
-    wv = tl.zeros((BB, BJ), tl.float64)
+    # sums in the dtype of the descriptors (float64 unless the model is pure float32)
+    r2 = tl.zeros((BB, BJ), x_ptr.dtype.element_ty)
+    s = tl.zeros((BB, BJ), x_ptr.dtype.element_ty)
+    dv = tl.zeros((BB, BJ), x_ptr.dtype.element_ty)
+    wv = tl.zeros((BB, BJ), x_ptr.dtype.element_ty)
     d0 = 0
     while d0 < D:
         od = d0 + tl.arange(0, BD)
@@ -83,7 +84,7 @@ def _pairs_kernel(x_ptr, v_ptr, xp_ptr, wp_ptr, ec_ptr, c_ptr, alpha_ptr, beta_p
     if HAS_E:
         ej = tl.load(ec_ptr + oj, mask=mj, other=0.0)[None, :]
     else:
-        ej = tl.zeros((1, BJ), tl.float64)
+        ej = tl.zeros((1, BJ), x_ptr.dtype.element_ty)
     if HVP:
         pos = r > 0
         u = tl.where(pos, ex * _poly(c_ptr, 1 + NP + NQ + NT, NT, r) / tl.where(pos, r, 1.0), 0.0)
@@ -114,7 +115,7 @@ def _contract_kernel(x_ptr, xp_ptr, wp_ptr, alpha_ptr, beta_ptr, out_ptr, B, J, 
     ob64 = ob.to(tl.int64)
     xm = mb[:, None] & md[None, :]
     xt = tl.load(x_ptr + ob64[:, None] * D + od[None, :], mask=xm, other=0.0)
-    acc = tl.zeros((BB, BD), tl.float64)
+    acc = tl.zeros((BB, BD), x_ptr.dtype.element_ty)
     j0 = pid_s * J_PER
     j_end = tl.minimum(j0 + J_PER, J)
     while j0 < j_end:
@@ -132,15 +133,19 @@ def _contract_kernel(x_ptr, xp_ptr, wp_ptr, alpha_ptr, beta_ptr, out_ptr, B, J, 
     tl.store(out_ptr + pid_s * B * D + ob64[:, None] * D + od[None, :], acc, mask=xm)
 
 
-def coefficients(kernel: Matern, device: torch.device) -> Tensor:
-    """``[a, p, q, t, (t' - a t)]`` of the kernel's radial functions, float64 on ``device`` (cached)."""
+def coefficients(kernel: Matern, device: torch.device, dtype: torch.dtype = torch.float64) -> Tensor:
+    """``[a, p, q, t, (t' - a t)]`` of the kernel's radial functions, in ``dtype`` on ``device`` (cached).
+
+    The kernels compute in the dtype of this table and of the descriptors: float64, or float32 for a
+    pure float32 model.
+    """
     cache = kernel.__dict__.setdefault("_fast_coefficients", {})
-    if device not in cache:
+    if (device, dtype) not in cache:
         tp = (_deriv(kernel.t) + [0.0] * len(kernel.t))[:len(kernel.t)]
         v = [d - kernel.a * c for d, c in zip(tp, kernel.t)]
-        cache[device] = torch.tensor([kernel.a] + kernel.p + kernel.q + kernel.t + v, dtype=torch.float64,
-                                     device=device)
-    return cache[device]
+        cache[device, dtype] = torch.tensor([kernel.a] + kernel.p + kernel.q + kernel.t + v, dtype=dtype,
+                                            device=device)
+    return cache[device, dtype]
 
 
 def _pair_pass(x, v, xp, wp, ec, kernel, store: bool) -> Tuple[Optional[Tensor], Optional[Tensor], Tensor]:
@@ -152,7 +157,8 @@ def _pair_pass(x, v, xp, wp, ec, kernel, store: bool) -> Tuple[Optional[Tensor],
     alpha = x.new_empty(b, j) if store else part
     beta = x.new_empty(b, j) if store else part
     has_e = ec.numel() > 0
-    _pairs_kernel[(nb, nj)](x, x if v is None else v, xp, wp, ec if has_e else x, coefficients(kernel, x.device),
+    _pairs_kernel[(nb, nj)](x, x if v is None else v, xp, wp, ec if has_e else x,
+                            coefficients(kernel, x.device, x.dtype),
                             alpha, beta, part, b, j, d, HAS_E=has_e, HVP=v is not None, STORE=store,
                             NP=len(kernel.p), NQ=len(kernel.q), NT=len(kernel.t),
                             BB=BLOCK_B, BJ=BLOCK_J, BD=BLOCK_D)

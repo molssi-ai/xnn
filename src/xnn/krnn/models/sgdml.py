@@ -15,12 +15,13 @@ Jacobian), the optional energy coefficients ``a_j``, the atom permutations
 scale ``s`` of the training forces and the integration constant ``c``. Forces
 are the negative gradient of this energy, so the model is conservative.
 
-The coefficients cancel to many digits, so the model keeps them, and evaluates
-the kernel expansion, in float64 whatever its dtype: a float32 model rounds only
-its inputs and outputs.
+The coefficients cancel to many digits, so the model computes in float64 only:
+a cast to another floating dtype and ``pure_float32`` leave it in float64 with a
+:class:`Float64OnlyWarning`. Positions of any dtype are converted on input.
 """
 from __future__ import annotations
 
+import warnings
 from typing import Dict, Optional, Sequence
 
 import torch
@@ -33,6 +34,17 @@ from xnn.common.models.registry import register_model
 
 from ..featurizers.inverse_distance import InverseDistances
 from ..kernels import Matern, safe_norm
+
+
+class Float64OnlyWarning(UserWarning):
+    """GDML and sGDML compute in float64 only: a float32 (or lower) precision was asked for and refused."""
+
+
+def _warn_float64_only(what: str) -> None:
+    warnings.warn(f"GDML and sGDML compute in float64 only: {what} is not available, the model stays float64 "
+                  "(its coefficients cancel to many digits, and float32 loses most digits of the energies and "
+                  "forces)", Float64OnlyWarning, stacklevel=3)
+
 
 #: the buffers whose sizes follow the training set and the symmetry group
 _SIZED = ("train_desc", "train_weights", "energy_coef", "perms", "perm_index", "lattice")
@@ -167,6 +179,15 @@ class SGDML(InteratomicPotential):
         Scale of the training forces and the integration constant.
     lattice : Tensor
         ``(3, 3)`` cell (rows as vectors) of a periodic model, empty otherwise.
+
+    Notes
+    -----
+    The model computes in float64 only. At the regularization that fits best the coefficients
+    are millions of times the forces and cancel to about seven digits, so a float32 evaluation
+    loses most digits of the energies and forces, and the kernel matrix is too ill-conditioned
+    for a float32 fit. A cast to another floating dtype (``model.float()``) and ``pure_float32``
+    leave the model in float64 with a :class:`Float64OnlyWarning`; float32 positions are
+    converted on input, and the forces come back in the dtype of the positions.
     """
 
     head_modules = ("train_weights", "energy_coef", "c")
@@ -185,6 +206,9 @@ class SGDML(InteratomicPotential):
         self.cutoff = float(cutoff)
         self.descriptor = InverseDistances(self.n_atoms)
         d = self.descriptor.dim
+        # the dtype the model computes in, as its first floating buffer (what wrappers and calculators read
+        # as the dtype of a model)
+        self.register_buffer("_work", torch.zeros((), dtype=torch.float64), persistent=False)
         self.register_buffer("_species", torch.tensor(self.species, dtype=torch.long), persistent=False)
         self.register_buffer("train_desc", torch.zeros(0, d, dtype=torch.float64))
         self.register_buffer("train_weights", torch.zeros(0, d, dtype=torch.float64))
@@ -201,6 +225,16 @@ class SGDML(InteratomicPotential):
         self.fit_info: Dict[str, object] = {}
         # the fused kernels of the expansion (see set_use_fast); "auto" takes them where measured faster
         self.use_fast = "auto"
+
+    @property
+    def pure_float32(self) -> bool:
+        """Always ``False``: the model computes in float64 only (setting it warns)."""
+        return False
+
+    @pure_float32.setter
+    def pure_float32(self, value: bool) -> None:
+        if value:
+            _warn_float64_only("pure float32")
 
     def set_kernel(self, sigma: float, kernel_order: Optional[int] = None) -> None:
         """Change the kernel (before fitting)."""
@@ -243,24 +277,30 @@ class SGDML(InteratomicPotential):
                              f"{data.n_atoms.tolist()} atoms")
         if not torch.equal(data.atomic_numbers.reshape(b, self.n_atoms), self._species.expand(b, self.n_atoms)):
             raise ValueError("the atoms are not the elements of the model in its order")
-        pos = data.pos.reshape(b, self.n_atoms, 3).to(torch.float64)
+        dtype = torch.float64
+        pos = data.pos.reshape(b, self.n_atoms, 3).to(dtype)
         cell = None
         if data.cell is not None and data.pbc is not None and bool(data.pbc.any()):
-            cell = data.cell.reshape(b, 3, 3).to(torch.float64)
+            cell = data.cell.reshape(b, 3, 3).to(dtype)
         elif self.lattice.numel() > 0:
-            cell = self.lattice.expand(b, 3, 3)
+            cell = self.lattice.to(dtype).expand(b, 3, 3)
         return pos, cell
 
-    def permuted_training_set(self):
-        """``(M, Q, D)`` training descriptors and weights under every permutation (cached)."""
-        key = tuple((t.data_ptr(), t._version, t.device) for t in (self.train_desc, self.train_weights,
-                                                                    self.perm_index))
+    def permuted_training_set(self, dtype: torch.dtype = torch.float64):
+        """``(M, Q, D)`` training descriptors and weights under every permutation, in ``dtype`` (cached)."""
+        key = (dtype,) + tuple((t.data_ptr(), t._version, t.device) for t in (self.train_desc, self.train_weights,
+                                                                              self.perm_index))
         cache = self.__dict__.get("_permuted")
         if cache is None or cache[0] != key:
-            cache = (key, self.train_desc[:, self.perm_index].contiguous(),
-                     self.train_weights[:, self.perm_index].contiguous())
+            cache = (key, self.train_desc.to(dtype)[:, self.perm_index].contiguous(),
+                     self.train_weights.to(dtype)[:, self.perm_index].contiguous())
             self.__dict__["_permuted"] = cache
         return cache[1], cache[2]
+
+    def _terms(self):
+        """The permuted training set, the energy coefficients, the force scale and the integration constant."""
+        xp, wp = self.permuted_training_set()
+        return xp, wp, self.energy_coef, self.std, self.c
 
     def set_use_fast(self, use_fast) -> "SGDML":
         """Choose the implementation of the kernel expansion.
@@ -297,14 +337,15 @@ class SGDML(InteratomicPotential):
         return policy.decide(x.device, x.dtype, size)
 
     def energy_of_descriptors(self, x: Tensor) -> Tensor:
-        """Energies ``(B,)`` of float64 descriptors ``(B, D)``."""
-        xp, wp = self.permuted_training_set()
+        """Energies ``(B,)`` of descriptors ``(B, D)``, computed in float64."""
+        x = x.to(torch.float64)
+        xp, wp, ec, std, c = self._terms()
         if self.uses_fast_path(x):
             from ..fast.sgdml_kernels import KernelEnergy
-            e = KernelEnergy.apply(x, xp, wp, self.energy_coef, self.kernel)
+            e = KernelEnergy.apply(x, xp, wp, ec, self.kernel)
         else:
-            e = _KernelEnergy.apply(x, xp, wp, self.energy_coef, self.kernel)
-        return self.c + self.std * e
+            e = _KernelEnergy.apply(x, xp, wp, ec, self.kernel)
+        return c + std * e
 
     def _outputs(self, energy: Tensor, data: AtomicGraph) -> Dict[str, Tensor]:
         node_energy = (energy / self.n_atoms).index_select(0, data.batch)
@@ -329,28 +370,33 @@ class SGDML(InteratomicPotential):
             d = self.descriptor.differences(pos, cell)                   # (B, D, 3)
             r = torch.linalg.vector_norm(d, dim=-1)
             x = 1.0 / r
-            xp, wp = self.permuted_training_set()
+            xp, wp, ec, std, c = self._terms()
             if self.uses_fast_path(x):
                 from ..fast.sgdml_kernels import energy_gradient
-                e, gx = energy_gradient(x, xp, wp, self.energy_coef, self.kernel)
+                e, gx = energy_gradient(x, xp, wp, ec, self.kernel)
             else:
-                e, gx = kernel_energy(x, xp, wp, self.energy_coef, self.kernel, gradient=True)
+                e, gx = kernel_energy(x, xp, wp, ec, self.kernel, gradient=True)
             # dE/d(r_a - r_b) of every pair: the gradient times d x / d d = -d / r^3
-            pair = d * (-self.std * gx / (r * r * r)).unsqueeze(-1)
+            pair = d * (-std * gx / (r * r * r)).unsqueeze(-1)
             grad = torch.zeros_like(pos).index_add_(1, self.descriptor._first, pair)
             grad.index_add_(1, self.descriptor._second, pair, alpha=-1)
-            out = self._outputs(self.c + self.std * e, data)
+            out = self._outputs(c + std * e, data)
             out["forces"] = (-grad).reshape(-1, 3).to(data.pos.dtype)
             out["virial"] = torch.einsum("bdi,bdk->bik", d, pair).to(data.pos.dtype)
         return out
 
     def _apply(self, fn, recurse=True):
-        # the coefficients cancel to many digits: they stay float64 through every cast
+        # every floating buffer stays float64 through every cast; a cast to another floating dtype warns
         kept = {name: buf for name, buf in self.named_buffers(recurse=False) if buf.is_floating_point()}
         out = super()._apply(fn, recurse)
+        asked = None
         for name, old in kept.items():
             new = getattr(self, name)
+            if new.dtype != torch.float64:
+                asked = new.dtype
             setattr(self, name, old.to(device=new.device, dtype=torch.float64))
+        if asked is not None:
+            _warn_float64_only(f"a cast to {asked}")
         return out
 
     def fit(self, graphs, **kwargs) -> "SGDML":

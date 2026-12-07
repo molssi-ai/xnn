@@ -291,7 +291,8 @@ def fit_sgdml(model: SGDML, graphs: Sequence[AtomicGraph], sigma: Union[None, fl
     Parameters
     ----------
     model : SGDML
-        The model (fitted in place, in float64).
+        The model (fitted in place). The fit runs in float64, as the
+        model does.
     graphs : sequence of AtomicGraph
         Training structures with ``forces`` (and ``energy``) labels.
     sigma : float or sequence of float, optional
@@ -338,7 +339,6 @@ def fit_sgdml(model: SGDML, graphs: Sequence[AtomicGraph], sigma: Union[None, fl
     SGDML
         ``model``, fitted.
     """
-    model.double()
     pos, cell, energies, forces = _stack(model, graphs)
     if perms is None:
         if model.use_symmetries:
