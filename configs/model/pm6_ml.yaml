@@ -24,3 +24,4 @@ d3:                         # options of D3 (see the d3 dispersion options)
   a1: 0.566
   a2: 3.128
   s9: 1.0                   # three-body (ATM) term on
+pure_float32: false         # float32 models: every step in float32, energy sums included (false: float64 sums)

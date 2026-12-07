@@ -10,6 +10,7 @@ n_rbf: 32
 extra:
   num_heads: 8
   vector_cutoff: true           # the TorchMD-Net 2.0 fix (continuous at the cutoff); false = ICLR 2022
+  pure_float32: false           # float32 models: every step in float32, energy sums included (false: float64 sums)
   # neighbor_embedding: false   # the ablation of section 3.2
   # distance_influence: both    # keys / values / none
   # trainable_rbf: true

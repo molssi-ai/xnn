@@ -11,3 +11,4 @@ restart_gap: 6.5          # the extra SCF starts run when the first run did not 
 search_starts: 0          # further SCF runs of a cold start from perturbed initial densities; the lowest solution is kept
 dispersion: false             # D3(BJ) + three-body dispersion (D3T): false = none (the published method), or {s6: 1.0, s8: ..., a1: ..., a2: ..., s9: 1.0}
 use_fast: auto            # fast path on a GPU for recurring batch compositions: auto (where it is faster), true, false
+pure_float32: false       # float32 models: every step in float32, energy sums included (false: float64 sums)

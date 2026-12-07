@@ -18,6 +18,7 @@ extra:
   hidden: [15, 15]          # per-element network widths (or {Z: [...]})
   activation: tanh          # or one per layer incl. the output, e.g. [tanh, tanh, linear]
   atomic_energies: null     # free-atom energies added per atom ({symbol: eV})
+  pure_float32: false       # float32 models: every step in float32, energy sums included (false: float64 sums)
   # 3G / 4G
   # gaussian_widths: null   # Gaussian charge widths in A ({symbol: A}; 0 = point charges)
   # screening: {kind: cosine, r_inner: 1.7, r_cut: 6.0}  # electrostatics screened inside r_cut

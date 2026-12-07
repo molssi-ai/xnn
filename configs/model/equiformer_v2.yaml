@@ -21,6 +21,7 @@ extra:
   norm_type: layer_norm_sh      # layer_norm / rms_norm_sh
   activation: sep_s2            # s2 / gate
   use_grid_mlp: true
+  pure_float32: false # float32 models: every step in float32, energy sums included (false: float64 sums)
   # direct_forces: true         # the OC20 S2EF force head (not conservative)
   # smooth_cutoff: true         # continuous energy at the cutoff (MD); not in the paper
   # avg_degree: 15.58           # set from the training data

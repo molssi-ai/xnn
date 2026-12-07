@@ -19,3 +19,4 @@ dsf_alpha: 0.2            # damping of coulomb: dsf (1/Angstrom)
 ewald_accuracy: 1.0e-6    # relative accuracy of coulomb: ewald, pme (sets alpha, the k cutoff and the PME mesh)
 pme_spline_order: 4       # B-spline order of the PME charge assignment
 atomic_energies: null     # per-species energy shifts (folded into atom_ref, kept in float64)
+pure_float32: false       # float32 models: every step in float32, energy sums included (false: float64 sums)

@@ -25,6 +25,7 @@ extra:
   dispersion: true              # wB97X-D dispersion (molecules, H to Xe)
   dispersion_s6: 1.0
   dispersion_damping: 6.0
+  pure_float32: false           # float32 models: every step in float32, energy sums included (false: float64 sums)
 
 # Delta learning on a semiempirical method (QRNN-TB in the paper):
 #   extra:

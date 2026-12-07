@@ -12,3 +12,4 @@ fudge_qq: null            # 1,4 Coulomb scaling (default: the library's, 0.5 for
 trainable: []             # parameter groups to refit, e.g. [dihedral_v, charge, atom_ref]; "all" for every group
 constrain_charge: true    # keep the molecule's total charge when charge is trained; a number fixes that total (e), false lifts the constraint
 atomic_energies: null     # per-element reference energies {Z or symbol: eV}, the labels' zero against the force field's; "estimated" fits them to the training set
+pure_float32: false       # float32 models: every step in float32, energy sums included (false: float64 sums)

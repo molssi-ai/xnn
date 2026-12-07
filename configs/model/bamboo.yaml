@@ -29,3 +29,4 @@ coul_damping_r0: 2.2     # onset distance of the Coulomb damping (Angstrom)
 use_dispersion: false    # add the optional D3(CSO) correction (MD/inference only)
 disp_cutoff: 10.0        # dispersion real-space cutoff (Angstrom)
 species: null            # supported atomic numbers, recorded for bookkeeping
+pure_float32: false      # float32 models: every step in float32, energy sums included (false: float64 sums)

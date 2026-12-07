@@ -12,5 +12,6 @@ extra:
   n_triplet_features: 64
   n_basis_features: 8
   n_output_features: 256
+  pure_float32: false # float32 models: every step in float32, energy sums included (false: float64 sums)
   # species: [1, 6, 8]
   # atomic_energies: average    # per-element reference energies from the training set

@@ -9,3 +9,4 @@ history: 8                    # iterations kept by the Anderson mixing
 use_fast: auto                # fast path: auto, true or false (false = the reference)
 guess: eeq                    # starting charges of the cycle: eeq (charge-equilibration model) or neutral
 trainable: false              # element parameters to train: false, true (the list), all (also EXP, GLOBAL, KPAIR) or a list (LEV, KCN, POLY, GAM, LPAR, GAM3, REPA, REPB, DPOL, QPOL)
+pure_float32: false           # float32 models: every step in float32, energy sums included (false: float64 sums)

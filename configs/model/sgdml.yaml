@@ -16,6 +16,7 @@ extra:
   use_energy: true          # set the energy constant from the training energies
   solver: auto              # analytic (exact), cg (iterative, without the kernel matrix), auto: cg when analytic does not fit
   solver_tol: 1.0e-4        # relative residual at which the iterative solver stops
+  pure_float32: false       # not available: GDML and sGDML compute in float64 only (true warns)
   # n_inducing: 100         # preconditioner size of the iterative solver (default: what max_memory holds)
   # max_memory: 64          # GB for the solver choice and the preconditioner (default: the device's memory)
   # model_file: m.npz       # load a model trained by the sGDML package instead

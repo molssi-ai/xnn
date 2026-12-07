@@ -8,3 +8,4 @@ conventions: null         # lammps (LAMMPS pair_style reaxff) or reaxff-nn (defa
 hb_short: 6.75            # reaxff-nn: hydrogen-bond X..Z taper window, lower edge
 hb_long: 7.5              # reaxff-nn: upper edge of that window; lammps: H..Z cutoff
 trainable: []             # classical parameter groups to refit, e.g. [Desi, ang_val1, tor_V2]; "all" for every group
+pure_float32: false       # float32 models: every step in float32, energy sums included (false: float64 sums)

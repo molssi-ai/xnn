@@ -40,3 +40,4 @@ nonbonded:               # Lennard-Jones and charge head
   out: [256, 3]          # output MLPs (hidden, layers)
   tanh_output: 20.0      # range of sigma and epsilon, bound of the increments
   activation: gelu
+pure_float32: false      # float32 models: every step in float32, energy sums included (false: float64 sums)

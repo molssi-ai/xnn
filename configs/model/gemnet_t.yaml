@@ -14,5 +14,6 @@ extra:
   n_cbf_features: 16
   n_bilinear_triplet: 64
   direct_forces: false            # true: GemNet-dT
+  pure_float32: false             # float32 models: every step in float32, energy sums included (false: float64 sums)
   # species: [1, 6, 8]
   # atomic_energies: average

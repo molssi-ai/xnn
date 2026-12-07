@@ -20,6 +20,7 @@ extra:
   self_pairs: false             # every atom is its own neighbor in the trunk
   hardness: element             # element (one per element) | environment (softplus network)
   trainable_widths: false       # learn the Gaussian charge widths (else covalent radii)
+  pure_float32: false           # float32 models: every step in float32, energy sums included (false: float64 sums)
   # species: [3, 15, 16, 17]
   # atomic_energies: average    # per-element reference energies from the training set
 
