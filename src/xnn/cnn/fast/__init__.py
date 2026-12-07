@@ -11,7 +11,7 @@ The correlations of the SphericalCNN have Triton kernels instead, in
 """
 from xnn.common.models.fast import AutoPolicy
 
-from .conv import conv3d, supported
+from .conv import conv3d, float32_reference, supported
 
 #: Edge counts above which ``use_fast="auto"`` takes the fast convolutions in
 #: evaluation mode (energy and forces). Above it the channels-last kernels are
@@ -24,4 +24,4 @@ AUTO_POLICY = AutoPolicy(default_min_edges=1000, default_min_edges_float64=1000)
 #: run pays that once for each batch size it meets.
 AUTO_POLICY_TRAINING = AutoPolicy(default_min_edges=1000, default_min_edges_float64=1000)
 
-__all__ = ["AUTO_POLICY", "AUTO_POLICY_TRAINING", "conv3d", "supported"]
+__all__ = ["AUTO_POLICY", "AUTO_POLICY_TRAINING", "conv3d", "float32_reference", "supported"]
