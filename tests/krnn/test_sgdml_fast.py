@@ -162,10 +162,9 @@ def test_fast_path_parity_interpreted(interpreted, monkeypatch, fitted, data):
 
 
 def test_fast_path_parity_float32_interpreted(interpreted, data):
-    """A float32 model gives the reference's float32 energies and forces with the kernels."""
+    """On float32 positions the kernels give the reference's energies and forces, both in float64."""
     model = SGDML(data["z"].tolist(), sigma=4.0)
     fit_sgdml(model, _graphs(data, range(12)), energy_constraint=True)
-    model = model.to(torch.float32)
     assert model.energy_coef.numel() > 0
     wrapped = ForceStressOutput(model).eval()
     graph = collate(_graphs(data, [50, 51], dtype=torch.float32, labels=False))

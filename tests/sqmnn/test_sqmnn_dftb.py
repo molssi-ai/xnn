@@ -270,15 +270,131 @@ def test_gamma_limits():
     assert abs(float(1.0 / small - D.gamma_short(ta, ta, small)) - 5.0 * 1.3 / 16.0) < 1e-6
     assert float(D.gamma_short(ta, 1.7 * ta, torch.tensor([40.0])).abs()) < 1e-15
     assert torch.allclose(D.gamma_onsite(ta, ta), 5.0 * ta / 16.0)
-    t = torch.tensor([1.3], dtype=torch.float64)
-    close = D.gamma_short(t, t + 0.5 * D.EQUAL_WIDTHS, r.double())
-    mean = 0.5 * (t + (t + 0.5 * D.EQUAL_WIDTHS))
-    assert torch.allclose(close, D.gamma_short(mean, mean, r.double()), rtol=1e-15, atol=0.0)
     for a, b in ((1.3, 1.7), (1.3, 1.3)):
         ta = torch.tensor([a], dtype=torch.float64, requires_grad=True)
         tb = torch.tensor([b], dtype=torch.float64, requires_grad=True)
         (ga,) = torch.autograd.grad(D.gamma_short(ta, tb, r.double()).sum(), ta)
         assert torch.allclose(D.gamma_short_slope(ta, tb, r.double()), ga, rtol=1e-12)
+
+
+def _mp_yukawa(ta, tb, r, omega, derivatives=False):
+    """The Yukawa gamma from its partial fractions at 330 digits (coincident widths and ``omega`` taken a hair
+    apart), with its derivatives in the widths and the distance on request."""
+    import mpmath as mp
+
+    with mp.workdps(330):
+        w = mp.mpf(omega)
+
+        def yukawa(a, b, x):
+            v = w
+            if a == b:
+                b = a * (1 + mp.mpf("1e-40"))
+            if a == v or b == v:
+                v = v * (1 + mp.mpf("3e-40"))
+            a2, b2, w2 = a * a, b * b, v * v
+            ea, eb = mp.exp(-a * x), mp.exp(-b * x)
+            num = (-x * a * (a2 - b2) * (a2 - w2) ** 2 * (b2 - w2) * eb / 2
+                   - x * b * (a2 - b2) * (a2 - w2) * (b2 - w2) ** 2 * ea / 2 + a * b * (a2 - b2) ** 3 * mp.exp(-v * x)
+                   - a * b * (a2 - w2) ** 2 * (a2 - 3 * b2 + 2 * w2) * eb
+                   + a * b * (b2 - w2) ** 2 * (-3 * a2 + b2 + 2 * w2) * ea)
+            return a2 * a * b2 * b * num / (x * (a2 - b2) ** 3 * (a2 - w2) ** 2 * (b2 - w2) ** 2)
+
+        at = (mp.mpf(ta), mp.mpf(tb), mp.mpf(r))
+        if not derivatives:
+            return float(yukawa(*at))
+        orders = ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1))
+        return [float(yukawa(*at) if n == (0, 0, 0) else mp.diff(yukawa, at, n, h=mp.mpf("1e-15"))) for n in orders]
+
+
+def _mp_gamma(ta, tb, r, omega):
+    """The short-range gamma and its width derivatives from the partial fractions at 140 digits (equal widths
+    taken a hair apart), and the Yukawa gamma of :func:`_mp_yukawa`."""
+    import mpmath as mp
+
+    with mp.workdps(140):
+        a, b, x = mp.mpf(ta), mp.mpf(tb), mp.mpf(r)
+
+        def short(a, b):
+            if a == b:
+                b = a + mp.mpf("1e-35")
+            d = a * a - b * b
+            return (mp.exp(-a * x) * (b ** 4 * a / (2 * d * d) - (b ** 6 - 3 * b ** 4 * a * a) / (x * d ** 3))
+                    + mp.exp(-b * x) * (a ** 4 * b / (2 * d * d) + (a ** 6 - 3 * a ** 4 * b * b) / (x * d ** 3)))
+
+        h = mp.mpf("1e-45")
+        slope_a = mp.diff(lambda t: short(t, b), a, h=h)
+        slope_b = mp.diff(lambda t: short(a, t), b, h=h)
+        return [float(v) for v in (short(a, b), slope_a, slope_b)] + [_mp_yukawa(ta, tb, r, omega)]
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+def test_gamma_forms_keep_round_off(dtype):
+    """The short-range gamma, its width derivatives and the Yukawa gamma keep the round-off of their dtype for
+    equal, nearly equal, close and distant widths (no pole at equal widths); the onsite Yukawa gamma too."""
+    eps, omega = torch.finfo(dtype).eps, 0.3
+    pairs = [(1.3, 1.3), (1.3, 1.3 + 1e-9), (1.3, 1.30001), (1.3424, 1.3446), (0.6, 0.62), (1.1, 1.9), (0.45, 1.8)]
+    rs = [1.0, 1.7, 2.9, 5.0, 8.5, 14.0, 24.0, 40.0]
+    ta = torch.tensor([p[0] for p in pairs], dtype=dtype)[:, None].expand(-1, len(rs))
+    tb = torch.tensor([p[1] for p in pairs], dtype=dtype)[:, None].expand(-1, len(rs))
+    r = torch.tensor(rs, dtype=dtype)[None, :].expand(len(pairs), -1)
+    ref = torch.tensor([[_mp_gamma(float(ta[i, j]), float(tb[i, j]), float(r[i, j]), omega) for j in range(len(rs))]
+                        for i in range(len(pairs))], dtype=torch.float64)
+    short, slope_a = D.gamma_short(ta, tb, r), D.gamma_short_slope(ta, tb, r)
+    slope_b, yukawa = D.gamma_short_slope(tb, ta, r), D.gamma_yukawa(ta, tb, r, omega)
+    assert all(t.dtype == dtype for t in (short, slope_a, slope_b, yukawa))
+    s, rd = ref[..., 0], r.double()
+    # the energy sees gamma = 1 / r - S: errors of S against the larger of the two
+    scale = torch.maximum(s.abs(), (1.0 / rd - s).abs())
+    assert float(((short.double() - s).abs() / (eps * scale)).max()) < 8.0
+    slope_scale = ref[..., 1:3].abs().amax(dim=(1, 2), keepdim=True)[..., 0]
+    for k, value in ((1, slope_a), (2, slope_b)):
+        assert float(((value.double() - ref[..., k]).abs() / (eps * slope_scale)).max()) < 24.0
+    assert float(((yukawa.double() - ref[..., 3]).abs() / (eps * ref[..., 3].abs())).max()) < 24.0
+    t = torch.tensor([0.45, 1.3, 2.4], dtype=dtype)
+    onsite = D.gamma_yukawa_onsite(t, omega).double()
+    import mpmath as mp
+
+    with mp.workdps(60):
+        w = mp.mpf(omega)
+        direct = torch.tensor([float(x ** 3 * (5 * x ** 6 - 16 * x ** 5 * w + 15 * x ** 4 * w ** 2 - 5 * x ** 2 * w ** 4
+                                                + w ** 6) / (16 * (x * x - w * w) ** 4))
+                               for x in (mp.mpf(float(v)) for v in t)], dtype=torch.float64)
+    torch.testing.assert_close(onsite, direct, rtol=4 * eps, atol=0.0)
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+def test_yukawa_gamma_has_no_pole_at_omega(dtype):
+    """The Yukawa gamma and its derivatives keep the round-off of their dtype where a width equals ``omega``,
+    where both do, near these points and across the joins of its series, out to its far tail."""
+    eps = torch.finfo(dtype).eps
+    omega = float(torch.tensor(0.3, dtype=dtype))
+    pairs = [(omega, omega), (omega, omega * (1.0 + 1e-6)), (omega * (1.0 - 1e-4), omega * 1.01), (0.2, omega),
+             (0.7 * omega, omega * (1.0 + 1e-9)), (omega, 1.3), (omega * 1.01, 2.4), (0.27, 0.33), (0.2, 6.0),
+             (1.3, 1.3)]
+    rs = [0.5, 1.7, 5.0, 11.0, 24.0, 40.0, 75.0]
+    ta = torch.tensor([p[0] for p in pairs], dtype=dtype)[:, None].expand(-1, len(rs)).clone()
+    tb = torch.tensor([p[1] for p in pairs], dtype=dtype)[:, None].expand(-1, len(rs)).clone()
+    r = torch.tensor(rs, dtype=dtype)[None, :].expand(len(pairs), -1).clone()
+    ref = torch.tensor([[_mp_yukawa(float(ta[i, j]), float(tb[i, j]), float(r[i, j]), omega, derivatives=True)
+                         for j in range(len(rs))] for i in range(len(pairs))], dtype=torch.float64)
+    ta, tb, r = ta.requires_grad_(True), tb.requires_grad_(True), r.requires_grad_(True)
+    # the wider width first: the function orders its widths
+    value = D.gamma_yukawa(tb, ta, r, omega)
+    assert value.dtype == dtype and bool(torch.isfinite(value).all())
+    assert float(((value.double() - ref[..., 0]).abs() / (eps * ref[..., 0].abs())).max()) < 16.0
+    slopes = torch.autograd.grad(value.sum(), (ta, tb, r), create_graph=True)
+    scale = ref[..., 1:4].abs().amax(dim=-1)
+    for k, slope in enumerate(slopes):
+        assert float(((slope.double() - ref[..., 1 + k]).abs() / (eps * scale)).max()) < 64.0
+    # the width derivatives of the force, which training on forces takes
+    mixed = torch.autograd.grad(slopes[2].sum(), (ta, tb))
+    scale = ref[..., 4:6].abs().amax(dim=-1)
+    for k, slope in enumerate(mixed):
+        assert float(((slope.double() - ref[..., 4 + k]).abs() / (eps * scale)).max()) < 256.0
+    # no distance needed for a finite value: at zero it is the onsite function
+    t = torch.tensor([omega, 1.3], dtype=dtype)
+    torch.testing.assert_close(D.gamma_yukawa(t, t, torch.zeros_like(t), omega), D.gamma_yukawa_onsite(t, omega),
+                               rtol=8 * eps, atol=0.0)
 
 
 @pytest.mark.parametrize("cls", [DFTB1, DFTB2, DFTB3])
@@ -823,6 +939,13 @@ def test_d4_and_hydrogen_repulsion(skset):
     g = collate([_graph(*METHANE)])
     d4 = _model(DFTB3, skset, dispersion={"model": "d4", "s8": 0.66, "s9": 1.0, "a1": 0.55, "a2": 4.35})
     assert float(d4(g)["dispersion_energy"]) < 0.0
+    # the covalent radii of D4 keep the Bohr radius of the DFTB models through casts
+    from xnn.common.models.d4 import DFTD4
+    plain = DFTD4().double()
+    radii = plain.rcov * (plain.bohr / DFTB3.bohr)
+    for dtype in (torch.float32, torch.float64):
+        d4.to(dtype)
+        assert torch.equal(d4.d3.rcov, radii.to(dtype))
     d3 = {"model": "d3", "damping": "zero", "rs6": 1.25, "alp": 29.61, "s8": 0.49}
     plain = _model(DFTB3, skset, dispersion=d3)
     hh = _model(DFTB3, skset, dispersion=dict(d3, hh_repulsion=True))

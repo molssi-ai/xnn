@@ -3,8 +3,9 @@
 Covers model equivariance / force co-rotation, periodic stress,
 TorchScript/LAMMPS export, upstream yaml key translation, and -- when the
 original ``allegro`` package is installed -- machine-precision
-weight-transplant fidelity to it.
+weight-transplant fidelity to it (float32 round-off in float32).
 """
+import copy
 import os
 
 import numpy as np
@@ -119,8 +120,9 @@ def test_upstream_allegro_key_translation():
     assert m.atom_scale[8].item() == 3.0
 
 
-def test_fidelity_vs_original_allegro():
-    """Weight transplant from the original allegro gives identical E and F."""
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+def test_fidelity_vs_original_allegro(dtype):
+    """Weight transplant from the original allegro gives identical E and F, in float32 to float32 round-off."""
     pytest.importorskip("allegro")
     from nequip.data import AtomicData, AtomicDataDict
     from nequip.data.transforms import TypeMapper
@@ -170,6 +172,18 @@ def test_fidelity_vs_original_allegro():
         copy_fcn(x.final_latent, al.final_latent)
         copy_fcn(x.edge_eng, seq.edge_eng._module)
         x._resnet_params.copy_(al._latent_resnet_coefficients_params)
+
+    if dtype == "float32":
+        from float32_fidelity import float32_scores, nequip_energy_forces, rounded_graphs
+
+        wide, narrow = rounded_graphs(structure_to_graph({"pos": pos, "atomic_numbers": Z}, CUT), CUT)
+        gm32 = copy.deepcopy(gm).float()
+        gm32.model_dtype = torch.float32  # the upstream casts its inputs to this dtype
+        scores = float32_scores(ForceStressOutput(copy.deepcopy(x).float())(narrow),
+                                nequip_energy_forces(gm32, narrow, CUT, ["H", "C", "O"]),
+                                nequip_energy_forces(gm, wide, CUT, ["H", "C", "O"]))
+        assert max(scores.values()) <= 1.0, scores
+        return
 
     tm = TypeMapper(chemical_symbols=["H", "C", "O"])
     dd = AtomicData.to_AtomicDataDict(tm(AtomicData.from_points(

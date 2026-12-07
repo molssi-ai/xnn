@@ -10,7 +10,7 @@ import torch
 from xnn.common.config.options import IgnoredOptionWarning
 from xnn.common.config.schema import ModelConfig
 from xnn.common.data import structure_to_graph
-from xnn.common.models import build_model
+from xnn.common.models import ForceStressOutput, build_model
 from xnn.common.models.d3 import D3Dispersion
 from xnn.common.models.hub.formats import get_format
 from xnn.hybnn.models import PM6ML
@@ -124,6 +124,18 @@ def test_float32_cast_keeps_pm6_in_float64():
     betas = trained.pm6.params["BETAS"].detach().clone()
     trained = trained.float()
     assert trained.pm6.params["BETAS"].dtype == torch.float64 and torch.equal(trained.pm6.params["BETAS"], betas)
+
+
+def test_force_output_serves_a_float32_model_with_trainable_pm6():
+    """Trainable PM6 parameters stay float64, yet the wrapper serves a float32 model in float32."""
+    ref_model = PM6ML(_correction(), PM6(trainable=["BETAS"])).eval()
+    ref = ForceStressOutput(ref_model)(_graph(WATER, ref_model.cutoff))
+    model = ForceStressOutput(PM6ML(_correction(), PM6(trainable=["BETAS"])).eval().float())
+    assert model._model_dtype() == torch.float32
+    out = model(_graph(WATER, ref_model.cutoff, dtype=torch.float32))
+    assert out["forces"].dtype == torch.float32
+    torch.testing.assert_close(out["energy"], ref["energy"], rtol=1e-6, atol=1e-5)
+    torch.testing.assert_close(out["forces"].double(), ref["forces"], rtol=1e-4, atol=1e-4)
 
 
 def test_default_correction_has_the_published_architecture():

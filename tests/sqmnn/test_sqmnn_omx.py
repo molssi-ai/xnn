@@ -644,3 +644,18 @@ def test_graphed_block_without_room_for_second_derivatives(monkeypatch):
     graph = plan.graphs[("block", True)]
     assert isinstance(graph, Graph) and not graph.wants_second
     assert torch.equal(out[0], 2.0 * x) and float(out[1]) == 3.0
+
+
+@pytest.mark.parametrize("cls", [ODM2, ODM3])
+def test_odm_d3_tables_are_float64_under_a_float32_default(cls):
+    """ODM2 and ODM3 build their D3T tables in float64 whatever the default dtype."""
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    try:
+        ref = cls()
+        torch.set_default_dtype(torch.float32)
+        model = cls()
+    finally:
+        torch.set_default_dtype(previous)
+    for (name, a), (_, b) in zip(model.d3.named_buffers(), ref.d3.named_buffers()):
+        assert a.dtype == b.dtype and torch.equal(a, b), name

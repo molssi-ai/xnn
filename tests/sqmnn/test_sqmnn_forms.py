@@ -347,3 +347,15 @@ def test_pm6_org_steric_scale_of_cc_and_osi_pairs():
     steric = 0.01 * par[13] * torch.where(r > par[15], torch.exp(-par[14] * (r - par[15]) ** 2), torch.ones_like(r))
     want = _pm6_scale(params, za, zb, r, x, a) + torch.where(za == 6, steric, torch.zeros_like(r))
     assert torch.allclose(_org_scale(params, za, zb, r, x, a), want, rtol=1e-14, atol=1e-15)
+
+
+def test_pm6_org_d3_tables_are_float64_under_a_float32_default():
+    """PM6-ORG builds its D3 tables in float64 whatever the default dtype."""
+    ref = PM6ORG()
+    torch.set_default_dtype(torch.float32)
+    try:
+        model = PM6ORG()
+    finally:
+        torch.set_default_dtype(torch.float64)
+    for (name, a), (_, b) in zip(model.d3.named_buffers(), ref.d3.named_buffers()):
+        assert a.dtype == b.dtype and torch.equal(a, b), name

@@ -1375,6 +1375,15 @@ def test_the_engine_serves_term_subsets_and_mixed_precision():
         MDIEngine(plain, 4.0, terms="nonbonded")
     with pytest.raises(ValueError, match="mixed-precision option"):
         MDIEngine(plain.float(), 4.0, mixed_precision=True)
+    with pytest.raises(ValueError, match="mixed-precision option"):
+        MDIEngine(ForceStressOutput(_box(Amoeba), compute_stress=True).float(), 6.3, mixed_precision=True)
+
+
+def test_amoeba_refuses_mixed_precision():
+    """``mixed_precision`` is HIPPO's option: AMOEBA raises for ``True`` and takes ``False``."""
+    with pytest.raises(ValueError, match="HIPPO option"):
+        _box(Amoeba, mixed_precision=True)
+    assert not _box(Amoeba, mixed_precision=False).mixed_precision
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="the fused path runs on a GPU")
