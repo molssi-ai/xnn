@@ -143,7 +143,7 @@ jobs:
       XNN_OFFLINE: "1"
       # the test files of this shard whose torch.compile functions get a second
       # pass as plain Python (see the step below)
-      UNCOMPILED: ${{ fromJSON('{"common":"tests/common/test_dispersion_fast.py tests/common/test_compiled_blocks.py","dnn":"tests/dnn/test_hdnnp.py"}')[matrix.shard] }}
+      UNCOMPILED: ${{ fromJSON('{"common":"tests/common/test_dispersion_fast.py tests/common/test_compiled_blocks.py","dnn":"tests/dnn/test_hdnnp.py","sqmnn":"tests/sqmnn/test_sqmnn_compiled_cpu.py"}')[matrix.shard] }}
     steps:
       - uses: actions/checkout@v7
 
