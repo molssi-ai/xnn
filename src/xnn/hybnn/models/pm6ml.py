@@ -204,6 +204,10 @@ class PM6ML(DispersionCorrection):
         out["heat_of_formation"] = out["heat_of_formation"] + out["energy_disp"] * EV_TO_KCAL
         return out
 
+    def evaluation_scope(self, data: AtomicGraph):
+        """The context of an evaluation, its forces included: that of the PM6 part."""
+        return self.model.pm6.evaluation_scope(data)
+
     def _apply(self, fn, recurse=True):
         # PM6 computes in float64 whatever the model's dtype: a cast moves its tables, keeping their values.
         # With pure_float32 it computes in the model's dtype, and its tables are cast like the rest

@@ -36,6 +36,7 @@ class OMxExport(nn.Module):
     tol_energy: float
     restart_gap: float
     search: int
+    stability: bool
 
     def __init__(self, model):
         super().__init__()
@@ -71,6 +72,7 @@ class OMxExport(nn.Module):
         self.starts: List[Tuple[float, int]] = [(float(kt), int(n)) for kt, n in model.scf_starts]
         self.restart_gap = float(model.restart_gap)
         self.search = int(model.search_starts)
+        self.stability = bool(model.scf_stability)
         d3 = model.d3
         if d3 is not None:
             # the scriptable paths of the dispersion term, as the exported dispersion heads pin them
@@ -110,7 +112,8 @@ class OMxExport(nn.Module):
         with torch.no_grad():
             result = scf_with_starts(layout, H.detach(), pack_one_center(W1.detach()), pack_pairs(layout, W2.detach()),
                                      n_alpha, n_beta, uhf, guess, self.max_iter, self.tol_density, self.tol_energy,
-                                     self.starts, self.restart_gap, rotate, min_basis, self.search)
+                                     self.starts, self.restart_gap, rotate, min_basis, self.search, None, False,
+                                     self.stability)
         zeros = torch.zeros(n, dtype=dtype, device=device)
         out = energy_outputs(layout, H, W1, W2, result.densities, uhf, e_core_pair, pa, pb, batch, 1, zeros, zeros,
                              zeros)

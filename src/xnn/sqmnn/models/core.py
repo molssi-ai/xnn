@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Tuple
 import torch
 from torch import Tensor
 
+from . import compiled_cpu
 from .bond_order import BondOrder, pair_energies, total_density
 from .bond_order import fock as bond_order_fock
 from .integrals import take0, take1
@@ -53,6 +54,10 @@ def table_key(ka: int, kb: int, general: bool) -> str:
 def _pair(qt: Dict[str, Tensor], tables: Dict[str, Dict[str, Tensor]], c: Dict[str, Tensor], ea: Tensor,
           eb: Tensor, vec: Tensor, ka: int, kb: int, need_general: bool, padded: bool) -> Dict[str, Tensor]:
     general = need_general and max(ka, kb) == 9
+    if not torch.jit.is_scripting():
+        if compiled_cpu.active():
+            return compiled_cpu.pair_kernel(ka, kb, general, padded)(qt, tables[table_key(ka, kb, general)], c, ea,
+                                                                     eb, vec)
     return pair_kernel(qt, tables[table_key(ka, kb, general)], c, ea, eb, vec, ka, kb, general, padded, None)
 
 

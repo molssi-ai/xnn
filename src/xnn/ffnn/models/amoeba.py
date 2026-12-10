@@ -1193,6 +1193,11 @@ def _kernels():
     return amoeba_kernels
 
 
+def _recording(t: Tensor) -> bool:
+    """Whether ``t``'s CUDA stream is being recorded into a CUDA graph (no read of the device on the host)."""
+    return t.is_cuda and torch.cuda.is_current_stream_capturing()
+
+
 def _kernels_supported(device: torch.device, dtype: torch.dtype) -> bool:
     """Whether the fused pair kernels run on ``device`` in ``dtype``: Triton on a GPU, their C++ loops
     (:mod:`xnn.common.cpu_kernels`) on a CPU with a C++ compiler."""
@@ -3251,6 +3256,8 @@ class Amoeba(InteratomicPotential):
             return torch.ones(i.shape[0], 8, dtype=data.model_dtype, device=i.device)
         pos = torch.searchsorted(self.special_keys, key).clamp_max(self.special_keys.shape[0] - 1)
         hit = self.special_keys[pos] == key
+        if i.is_cuda:
+            return self._pair_scales_in_place(data, i, k, r, pos, hit)
         if data.cell is not None and r is not None:
             # the scale factors belong to the minimum image of a bonded pair; any other
             # image within the cutoff is a plain pair
@@ -3263,6 +3270,23 @@ class Amoeba(InteratomicPotential):
         out = torch.ones(i.shape[0], 8, dtype=self.special_scales.dtype, device=i.device)
         sel = hit.nonzero()[:, 0]
         return out.index_copy(0, sel, self.special_scales.index_select(0, pos.index_select(0, sel)))
+
+    def _pair_scales_in_place(self, data: AtomicGraph, i: Tensor, k: Tensor, r: Optional[Tensor], pos: Tensor,
+                              hit: Tensor) -> Tensor:
+        """:meth:`_pair_scales` on a GPU, from the rows ``pos`` of the special pairs and whether each pair is one
+        (``hit``): every pair is tested and its row chosen in place, so no count is read on the host and a pair
+        list staged behind a step (or recorded as a CUDA graph) waits for nothing."""
+        if data.cell is not None and r is not None:
+            if _recording(r):
+                # a recorded pair search covers one orthorhombic cell, periodic on every axis: its minimum image is
+                # the nearest per axis (the general search reads the cell's shape on the host)
+                edges = torch.diagonal(data.cell.detach().reshape(-1, 3, 3)[0])
+                d = data.pos.detach().index_select(0, k) - data.pos.detach().index_select(0, i)
+                closest = (d - torch.round(d / edges) * edges).to(r.dtype)
+            else:
+                closest = pair_vectors(data, i, k).detach()
+            hit = hit & (((r.detach() - closest) ** 2).sum(-1) < 1e-10)
+        return torch.where(hit[:, None], self.special_scales.index_select(0, pos), self.special_scales.new_ones(()))
 
     # forward
     def forward(self, data: AtomicGraph, plan: Optional[StepPlan] = None) -> dict[str, Tensor]:

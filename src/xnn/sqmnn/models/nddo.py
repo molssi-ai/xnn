@@ -73,7 +73,9 @@ from xnn.common.models import InteratomicPotential
 from xnn.common.models.fast import AutoPolicy
 
 from ..common import elements as el
+from ..common.constants import EV_TO_KCAL
 from ..common.parameters import ELEMENT_PARAMETERS, GAUSSIAN_PARAMETERS, PAIR_PARAMETERS, ParameterSet, read_parameters
+from . import compiled_cpu, heap
 from . import scf as scf_module
 from .angular import L_OF, MOLECULAR, dipole_factors, pair_type
 from .bond_order import BondOrder, with_values
@@ -95,6 +97,9 @@ from .graphed import GraphedFunction, replay, synchronizes
 from .integrals import constants, device_constant, take0
 from .scf import (
     CAPTURE_AFTER,
+    PSEUDO_MIN_BASIS,
+    PSEUDO_THRESHOLD,
+    QUASI_NEWTON_THRESHOLD,
     Layout,
     SCFDensity,
     SCFGraphCache,
@@ -103,12 +108,15 @@ from .scf import (
     empty_result,
     homo_orbitals,
     lowest,
+    pack_one_center,
+    pack_pairs,
     put_structures,
     restart_mask,
     restrict,
     run_scf,
     search_guess,
     search_schedule,
+    stabilize,
     take_structures,
     unrestricted_form,
 )
@@ -120,6 +128,28 @@ _ENERGY_KEYS = ("node_energy", "energy", "heat_of_formation", "total_energy", "e
                 "core_core_energy")
 # the parameters of the core-core terms (see NDDO.core_parameters)
 _CORE_PARAMETERS = ("XFAC", "ALPB", "ALP") + tuple(f"FN{n}{j}" for n in (1, 2, 3) for j in (1, 2, 3, 4)) + ("PAR",)
+#: The SCF convergence of a PM model by default: the largest density change and the energy change (eV) between
+#: iterations. The energy criterion is MOPAC's default, 1e-4 kcal/mol; the density threshold keeps the forces well
+#: within those of MOPAC's default convergence and keeps open-shell atoms and ions from stopping early on a higher
+#: state, which the energy change alone does not. Closed shells stop at the looser density change
+#: :data:`SCF_TOL_DENSITY_CLOSED`, where they reach the same states. These set how far the SCF converges, not how
+#: closely xnn reproduces MOPAC: converged equally far (:data:`TIGHT_TOL_DENSITY`, :data:`TIGHT_TOL_ENERGY` and
+#: MOPAC's ``PRECISE SCFCRT=1.D-12``), the two agree to round-off.
+SCF_TOL_DENSITY = 1e-5
+SCF_TOL_DENSITY_CLOSED = 1e-4
+SCF_TOL_ENERGY = 1e-4 / EV_TO_KCAL
+#: An SCF converged to the round-off of float64, which Hessians (``position_response``) converge to at least.
+TIGHT_TOL_DENSITY = 1e-9
+TIGHT_TOL_ENERGY = 1e-10
+#: The SCF runs of a cold start of a PM model by default, as (initial Fermi temperature in eV, annealing
+#: iterations): a short annealing first (whole-electron swaps between orbitals in the first iterations of long chains
+#: otherwise take many iterations to settle), then two longer schedules where the first run needs them.
+SCF_STARTS = ((0.5, 4), (1.0, 80), (2.0, 25))
+#: The same for a structure that takes the quasi-Newton rotations (``scf_rotations``) and has at least
+#: :data:`SHORT_START_BASIS` basis functions: the first start annealed over two iterations, which saves two full
+#: diagonalizations (smaller molecules take more iterations from it).
+QUASI_NEWTON_STARTS = ((0.5, 2), (1.0, 80), (2.0, 25))
+SHORT_START_BASIS = 150
 #: Whether the fast path pads a batch to the shapes of a bucket (ghost atoms without orbitals or core charge, see
 #: :meth:`NDDO._bucket_plan`), so that its CUDA graphs replay for every batch of those shapes, per device type.
 BUCKETS = {"cpu": False, "cuda": True}
@@ -331,6 +361,39 @@ class ColdStartSCF:
     #: own dtype (PM6-ML); ``None``: the dtype of the tables.
     model_dtype: Optional[torch.dtype] = None
 
+    #: How the rotated SCF iterations extrapolate: ``"fock_diis"``, ``"quasi_newton"`` or ``"auto"`` (see
+    #: :class:`NDDO`).
+    scf_rotations: str = "fock_diis"
+
+    #: Whether a cold start follows its solutions out of saddle points of the energy (see :class:`NDDO`).
+    scf_stability: bool = False
+
+    def _quasi_newton(self, device: torch.device) -> bool:
+        """Whether the rotated iterations on ``device`` take the quasi-Newton steps: always with
+        ``"quasi_newton"``, on a CPU with ``"auto"`` (on a GPU the Fock DIIS steps replay CUDA graphs)."""
+        return self.scf_rotations == "quasi_newton" or (self.scf_rotations == "auto" and device.type == "cpu")
+
+    def _starts(self, layout: Layout, H: Tensor) -> tuple:
+        """The SCF runs of a cold start of the structures of ``layout`` (core Hamiltonians ``H``):
+        :attr:`scf_starts`, or with ``"auto"`` :data:`SCF_STARTS` with the first run annealed per structure, over
+        the iterations of
+        :data:`QUASI_NEWTON_STARTS` where the structure takes the quasi-Newton rotations and has
+        :data:`SHORT_START_BASIS` basis functions or more. Returns the runs and the first run's schedule per
+        structure, ``(temperatures (B,), iterations (B,))``, or ``None`` where every structure anneals alike."""
+        device = H.device
+        if not isinstance(self.scf_starts, str):
+            return self.scf_starts, None
+        if not self._quasi_newton(device):
+            return SCF_STARTS, None
+        short = layout.valid.sum(-1) >= max(int(_per_device(PSEUDO_MIN_BASIS, device)), SHORT_START_BASIS)
+        if not bool(short.any()):
+            return SCF_STARTS, None
+        if bool(short.all()):
+            return QUASI_NEWTON_STARTS, None
+        kt = H.new_full(short.shape, SCF_STARTS[0][0])
+        steps = torch.where(short, QUASI_NEWTON_STARTS[0][1], SCF_STARTS[0][1]).to(torch.long)
+        return SCF_STARTS, (kt, steps)
+
     @property
     def computes_in_float64(self) -> bool:
         """Whether the dtype of the model's tables says nothing about the dtype of a model that holds it (see
@@ -348,27 +411,48 @@ class ColdStartSCF:
         """Whether the C++ kernels may run (see :func:`~.scf.run_scf`): not where the model computes in float32."""
         return self.work_dtype() == torch.float64
 
+    def _scf_tolerances(self) -> Tuple[float, float]:
+        """The SCF's convergence thresholds, density and energy (eV)."""
+        return self.tol_density, self.tol_energy
+
+    def _closed_tolerance(self) -> float:
+        """The density threshold of the closed shells where looser than :meth:`_scf_tolerances`' (0: none)."""
+        return 0.0
+
     def _cold_scf(self, layout: Layout, H: Tensor, W1: Tensor, W2: Tensor, n_alpha: Tensor, n_beta: Tensor,
                   uhf: bool, open_shell: Tensor, guess: Tensor, bond_order: Optional[BondOrder] = None,
                   graph_cache=None, graph_key: tuple = (), restart_key: Optional[tuple] = None):
         """The SCF of a cold start: the first of :attr:`scf_starts`, the others for the structures that need them
         (:func:`~.scf.restart_mask`; ``open_shell`` marks the open shells), then any :attr:`search_starts`; per
-        structure the lowest solution. The further starts run on the structures without the ghost atoms of a
-        bucket, a layout that their graphs keep: ``restart_key`` identifies it (the batch composition; by default
-        ``graph_key``, which does where the batch is not a bucket)."""
+        structure the lowest solution, after each run's solution is followed out of saddle points where
+        :attr:`scf_stability` (:func:`~.scf.stabilize`; so further starts never give a higher one). The further
+        starts run on the structures without the ghost atoms of a bucket, a layout that their graphs keep:
+        ``restart_key`` identifies it (the batch composition; by default ``graph_key``, which does where the batch
+        is not a bucket)."""
         def start(lay, h, w1, w2, na, nb, g, bo, kt, steps, cache, key, spin=None, schedule=None):
-            return run_scf(lay, h, w1, w2, na, nb, uhf, g, self.max_iter, self.tol_density, self.tol_energy,
+            return run_scf(lay, h, w1, w2, na, nb, uhf, g, self.max_iter, *self._scf_tolerances(),
                            smearing=kt, smear_steps=steps, spin_guess=spin, graph_cache=cache, graph_key=key,
-                           bond_order=bo, schedule=schedule, kernels=self._kernels())
+                           bond_order=bo, schedule=schedule, kernels=self._kernels(),
+                           quasi_newton=self._quasi_newton(h.device), closed_tol_density=self._closed_tolerance())
+        def check(lay, h, w1, w2, na, nb, run, bo):
+            if not self.scf_stability:
+                return run
+            with torch.no_grad():
+                threshold = QUASI_NEWTON_THRESHOLD if self._quasi_newton(h.device) else PSEUDO_THRESHOLD
+                return stabilize(lay, h.detach(), pack_one_center(w1.detach()), pack_pairs(lay, w2.detach()), run,
+                                 na, nb, uhf, self.max_iter, *self._scf_tolerances(), bo, self._quasi_newton(h.device),
+                                 float(_per_device(threshold, h.device)))
         full = (layout, H, W1, W2, n_alpha, n_beta, guess, bond_order)
-        result = start(*full, *self.scf_starts[0], graph_cache, graph_key)
+        schedule_of_starts, first_schedule = self._starts(layout, H)
+        first = start(*full, *schedule_of_starts[0], graph_cache, graph_key, schedule=first_schedule)
+        result = check(layout, H, W1, W2, n_alpha, n_beta, first, bond_order)
         # the other runs where the first may have settled in an excited aufbau state: all of them in one batch,
         # the structures that need them once per schedule
-        if len(self.scf_starts) > 1:
-            need = restart_mask(result, open_shell, self.restart_gap)
+        if len(schedule_of_starts) > 1:
+            need = restart_mask(first, open_shell, self.restart_gap)
             if bool(need.any()):
                 idx = need.nonzero().squeeze(-1)
-                starts = self.scf_starts[1:]
+                starts = schedule_of_starts[1:]
                 m = int(idx.numel())
                 rep = idx.repeat(len(starts))
                 sub, H_s, W1_s, W2_s, bo_s = restrict(layout, rep, H, W1, W2, bond_order)
@@ -389,6 +473,7 @@ class ColdStartSCF:
                 H_s, W1_s, W2_s, na, nb, g, kt0, steps = inputs
                 both = start(sub, H_s, W1_s, W2_s, na, nb, g, bo_s, max(kt for kt, _ in starts),
                              max(n for _, n in starts), cache, key, schedule=(kt0, steps))
+                both = check(sub, H_s, W1_s, W2_s, na, nb, both, bo_s)
                 if host:
                     both = _result_on(H.device, both)
                 runs = [take_structures(both, torch.arange(j * m, (j + 1) * m, device=H.device))
@@ -399,8 +484,9 @@ class ColdStartSCF:
             for i in range(self.search_starts):
                 kicked, spin = search_guess(guess, layout, n_alpha, n_beta, uhf, i)
                 kt, steps = search_schedule(i)
-                results.append(start(layout, H, W1, W2, n_alpha, n_beta, kicked, bond_order, kt, steps,
-                                     graph_cache, graph_key, spin))
+                results.append(check(layout, H, W1, W2, n_alpha, n_beta,
+                                     start(layout, H, W1, W2, n_alpha, n_beta, kicked, bond_order, kt, steps,
+                                           graph_cache, graph_key, spin), bond_order))
             result = lowest(results)
         return result
 
@@ -488,9 +574,20 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         :func:`~xnn.common.models.hessian_vector_product` switch it on for
         their own evaluations.
     max_iter, tol_density, tol_energy : optional
-        SCF iteration limit and convergence thresholds (density, eV). A
+        SCF iteration limit and convergence thresholds (density, eV). By
+        default the energy threshold is MOPAC's default criterion, 1e-4
+        kcal/mol between iterations, and the density threshold
+        (``tol_density="auto"``) 1e-5 for open shells and 1e-4 for closed
+        shells (:data:`SCF_TOL_DENSITY`, :data:`SCF_TOL_DENSITY_CLOSED`,
+        :data:`SCF_TOL_ENERGY`; 1e-5 for all with ``unrestricted``). A number
+        sets the density threshold of every structure; an infinite one stops
+        on the energy alone. They set how far
+        the SCF converges: converged as far as MOPAC with ``PRECISE
+        SCFCRT=1.D-12`` (``tol_density=1e-9, tol_energy=1e-10``), xnn
+        reproduces it to round-off. Hessians converge at least that far. A
         converged structure also has an orbital gradient (largest element of
-        ``F P - P F``) below ``1e4 tol_density`` (eV). A float32 model with
+        ``F P - P F``) below ``1e4 tol_density`` (eV), 0.1 without a density
+        threshold. A float32 model with
         ``pure_float32`` iterates in float32, where these thresholds are out
         of reach: the density threshold is then at least ``0.4 eps`` times
         the largest element of the core Hamiltonian in eV (``eps`` of
@@ -512,13 +609,16 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         the most recent ones (default 1, the previous call's). In a fit that
         evaluates the same batches at every step, the number of batches lets
         each start from its own last solution.
-    scf_starts : sequence of (float, int), optional
+    scf_starts : sequence of (float, int) or str, optional
         SCF runs of a cold start, as (initial Fermi temperature in eV,
         annealing iterations); the lowest-energy solution of each structure
-        is kept. The default (plain aufbau and two annealing schedules)
-        finds the ground state of open shells and of closed shells where a
-        single run can settle in an excited aufbau state (cumulenes, ketenes,
-        strained rings).
+        is kept. The default, ``"auto"``, takes :data:`QUASI_NEWTON_STARTS`
+        for a molecule of :data:`SHORT_START_BASIS` or more basis functions
+        with the quasi-Newton steps of ``scf_rotations``, else
+        :data:`SCF_STARTS` (a short annealing, then two longer schedules).
+        They find the ground state of open shells and of closed shells where
+        a single run can settle in an excited aufbau state (cumulenes,
+        ketenes, strained rings).
     restart_gap : float, optional
         The runs after the first of ``scf_starts`` take place for the
         structures that are open shells, whose first run did not converge, or
@@ -536,9 +636,29 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         other start settles in the same excited one (open shells with
         degenerate pi orbitals, some transition states); default 0. About
         6 suffice; a cold start then takes 4-6 times as long.
+    scf_rotations : str, optional
+        How the SCF iterations that rotate the previous orbitals (molecules
+        of 110 or more basis functions, near convergence) step:
+        ``"fock_diis"`` extrapolates the Fock matrices by DIIS (on a GPU the
+        iterations then replay CUDA graphs); ``"quasi_newton"`` extrapolates
+        the orbital rotations instead (DIIS on the orbital gradient), with
+        fewer matrix products per iteration, and starts rotating earlier.
+        Both converge to the same solution. The default, ``"auto"``, takes
+        ``"quasi_newton"`` on a CPU and ``"fock_diis"`` on a GPU.
+    scf_stability : bool, optional
+        Check the solution of each start of a cold start for saddle points of
+        the energy and follow them down (default ``False``): where the
+        orbital Hessian has a negative eigenvalue, the orbitals rotate along
+        it to the lowest energy on that line and the SCF converges again from
+        there (up to three rounds); the lowest checked solution is kept. This
+        finds lower solutions where the SCF settles on a saddle point; a cold
+        start takes about 1.5 to 3 times as long. It does not leave a local
+        minimum above the ground state, which a hot start in ``scf_starts``
+        (``[8.0, 10]``) may.
     use_fast : bool or str, optional
         The fast path (see :meth:`set_use_fast`): on a GPU, a batch composition evaluated before replays CUDA
-        graphs. ``True`` takes it, ``False`` never, ``"auto"`` (default) up to a measured structure size.
+        graphs; on a CPU, evaluations of large molecules run compiled integrals and Fock builds. ``True`` takes
+        it, ``False`` never, ``"auto"`` (default) where it is faster.
     """
 
     #: Name of the published parameter set of the method.
@@ -566,11 +686,13 @@ class NDDO(ColdStartSCF, InteratomicPotential):
 
     def __init__(self, parameters: Union[str, ParameterSet, None] = None,
                  trainable: Sequence[str] = (), unrestricted: bool = False,
-                 response: str = "auto", max_iter: int = 300, tol_density: float = 1e-9,
-                 tol_energy: float = 1e-10, corrections: bool = True,
+                 response: str = "auto", max_iter: int = 300, tol_density: Union[float, str, None] = "auto",
+                 tol_energy: Optional[float] = None, corrections: bool = True,
                  reuse_density: bool = True, density_cache: int = 1,
-                 scf_starts: Sequence = ((0.0, 0), (1.0, 80), (2.0, 25)), restart_gap: float = 6.5,
-                 search_starts: int = 0, use_fast="auto", position_response: bool = False,
+                 scf_starts: Union[str, Sequence] = "auto", restart_gap: float = 6.5,
+                 search_starts: int = 0, scf_rotations: str = "auto", scf_stability: bool = False,
+                 use_fast="auto",
+                 position_response: bool = False,
                  yne_switch: str = "polynomial", hbond_switch: str = "sharp", hbond_torsion: str = "sharp",
                  correction_constants: Optional[Dict[str, Sequence[float]]] = None,
                  bond_order_terms: Optional[Dict[str, Sequence[float]]] = None,
@@ -597,16 +719,32 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         if hbond_torsion not in ("sharp", "smooth"):
             raise ValueError("hbond_torsion must be 'sharp' or 'smooth'")
         self.hbond_torsion = hbond_torsion
-        self.max_iter, self.tol_density, self.tol_energy = int(max_iter), float(tol_density), float(tol_energy)
+        self.max_iter = int(max_iter)
+        auto = tol_density is None or tol_density == "auto"
+        if isinstance(tol_density, str) and not auto:
+            raise ValueError("tol_density must be 'auto' or a number")
+        self.tol_density = float(SCF_TOL_DENSITY if auto else tol_density)
+        # the closed shells' density threshold where looser (0: tol_density for every structure)
+        self.closed_tol_density = SCF_TOL_DENSITY_CLOSED if auto and not unrestricted else 0.0
+        self.tol_energy = float(SCF_TOL_ENERGY if tol_energy is None else tol_energy)
         self.use_corrections = bool(corrections)
         self.last_scf = None
         self.reuse_density = bool(reuse_density)
         if int(density_cache) < 1:
             raise ValueError("density_cache must be at least 1")
         self.density_cache = int(density_cache)
-        self.scf_starts = tuple((float(kt), int(n)) for kt, n in scf_starts)
+        if isinstance(scf_starts, str):
+            if scf_starts != "auto":
+                raise ValueError("scf_starts must be 'auto' or a list of [temperature, iterations]")
+            self.scf_starts = "auto"
+        else:
+            self.scf_starts = tuple((float(kt), int(n)) for kt, n in scf_starts)
         self.restart_gap = float(restart_gap)
         self.search_starts = int(search_starts)
+        if scf_rotations not in ("auto", "fock_diis", "quasi_newton"):
+            raise ValueError("scf_rotations must be 'auto', 'fock_diis' or 'quasi_newton'")
+        self.scf_rotations = scf_rotations
+        self.scf_stability = bool(scf_stability)
         self.set_use_fast(use_fast)
         # the SCF and response graphs of the buckets (two entries each)
         self._scf_graphs = SCFGraphCache(capacity=2 * BUCKET_CAPACITY)
@@ -936,6 +1074,13 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         the parameters when they are trained), for every batch of it. The graphs compute what the launched kernels
         compute (see :mod:`~xnn.sqmnn.models.graphed`). ``"auto"`` takes the fast path where the largest structure
         of a batch is below the size of :data:`AUTO_POLICY` (:data:`AUTO_POLICY_TRAINING` in training mode).
+
+        On a CPU, evaluations (energies and forces, not training or the density's response to the positions) run
+        the pair integrals with their derivatives and the two-electron part of the Fock matrices compiled by
+        :func:`torch.compile` (:mod:`~.compiled_cpu`), with the same results. A compilation takes about a minute
+        (seconds when the compiled kernels are cached on disk), so ``"auto"`` compiles for a batch composition only
+        from its evaluation after :data:`~.compiled_cpu.COMPILE_AFTER` and only when its largest structure has at
+        least :data:`~.compiled_cpu.MIN_ATOMS` atoms.
         """
         from xnn.common.models.fast import resolve_use_fast
         self.use_fast = resolve_use_fast(use_fast)
@@ -1138,7 +1283,8 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         Options in ``cfg.extra``: ``parameters`` (set name or file),
         ``trainable`` (list of groups), ``unrestricted``, ``response``,
         ``max_iter``, ``tol_density``, ``tol_energy``, ``corrections``,
-        ``reuse_density``, ``density_cache``, ``scf_starts``, ``restart_gap``, ``search_starts``, ``use_fast``,
+        ``reuse_density``, ``density_cache``, ``scf_starts``, ``restart_gap``, ``search_starts``,
+        ``scf_rotations``, ``scf_stability``, ``use_fast``,
         ``position_response``, ``yne_switch``, ``hbond_switch``, ``hbond_torsion``, ``correction_constants``,
         ``bond_order_terms``,
         ``bond_order_cutoff``, ``resonance_overlap``.
@@ -1149,14 +1295,63 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         extra = model_options(cfg)
         keys = ("parameters", "trainable", "unrestricted", "response", "max_iter",
                 "tol_density", "tol_energy", "corrections", "reuse_density", "density_cache", "scf_starts",
-                "restart_gap", "search_starts", "use_fast", "position_response", "yne_switch", "hbond_switch",
-                "hbond_torsion", "correction_constants", "bond_order_terms", "bond_order_cutoff", "resonance_overlap")
-        return cls(**{k: extra[k] for k in keys if k in extra})
+                "restart_gap", "search_starts", "scf_rotations", "scf_stability", "use_fast", "position_response",
+                "yne_switch", "hbond_switch", "hbond_torsion", "correction_constants", "bond_order_terms",
+                "bond_order_cutoff", "resonance_overlap")
+        options = {k: extra[k] for k in keys if k in extra}
+        # read with their defaults, so that a saved model records how its SCF starts and how far it converges
+        options["tol_density"] = extra.get("tol_density", "auto")
+        options["tol_energy"] = extra.get("tol_energy", SCF_TOL_ENERGY)
+        options["scf_starts"] = extra.get("scf_starts", "auto")
+        options["scf_rotations"] = extra.get("scf_rotations", "auto")
+        return cls(**options)
+
+    def _scf_tolerances(self) -> Tuple[float, float]:
+        """The SCF's convergence thresholds, density and energy (eV): a Hessian (``position_response`` with
+        gradients on) converges at least to :data:`TIGHT_TOL_DENSITY` and :data:`TIGHT_TOL_ENERGY`."""
+        if self.position_response and torch.is_grad_enabled():
+            return min(self.tol_density, TIGHT_TOL_DENSITY), min(self.tol_energy, TIGHT_TOL_ENERGY)
+        return self.tol_density, self.tol_energy
+
+    def _closed_tolerance(self) -> float:
+        """The density threshold of the closed shells where looser than :meth:`_scf_tolerances`' (0: none; none
+        for a Hessian, see there)."""
+        if self.position_response and torch.is_grad_enabled():
+            return 0.0
+        return self.closed_tol_density
 
     # the calculation
 
     def forward(self, data: AtomicGraph) -> Dict[str, Tensor]:
         """Heats of formation, energies, charges and dipoles of a batch of molecules."""
+        previous = compiled_cpu.active()
+        try:
+            with self.evaluation_scope(data):
+                return self._evaluate(data)
+        finally:
+            compiled_cpu.activate(previous)
+
+    def evaluation_scope(self, data: AtomicGraph):
+        """The context of an evaluation, its forces included: a batch of at least :data:`~.heap.MIN_ATOMS` atoms
+        on a CPU keeps its freed memory in the heap (see :mod:`~.heap`)."""
+        return heap.keep_freed_memory(data.pos.device.type == "cpu" and data.pos.shape[0] >= heap.MIN_ATOMS)
+
+    def _compiled_now(self, holder, device: torch.device, largest: int) -> bool:
+        """Whether an evaluation takes the compiled CPU path (:mod:`~.compiled_cpu`): on a CPU, in evaluation mode
+        and without the density's response to the positions; with ``use_fast="auto"`` on more than one thread
+        (on one the compiled kernels are slower) for structures of at least :data:`~.compiled_cpu.MIN_ATOMS` atoms
+        in a batch composition evaluated more than :data:`~.compiled_cpu.COMPILE_AFTER` times."""
+        if device.type != "cpu" or self.training or self.position_response or self.use_fast is False:
+            return False
+        if self.use_fast == "auto":
+            if largest < compiled_cpu.MIN_ATOMS or torch.get_num_threads() < 2:
+                return False
+            holder.uses += 1
+            if holder.uses <= compiled_cpu.COMPILE_AFTER:
+                return False
+        return compiled_cpu.available()
+
+    def _evaluate(self, data: AtomicGraph) -> Dict[str, Tensor]:
         dtype = self.work_dtype()
         if dtype != self._state_dtype:
             self._forget(dtype)
@@ -1167,7 +1362,8 @@ class NDDO(ColdStartSCF, InteratomicPotential):
         device = pos.device
         # the atomic numbers and structure indices on the host, in one read
         composition = _composition(z, batch)
-        self._fast = self._fast_now(device, max(Counter(composition[1]).values(), default=0))
+        largest = max(Counter(composition[1]).values(), default=0)
+        self._fast = self._fast_now(device, largest)
         missing = sorted(set(composition[0]) - set(self.supported))
         if missing:
             raise ValueError(f"{type(self).__name__} has no parameters for Z = {missing}")
@@ -1190,6 +1386,7 @@ class NDDO(ColdStartSCF, InteratomicPotential):
             pos_w, z_w, batch_w, ptens = pos, z, batch, []
         ea, n_orb, k, pa, pb, layout, has, valid = (plan.ea, plan.n_orb, plan.k, plan.pa, plan.pb, plan.layout,
                                                      plan.has, plan.valid)
+        compiled_cpu.activate(self._compiled_now(holder, device, largest))
         tore = take0(q["tore"], ea)
         if padded is not None:
             tore = tore * padded.real
@@ -1308,10 +1505,11 @@ class NDDO(ColdStartSCF, InteratomicPotential):
             last = kept[0].densities
             guess = last.sum(0) if uhf else last[0]
             result = run_scf(layout, H, W1, W2, n_alpha, n_beta, uhf, guess, self.max_iter,
-                             self.tol_density, self.tol_energy, smear_steps=0,
+                             *self._scf_tolerances(), smear_steps=0,
                              spin_guess=last if uhf else None,
                              graph_cache=self._graph_cache(), graph_key=graph_key, orbitals=kept[0].orbitals,
-                             occupations=kept[0].occupations, bond_order=bo_scf, kernels=self._kernels())
+                             occupations=kept[0].occupations, bond_order=bo_scf, kernels=self._kernels(),
+                             quasi_newton=self._quasi_newton(device), closed_tol_density=self._closed_tolerance())
         else:
             open_shell = (n_alpha != n_beta) | self.unrestricted
             if (uhf and not self.unrestricted and not bool(open_shell.all())

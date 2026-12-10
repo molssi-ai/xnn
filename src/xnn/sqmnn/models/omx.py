@@ -437,6 +437,9 @@ class OMx(ColdStartSCF, InteratomicPotential):
         did not converge or is an open shell; 6.5.
     search_starts : int, optional
         Further SCF runs from perturbed initial densities, 0.
+    scf_stability : bool, optional
+        Follow the solution of each start of a cold start out of saddle points of the energy (see
+        :class:`~xnn.sqmnn.models.nddo.NDDO`), ``False``.
     dispersion : bool or dict, optional
         The D3(BJ) and three-body dispersion term: ``True`` for the method's own parameters (the default of
         ODM2 and ODM3), ``False`` for none (the default of OM2 and OM3), or a dict of ``s6, s8, a1, a2, s9``.
@@ -455,7 +458,7 @@ class OMx(ColdStartSCF, InteratomicPotential):
                  max_iter: int = 300, tol_density: float = 1e-9, tol_energy: float = 1e-10,
                  scf_starts: Sequence = ((0.0, 0), (1.0, 80), (2.0, 25)), restart_gap: float = 6.5,
                  search_starts: int = 0, dispersion: Union[bool, Dict[str, float], None] = None,
-                 use_fast="auto"):
+                 use_fast="auto", scf_stability: bool = False):
         super().__init__()
         self.cutoff = 0.1                      # all atom pairs are formed inside the model
         self.unrestricted = bool(unrestricted)
@@ -466,6 +469,7 @@ class OMx(ColdStartSCF, InteratomicPotential):
         self.scf_starts = tuple((float(kt), int(n)) for kt, n in scf_starts)
         self.restart_gap = float(restart_gap)
         self.search_starts = int(search_starts)
+        self.scf_stability = bool(scf_stability)
         self.last_scf = None
         self.supported = tables.ELEMENTS
         self._scf_graphs = SCFGraphCache(capacity=16)
@@ -526,12 +530,13 @@ class OMx(ColdStartSCF, InteratomicPotential):
         """Build from a :class:`~xnn.common.config.schema.ModelConfig`.
 
         Options in ``cfg.extra``: ``trainable``, ``unrestricted``, ``response``, ``max_iter``, ``tol_density``,
-        ``tol_energy``, ``scf_starts``, ``restart_gap``, ``search_starts``, ``dispersion``, ``use_fast``.
+        ``tol_energy``, ``scf_starts``, ``restart_gap``, ``search_starts``, ``scf_stability``, ``dispersion``,
+        ``use_fast``.
         """
         from xnn.common.config.options import model_options
         extra = model_options(cfg)
         keys = ("trainable", "unrestricted", "response", "max_iter", "tol_density", "tol_energy", "scf_starts",
-                "restart_gap", "search_starts", "dispersion", "use_fast")
+                "restart_gap", "search_starts", "scf_stability", "dispersion", "use_fast")
         return cls(**{key: extra[key] for key in keys if key in extra})
 
     def element_parameter(self, name: str) -> Tensor:

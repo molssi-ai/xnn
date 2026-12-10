@@ -126,10 +126,10 @@ def model_options(cfg) -> ModelOptions:
     ModelOptions
         ``cfg.extra`` (empty when ``None``).
     """
-    extra = cfg.extra or {}
-    if isinstance(extra, ModelOptions):
+    extra = cfg.extra
+    if isinstance(extra, ModelOptions):                 # an empty one too, which is falsy
         return ModelOptions(extra, extra.read, extra.defaults)
-    return ModelOptions(extra)
+    return ModelOptions(extra or {})
 
 
 def _is_plain(value) -> bool:

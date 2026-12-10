@@ -28,7 +28,8 @@ from .integrals import (
     _b_integrals,
     _config_pairs,
     _overlap_poly,
-    config_kernel,
+    config_geometry,
+    config_sum,
     constants,
     local_frames,
     overlap_local_batched,
@@ -158,10 +159,19 @@ def _slot_groups(ka: int, kb: int, oa: Optional[Tensor], ob: Optional[Tensor]):
     return combos, rows
 
 
+def _element_pairs(table: Tensor) -> Tuple[Tensor, Tensor]:
+    """The elements ``(a, b)`` of every ordered pair of the rows of a per-element ``table``, pair ``a * n + b``."""
+    n = table.shape[0]
+    i = torch.arange(n, device=table.device)
+    return i.repeat_interleave(n), i.repeat(n)
+
+
 def _ee_kernel(kind: str, tab: Dict[str, Tensor], ka: int, kb: int, dA: Tensor, rA: Tensor, dB: Tensor,
-               rB: Tensor, r: Tensor, oa: Optional[Tensor], ob: Optional[Tensor]) -> Tensor:
+               rB: Tensor, r: Tensor, ep: Tensor, oa: Optional[Tensor], ob: Optional[Tensor]) -> Tensor:
     """Electron-repulsion integrals of one kind (``ee_classic``, ``ee_general``) in the diatomic frame
-    ``(P, ka, ka, kb, kb)``, from the tables of :func:`pair_tables`."""
+    ``(P, ka, ka, kb, kb)``, from the tables of :func:`pair_tables`; the sources ``dA`` ... ``rB`` per element
+    pair (:func:`_element_pairs`), ``ep`` the element pair of each atom pair: what does not depend on the
+    distance is computed once per element pair."""
     da = take1(dA, tab[kind + "/d_a"])
     db = take1(dB, tab[kind + "/d_b"])
     rho = take1(rA, tab[kind + "/rho_a"]) + take1(rB, tab[kind + "/rho_b"])
@@ -176,12 +186,13 @@ def _ee_kernel(kind: str, tab: Dict[str, Tensor], ka: int, kb: int, dA: Tensor, 
         cols = tab[name + "/cols"]
         ua, ub, slot, per_slot = tab[name + "/ua"], tab[name + "/ub"], tab[name + "/s"], tab[name + "/per_slot"]
         rows = rows_list[i]
+        offset, rest = config_geometry(ua, ub, slot, take1(da, cols), take1(db, cols), take1(rho, cols))
         if rows is None:
-            Kg = config_kernel(ua, ub, slot, per_slot, take1(da, cols), take1(db, cols), r, take1(rho, cols))
+            Kg = config_sum(take0(offset, ep), take0(rest, ep), r, per_slot)
             K = K.index_copy(1, cols, Kg)
         else:
-            Kg = config_kernel(ua, ub, slot, per_slot, da[rows][:, cols], db[rows][:, cols], r[rows],
-                               rho[rows][:, cols])
+            e = ep[rows]
+            Kg = config_sum(take0(offset, e), take0(rest, e), r[rows], per_slot)
             where: List[Optional[Tensor]] = [rows[:, None], cols[None, :]]
             K = K.index_put(where, Kg)
     coef = tab[kind + "/coef/" + str(ka) + "/" + str(kb)]
@@ -199,8 +210,9 @@ def _pair_coefficients(kind: str, pairs_key: str, ka: int, kb: int) -> np.ndarra
 
 
 def _core_kernel(kind: str, tab: Dict[str, Tensor], k: int, d_e: Tensor, r_e: Tensor, rho_core: Tensor,
-                 r: Tensor, electrons_on_a: bool, oe: Optional[Tensor]) -> Tensor:
-    """Attraction of the electrons of one atom by the other's core in the diatomic frame ``(P, k, k)``."""
+                 r: Tensor, ep: Tensor, electrons_on_a: bool, oe: Optional[Tensor]) -> Tensor:
+    """Attraction of the electrons of one atom by the other's core in the diatomic frame ``(P, k, k)``; the sources
+    ``d_e``, ``r_e``, ``rho_core`` per element pair, ``ep`` that of each atom pair (see :func:`_ee_kernel`)."""
     de = take1(d_e, tab[kind + "/d_src"])
     rho = take1(r_e, tab[kind + "/rho_src"]) + rho_core.unsqueeze(-1)
     K = r.new_zeros((r.shape[0], tab[kind + "/d_src"].shape[0]))
@@ -214,17 +226,16 @@ def _core_kernel(kind: str, tab: Dict[str, Tensor], k: int, d_e: Tensor, r_e: Te
             continue
         cols = tab[name + "/cols"]
         rows = rows_list[i]
-        if rows is None:
-            dg, rg, rr = take1(de, cols), take1(rho, cols), r
-        else:
-            dg, rg, rr = de[rows][:, cols], rho[rows][:, cols], r[rows]
+        dg, rg = take1(de, cols), take1(rho, cols)
         zero = torch.zeros_like(dg)
         ua, ub = tab[name + side + "/ua"], tab[name + side + "/ub"]
         slot, per_slot = tab[name + side + "/s"], tab[name + side + "/per_slot"]
         if electrons_on_a:
-            Kg = config_kernel(ua, ub, slot, per_slot, dg, zero, rr, rg)
+            offset, rest = config_geometry(ua, ub, slot, dg, zero, rg)
         else:
-            Kg = config_kernel(ua, ub, slot, per_slot, zero, dg, rr, rg)
+            offset, rest = config_geometry(ua, ub, slot, zero, dg, rg)
+        e, rr = (ep, r) if rows is None else (ep[rows], r[rows])
+        Kg = config_sum(take0(offset, e), take0(rest, e), rr, per_slot)
         if rows is None:
             K = K.index_copy(1, cols, Kg)
         else:
@@ -312,6 +323,17 @@ def _zeta(qt: Dict[str, Tensor]) -> Tensor:
     return torch.where(z > 0, z, torch.ones_like(z))
 
 
+def _overlap_rows(tab: Dict[str, Tensor], c: Dict[str, Tensor], name: str, rid: Tensor, za: Tensor, zb: Tensor,
+                  r: Tensor, scheme: Tensor) -> Tensor:
+    """The overlaps ``(p, U)`` of a batch of pairs, ``rid`` their rows of the shell combinations ``(p, U)``."""
+    polys_t, la, lb = tab[name + "/polys"], tab[name + "/la"], tab[name + "/lb"]
+    p, U, D = rid.shape[0], rid.shape[1], polys_t.shape[-1]
+    return overlap_local_batched(
+        polys_t[rid].reshape(p * U, D, D), tab[name + "/const"][rid].reshape(-1), tab[name + "/na"][rid].reshape(-1),
+        tab[name + "/nb"][rid].reshape(-1), take1(za, la).reshape(-1), take1(zb, lb).reshape(-1),
+        r.repeat_interleave(U), scheme.repeat_interleave(U), c).reshape(p, U)
+
+
 def _overlap_kernel(qt: Dict[str, Tensor], tab: Dict[str, Tensor], c: Dict[str, Tensor], ia: Tensor,
                     ib: Tensor, r: Tensor, ka: int, kb: int) -> Tensor:
     """Local-frame overlaps ``(P, ka, kb)`` of the pairs (element indices ``ia``, ``ib``), every (pair, shell
@@ -324,22 +346,22 @@ def _overlap_kernel(qt: Dict[str, Tensor], tab: Dict[str, Tensor], c: Dict[str, 
     za, zb = take0(zeta, ia), take0(zeta, ib)
     scheme = _overlap_scheme(tab, ia, ib)
     name = "ov/" + str(ka) + "/" + str(kb)
-    ids_t, polys_t, const_t = tab[name + "/ids"], tab[name + "/polys"], tab[name + "/const"]
-    na_t, nb_t, la, lb = tab[name + "/na"], tab[name + "/nb"], tab[name + "/la"], tab[name + "/lb"]
-    U, D = la.shape[0], polys_t.shape[-1]
+    ids_t = tab[name + "/ids"]
+    U, D = tab[name + "/la"].shape[0], tab[name + "/polys"].shape[-1]
     rows_per_batch = max(1, 2097152 // (U * D * D))                      # _BATCHED_OVERLAP_SIZE
     code = ia * tab["n_elements"].shape[0] + ib
-    parts: List[Tensor] = []
-    for start in range(0, P, rows_per_batch):
-        stop = min(start + rows_per_batch, P)
-        rid = ids_t[code[start:stop]]                                    # (p, U)
-        p = rid.shape[0]
-        parts.append(overlap_local_batched(
-            polys_t[rid].reshape(p * U, D, D), const_t[rid].reshape(-1),
-            na_t[rid].reshape(-1), nb_t[rid].reshape(-1), take1(za[start:stop], la).reshape(-1),
-            take1(zb[start:stop], lb).reshape(-1),
-            r[start:stop].repeat_interleave(U), scheme[start:stop].repeat_interleave(U), c).reshape(p, U))
-    vals = parts[0] if len(parts) == 1 else torch.cat(parts)
+    whole = False
+    if not torch.jit.is_scripting():
+        whole = torch.compiler.is_compiling()                            # one batch of any size when compiled
+    if whole:
+        vals = _overlap_rows(tab, c, name, ids_t[code], za, zb, r, scheme)
+    else:
+        parts: List[Tensor] = []
+        for start in range(0, P, rows_per_batch):
+            stop = min(start + rows_per_batch, P)
+            parts.append(_overlap_rows(tab, c, name, ids_t[code[start:stop]], za[start:stop], zb[start:stop],
+                                       r[start:stop], scheme[start:stop]))
+        vals = parts[0] if len(parts) == 1 else torch.cat(parts)
     return S.reshape(P, ka * kb).index_copy(1, tab[name + "/pos"], take1(vals, tab[name + "/col"])).reshape(
         P, ka, kb)
 
@@ -552,7 +574,10 @@ def pair_kernel(qt: Dict[str, Tensor], tab: Dict[str, Tensor], c: Dict[str, Tens
     r_ang = vec.norm(p=2, dim=-1)
     r = r_ang / 0.529177210903                                           # BOHR
     d_src, rho_src = atom_sources(qt)
-    dA, rA, dB, rB = take0(d_src, ea), take0(rho_src, ea), take0(d_src, eb), take0(rho_src, eb)
+    # the sources per element pair, and the element pair of each atom pair
+    ia, ib = _element_pairs(d_src)
+    ep = ea * d_src.shape[0] + eb
+    dA, rA, dB, rB = take0(d_src, ia), take0(rho_src, ia), take0(d_src, ib), take0(rho_src, ib)
     T = local_frames(vec, max(ka, kb), c)
     TA, TB = T[:, :ka, :ka], T[:, :kb, :kb]
     oa: Optional[Tensor] = None
@@ -560,7 +585,7 @@ def pair_kernel(qt: Dict[str, Tensor], tab: Dict[str, Tensor], c: Dict[str, Tens
     if padded:
         n_orb = tab["n_orb"]
         oa, ob = n_orb[ea], n_orb[eb]
-    W = _ee_kernel("ee_classic", tab, ka, kb, dA, rA, dB, rB, r, oa, ob)
+    W = _ee_kernel("ee_classic", tab, ka, kb, dA, rA, dB, rB, r, ep, oa, ob)
     if ka >= 4 and kb >= 4:
         hpp = 0.5 * (W[:, 2, 2, 2, 2] - W[:, 2, 2, 3, 3])
         W[:, 2, 3, 2, 3] = hpp
@@ -568,16 +593,17 @@ def pair_kernel(qt: Dict[str, Tensor], tab: Dict[str, Tensor], c: Dict[str, Tens
         W[:, 3, 2, 2, 3] = hpp
         W[:, 3, 2, 3, 2] = hpp
     if general:
-        W = W + _ee_kernel("ee_general", tab, ka, kb, dA, rA, dB, rB, r, oa, ob)
+        W = W + _ee_kernel("ee_general", tab, ka, kb, dA, rA, dB, rB, r, ep, oa, ob)
     po9 = qt["po"][:, 9]
     po9A, po9B = take0(po9, ea), take0(po9, eb)
+    po9_a, po9_b = take0(po9, ia), take0(po9, ib)                         # per element pair
     tore_a, tore_b = take0(qt["tore"], ea), take0(qt["tore"], eb)
-    VA = _core_kernel("core_classic", tab, ka, dA, rA, po9B, r, True, oa)
-    VB = _core_kernel("core_classic", tab, kb, dB, rB, po9A, r, False, ob)
+    VA = _core_kernel("core_classic", tab, ka, dA, rA, po9_b, r, ep, True, oa)
+    VB = _core_kernel("core_classic", tab, kb, dB, rB, po9_a, r, ep, False, ob)
     if general and ka == 9:
-        VA = VA + _core_kernel("core_general", tab, ka, dA, rA, po9B, r, True, oa)
+        VA = VA + _core_kernel("core_general", tab, ka, dA, rA, po9_b, r, ep, True, oa)
     if general and kb == 9:
-        VB = VB + _core_kernel("core_general", tab, kb, dB, rB, po9A, r, False, ob)
+        VB = VB + _core_kernel("core_general", tab, kb, dB, rB, po9_a, r, ep, False, ob)
     VA = _s_only(-tore_b[:, None, None] * VA, take0(qt["s_core"], ea))
     VB = _s_only(-tore_a[:, None, None] * VB, take0(qt["s_core"], eb))
     gab = 27.211386245988 / torch.sqrt(r * r + (po9A + po9B) ** 2)      # HARTREE
@@ -590,7 +616,10 @@ def pair_kernel(qt: Dict[str, Tensor], tab: Dict[str, Tensor], c: Dict[str, Tens
         r_near = torch.where(near, r, torch.ones_like(r))
         name = "ov/" + str(ka) + "/" + str(kb)
         U, D = tab[name + "/la"].shape[0], tab[name + "/polys"].shape[-1]
-        if vec.is_cuda or vec.shape[0] <= max(1, 2097152 // (U * D * D)):       # _BATCHED_OVERLAP_SIZE
+        batched = vec.is_cuda or vec.shape[0] <= max(1, 2097152 // (U * D * D))       # _BATCHED_OVERLAP_SIZE
+        if not torch.jit.is_scripting():
+            batched = batched or torch.compiler.is_compiling()           # one graph when compiled
+        if batched:
             S = _overlap_kernel(qt, tab, c, ea, eb, r_near, ka, kb)
         else:
             # above the batch size a CPU evaluates the overlaps per shell combination

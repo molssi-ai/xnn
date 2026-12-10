@@ -148,6 +148,14 @@ class ForceStressOutput(nn.Module):
         corresponding gradient is unused and the associated forces/stress default
         to zeros instead of raising.
         """
+        scope = getattr(self.model, "evaluation_scope", None)
+        if callable(scope):
+            # the model's context for the whole evaluation, autograd's force pass included
+            with scope(data):
+                return self._outputs(data, plan)
+        return self._outputs(data, plan)
+
+    def _outputs(self, data: AtomicGraph, plan: Optional[Any] = None) -> dict[str, Tensor]:
         create_graph = self.training  # needed for force-loss backprop
 
         # a model that forms its forces and strain derivative itself in evaluation (a standalone

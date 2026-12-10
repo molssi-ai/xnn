@@ -194,7 +194,16 @@ class StepGraph:
         # the caller's cell tensor of the last step with its version, held so that the same tensor, unchanged,
         # skips the comparison with the buffer (a read of the device)
         self._seen_cell: Optional[tuple] = None
+        # a new cell tensor taken on trust while the cell holds (it did not change at the last comparison): the
+        # replay runs on the buffer and the comparison is read with its status, so the host waits for nothing
+        # before the replay; a change replays the step again
+        self.cell_check: Optional[Tensor] = None
+        self.cell_held = False
+        # the staged search of the cell buffer (:meth:`_grid`), decided again when the cell changes
         self._grid_cache: Optional[tuple] = None
+        # the staged device search of this plan and grid, recorded as a CUDA graph on the second stream:
+        # (plan, grid, graph or None before its recording, outputs)
+        self.search_graph: Optional[tuple] = None
         # the cell the pair list was built in, and the bound on the image shifts of its pairs (per axis)
         # once the cell has changed since then (constant-pressure dynamics), else None
         self.list_cell: Optional[Tensor] = None
@@ -209,6 +218,8 @@ class StepGraph:
         # steps of fixed length since the last failed length
         self.needed: list = []
         self.settled = 0
+        # the lengths were lowered on a recorded plan: the next step records them at once, with no eager step
+        self.shortened = False
         # under late checks: the status of the last replayed step on its way to the host (an event, the
         # pinned host buffer, the number of counts, whether it ends with the cell test), and the buffer
         self.previous: Optional[tuple] = None
@@ -245,8 +256,8 @@ class StepGraph:
         if terms not in TERMS:
             raise ValueError(f"terms must be one of {TERMS} (got {terms!r})")
         pos, cell = struct["pos"], struct.get("cell")
-        # the caller's cell as given: while it stays the same tensor, unchanged, the grid of the
-        # staged pair search is not decided again (that reads the cell on the host)
+        # the caller's cell as given: while it stays the same tensor, unchanged, it is not compared with the
+        # buffer again (that reads the device)
         self._cell_key = None if cell is None else (id(cell), getattr(cell, "_version", None))
         if self.plan is None or pos.shape != self.pos.shape or (cell is None) != (self.cell is None):
             if terms == "valence":
@@ -260,7 +271,11 @@ class StepGraph:
                 if cell is not None:
                     seen = self._seen_cell
                     if seen is None or seen[0] is not cell or seen[1] != self._cell_key[1] or seen[1] is None:
-                        self._new_cell(cell.reshape(self.cell.shape))
+                        if (self.cell_held and terms == self.terms and self.cuda_graph is not None
+                                and not self.late_checks):
+                            self.cell_check = cell.reshape(self.cell.shape)
+                        else:
+                            self.cell_held = not self._new_cell(cell.reshape(self.cell.shape))
                         self._seen_cell = (cell, self._cell_key[1])
             if terms == "valence":
                 return self._valence()
@@ -268,6 +283,10 @@ class StepGraph:
                 self.terms, self.cuda_graph = terms, None
             if self.cuda_graph is None:
                 self.settle()
+            if self.cuda_graph is None and self.shortened and self._recordable():
+                # the same plan with shorter solves: its kernels are warm, so it is recorded and replayed at once
+                self._record()
+            self.shortened = False
             if self.cuda_graph is not None:
                 out = self._replay(struct)
                 if out is not None:
@@ -308,7 +327,8 @@ class StepGraph:
         self.plan = self.core.plan_step(graph, self.skin, capacity)
         self.plan.solve_iterations = lengths
         self.graph, self.pos, self.cell = graph, graph.pos, graph.cell
-        self.gridded = self._search() is not None
+        self._grid_cache, self.search_graph = None, None
+        self.gridded = self._grid() is not None
         self.cuda_graph = None
         self.valence_graph, self.valence_steps = None, 0
         self._listed()
@@ -318,12 +338,12 @@ class StepGraph:
         self.list_cell = None if self.cell is None else self.cell.detach().clone()
         self.shift_bound = None
 
-    def _new_cell(self, cell: Tensor) -> None:
-        """Take the cell of a step into the buffer. A changed cell brings the cell terms the plan keeps
-        (the model's ``refresh_cell``) up to date in place, so the recorded step follows it, and from then
-        on until the next pair list the rebuild test also counts how far the cell moved the images."""
+    def _new_cell(self, cell: Tensor) -> bool:
+        """Take the cell of a step into the buffer; whether it changed. A changed cell brings the cell terms
+        the plan keeps (the model's ``refresh_cell``) up to date in place, so the recorded step follows it, and
+        from then on until the next pair list the rebuild test also counts how far the cell moved the images."""
         if torch.equal(self.cell, cell.to(self.cell.dtype)):
-            return
+            return False
         self.cell.copy_(cell)
         self._grid_cache = None
         refresh = getattr(self.core, "refresh_cell", None)
@@ -332,6 +352,7 @@ class StepGraph:
             refresh(self.plan, self.cell, changed=True)
         if self.shift_bound is None:
             self.shift_bound = self._shift_bound()
+        return True
 
     def _shift_bound(self) -> Tensor:
         """The largest image shift along each axis of a pair within ``cutoff + skin`` in the cell the pair
@@ -433,9 +454,9 @@ class StepGraph:
         return grid
 
     def _grid(self):
-        """:meth:`_search`, kept while the caller's cell is unchanged."""
-        key = (self._cell_key, self.cutoff + self.skin)
-        if self._grid_cache is None or self._grid_cache[0] != key or self._cell_key is None:
+        """:meth:`_search`, kept until the cell buffer changes (:meth:`_new_cell`) or a new plan."""
+        key = self.cutoff + self.skin
+        if self._grid_cache is None or self._grid_cache[0] != key:
             self._grid_cache = (key, self._search())
         return self._grid_cache[1]
 
@@ -443,28 +464,46 @@ class StepGraph:
         """The new pair list from ``half`` and whether an atom jumped, queued on the
         second stream while the replay runs; the current stream waits for them."""
         with torch.cuda.stream(self.side):
-            cut = self.cutoff + self.skin
             grid = None if half else self._grid()
-            over = None
             if grid is not None:
-                from ..data.grid_pairs import grid_pairs
-                # the grid's cell is three cutoffs wide: one image of every pair; the pairs go into
-                # buffers of the plan's capacity with their number on the device, so the host reads
-                # nothing while the replay runs (more pairs than fit count as a jump: a full rebuild)
-                pairs = grid_pairs(self.pos.detach(), cut, *grid, capacity=self.plan.capacity)
-                if len(pairs) == 4:
-                    over = pairs[3][0] > int(self.plan.capacity)
-                fresh = self.core.stage_pairs(self.graph, self.plan, pairs, single_image=grid[1] is not None)
+                fresh, jump = self._staged_search(grid)
             else:
-                fresh = self.core.stage_pairs(self.graph, self.plan,
-                                              unique_pairs(self.pos.detach(), cut, *self._box(), half=half or None))
-            jump = None if self.cell is None else self._jump()
-            if over is not None:
-                jump = over if jump is None else torch.logical_or(jump, over)
+                fresh = self.core.stage_pairs(self.graph, self.plan, unique_pairs(
+                    self.pos.detach(), self.cutoff + self.skin, *self._box(), half=half or None))
+                jump = None if self.cell is None else self._jump()
         torch.cuda.current_stream(self.pos.device).wait_stream(self.side)
         # kept until the next stage: the copies into the plan read it on the current stream
         self.staged = fresh
         return fresh, jump
+
+    def _device_search(self, grid: tuple) -> tuple:
+        """The pairs of the staged device search ``grid`` (:meth:`_search`) as a new pair list, and whether an
+        atom jumped, on the current stream with no read on the host."""
+        from ..data.grid_pairs import grid_pairs
+        # the grid's cell is three cutoffs wide: one image of every pair; the pairs go into buffers of the
+        # plan's capacity with their number on the device (more pairs than fit count as a jump: a full rebuild)
+        pairs = grid_pairs(self.pos.detach(), self.cutoff + self.skin, *grid, capacity=self.plan.capacity)
+        fresh = self.core.stage_pairs(self.graph, self.plan, pairs, single_image=grid[1] is not None)
+        jump = None if self.cell is None else self._jump()
+        if len(pairs) == 4:
+            over = pairs[3][0] > int(self.plan.capacity)
+            jump = over if jump is None else torch.logical_or(jump, over)
+        return fresh, jump
+
+    def _staged_search(self, grid: tuple) -> tuple:
+        """:meth:`_device_search` on the second stream: run as it is at its first call for this plan and grid,
+        recorded as a CUDA graph at the second and replayed from then on (one launch instead of many)."""
+        known = self.search_graph
+        if not self.capture or known is None or known[0] is not self.plan or known[1] is not grid:
+            self.search_graph = (self.plan, grid, None, None)
+            return self._device_search(grid)
+        if known[2] is None:
+            graph = torch.cuda.CUDAGraph()
+            with graph_capture(graph, stream=self.side, capture_error_mode="thread_local"):
+                outputs = self._device_search(grid)
+            self.search_graph = known = (self.plan, grid, graph, outputs)
+        known[2].replay()
+        return known[3]
 
     def _rewind(self) -> None:
         """Take the dipoles of a step evaluated again out of the predictors."""
@@ -520,6 +559,11 @@ class StepGraph:
         if half is not None:
             fresh, jump = self._stage(half)
         status = self._status(jump)
+        check, self.cell_check = self.cell_check, None
+        if check is not None:
+            # whether the cell taken on trust differs from the one replayed, read with the status
+            moved = (check.to(self.cell.dtype) != self.cell).any()
+            status = torch.cat([status, moved.reshape(1).to(status.dtype)])
         # under late checks the step before is read while this one runs
         seen = self._previous()
         if rebuild:
@@ -539,6 +583,12 @@ class StepGraph:
             self.replays += 1
             return {key: value.clone() for key, value in self.outputs.items()}
         status = status.tolist()
+        if check is not None and status.pop():
+            # the cell changed: the step is evaluated again on it (a rebuild staged here is staged again)
+            self._rewind()
+            self.cell_held = not self._new_cell(check)
+            self.pending = self.pending or rebuild
+            return self._replay(struct)
         n = int(self.plan.needed.numel())
         (outdated, due, converged), needed = status[:3], status[3:3 + n]
         if jump is not None and status[3 + n]:
@@ -668,6 +718,7 @@ class StepGraph:
         self.needed.clear()
         self.settled = 0
         self.cuda_graph = None
+        self.shortened = False
 
     def _shorten(self, needed: list) -> None:
         """Note the iterations the fixed solves needed; every ``shorten`` steps lower
@@ -687,6 +738,7 @@ class StepGraph:
         self.needed.clear()
         if lengths != self.plan.solve_iterations:
             self.plan.solve_iterations = lengths
+            self.shortened = self.cuda_graph is not None
             self.cuda_graph = None
 
     def _eager(self) -> dict:

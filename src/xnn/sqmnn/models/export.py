@@ -57,9 +57,11 @@ class NDDOExport(nn.Module):
     unrestricted: bool
     max_iter: int
     tol_density: float
+    closed_tol_density: float
     tol_energy: float
     restart_gap: float
     search: int
+    stability: bool
     reuse_density: bool
     warm_start_distance: float
 
@@ -130,9 +132,18 @@ class NDDOExport(nn.Module):
         self.unrestricted = bool(model.unrestricted)
         self.max_iter, self.tol_density, self.tol_energy = int(model.max_iter), float(model.tol_density), \
             float(model.tol_energy)
-        self.starts: List[Tuple[float, int]] = [(float(kt), int(n)) for kt, n in model.scf_starts]
+        self.closed_tol_density = float(model.closed_tol_density)
+        from .nddo import QUASI_NEWTON_STARTS, SCF_STARTS
+
+        # "auto": the rotations and starts follow the device of each call (quasi-Newton on a CPU)
+        self.rotations = str(model.scf_rotations)
+        self.auto_starts = isinstance(model.scf_starts, str)
+        given = (SCF_STARTS,) if self.auto_starts else (model.scf_starts,)
+        self.starts: List[Tuple[float, int]] = [(float(kt), int(n)) for kt, n in given[0]]
+        self.quasi_newton_starts: List[Tuple[float, int]] = [(float(kt), int(n)) for kt, n in QUASI_NEWTON_STARTS]
         self.restart_gap = float(model.restart_gap)
         self.search = int(model.search_starts)
+        self.stability = bool(model.scf_stability)
         self.reuse_density = bool(model.reuse_density)
         self.warm_start_distance = float(model.warm_start_distance)
         d3 = getattr(model, "d3", None)
@@ -196,7 +207,11 @@ class NDDOExport(nn.Module):
         n_e, n_alpha, n_beta, uhf = electron_counts(tore, batch, 1, charge, mult, self.unrestricted)
         guess = initial_guess(self.occ_ref, ea, shells, has, batch, 1, n_e, layout, pa.shape[0], k)
         min_basis = 48 if pos.is_cuda else 110                         # PSEUDO_MIN_BASIS
-        rotate = 0.5 if pos.is_cuda else 0.05                          # PSEUDO_THRESHOLD
+        quasi_newton = self.rotations == "quasi_newton" or (self.rotations == "auto" and not pos.is_cuda)
+        # with "auto" a molecule that takes the quasi-Newton rotations anneals its first start over two iterations
+        rotates = quasi_newton and H.shape[-1] >= max(min_basis, 150)          # SHORT_START_BASIS
+        starts = self.quasi_newton_starts if self.auto_starts and rotates else self.starts
+        rotate = 0.5 if pos.is_cuda else (0.2 if quasi_newton else 0.05)   # (QUASI_NEWTON_)PSEUDO_THRESHOLD
         warm_orbitals = pos.is_cuda                                    # WARM_ORBITALS
         with torch.no_grad():
             Hd, W1p, W2p = H.detach(), pack_one_center(W1.detach()), pack_pairs(layout, W2.detach())
@@ -211,11 +226,12 @@ class NDDOExport(nn.Module):
                 occ: Optional[Tensor] = self.last_occ if warm_orbitals else None
                 result = scf_solve(layout, Hd, W1p, W2p, n_alpha, n_beta, uhf, start, self.max_iter,
                                    self.tol_density, self.tol_energy, 8, 2.0, 0, spin, rotate, min_basis, C, occ,
-                                   bo_scf)
+                                   bo_scf, quasi_newton=quasi_newton, closed_tol_density=self.closed_tol_density)
             else:
                 result = scf_with_starts(layout, Hd, W1p, W2p, n_alpha, n_beta, uhf, guess, self.max_iter,
-                                         self.tol_density, self.tol_energy, self.starts, self.restart_gap,
-                                         rotate, min_basis, self.search, bo_scf)
+                                         self.tol_density, self.tol_energy, starts, self.restart_gap,
+                                         rotate, min_basis, self.search, bo_scf, quasi_newton,
+                                         self.stability, self.closed_tol_density)
             self.last_z, self.last_pos, self.last_P = z.clone(), pos.detach().clone(), result.densities.clone()
             self.last_C, self.last_occ = result.orbitals.clone(), result.occupations.clone()
         P = result.densities

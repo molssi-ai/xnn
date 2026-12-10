@@ -149,35 +149,47 @@ def _b_integrals(t: Tensor, n: int, order: Optional[Tensor], c: Dict[str, Tensor
         rec_terms.append((k * rec_terms[-1] + sign * ep - em) / ts)
     rec = torch.stack(rec_terms, dim=-1)
     out_shape = list(shape) + [n]
-    if t.is_cuda:
+    # on a GPU, and while compiling, the fixed-shape form below (every element with all terms)
+    fixed = t.is_cuda
+    if not torch.jit.is_scripting():
+        fixed = fixed or torch.compiler.is_compiling()
+    if fixed:
         # on a GPU every element with all terms (no host synchronization, fixed shapes), selected below
-        idx = torch.zeros(0, dtype=torch.long, device=t.device)
-        tz, o = torch.where(small, t, torch.zeros_like(t)), o_all
+        tz = torch.where(small, t, torch.zeros_like(t))
         k, terms = _power_terms(tz, c)
-    else:
-        if not bool(small.any()):
-            return rec.reshape(out_shape)
-        # the series only where it is used, up to the highest term any of them keeps
-        idx = small.nonzero().squeeze(-1)
-        tz, o = t[idx], o_all[idx]
-        k = torch.arange(min(80, int(o.max()) + 1), dtype=t.dtype, device=t.device)
-        # (-t)^k / k! as a running product of nonzero factors (zeros would take PyTorch's slow path); the rows of
-        # t = 0 (homonuclear pairs) take their exact terms 1, -t, 0, ..., which keeps the derivative of the -t
-        # term
-        zero = (tz == 0).unsqueeze(-1)
-        run = torch.cumprod(-torch.where(zero, torch.ones_like(tz.unsqueeze(-1)), tz.unsqueeze(-1)) / k[1:],
-                            dim=-1)
-        exact = torch.cat([-tz.unsqueeze(-1), torch.zeros_like(run[..., 1:])], -1)
-        terms = torch.cat([torch.ones_like(tz).unsqueeze(-1), torch.where(zero, exact, run)], -1)
-    terms = torch.where(k.long() <= o.unsqueeze(-1), terms, torch.zeros_like(terms))
-    j = torch.arange(n, device=t.device)
-    jk = j.unsqueeze(-1) + k.long()                                      # (n, K)
-    weight = torch.where(jk % 2 == 0, 2.0 / (jk + 1).to(t.dtype), 0.0)
-    series = terms.unsqueeze(-2).mul(weight).sum(-1)                     # (M, n)
-    if t.is_cuda:
+        series = _series_sum(terms, k, o_all, n)
         return torch.where(small.unsqueeze(-1), series, rec).reshape(out_shape)
-    where: List[Optional[Tensor]] = [idx]
-    return rec.index_put(where, series).reshape(out_shape)
+    if not bool(small.any()):
+        return rec.reshape(out_shape)
+    # the series only where it is used, in two groups by the highest term they keep (most elements stop at a low
+    # order, a few keep every term), each summed up to its own highest term
+    out = rec
+    for group in (small & (o_all <= 15), small & (o_all > 15)):
+        idx = group.nonzero().squeeze(-1)
+        if idx.shape[0] > 0:
+            tz, o = t[idx], o_all[idx]
+            k = torch.arange(min(80, int(o.max()) + 1), dtype=t.dtype, device=t.device)
+            # (-t)^k / k! as a running product of nonzero factors (zeros would take PyTorch's slow path); the
+            # rows of t = 0 (homonuclear pairs) take their exact terms 1, -t, 0, ..., which keeps the derivative
+            # of the -t term
+            zero = (tz == 0).unsqueeze(-1)
+            run = torch.cumprod(-torch.where(zero, torch.ones_like(tz.unsqueeze(-1)), tz.unsqueeze(-1)) / k[1:],
+                                dim=-1)
+            exact = torch.cat([-tz.unsqueeze(-1), torch.zeros_like(run[..., 1:])], -1)
+            terms = torch.cat([torch.ones_like(tz).unsqueeze(-1), torch.where(zero, exact, run)], -1)
+            where: List[Optional[Tensor]] = [idx]
+            out = out.index_put(where, _series_sum(terms, k, o, n))
+    return out.reshape(out_shape)
+
+
+def _series_sum(terms: Tensor, k: Tensor, o: Tensor, n: int) -> Tensor:
+    """The power series of ``B_j`` for ``j < n`` from the terms ``(-t)^k / k!`` ``(M, K)``, each element ``m``
+    cut after its term ``o[m]``; shape ``(M, n)``."""
+    terms = torch.where(k.long() <= o.unsqueeze(-1), terms, torch.zeros_like(terms))
+    j = torch.arange(n, device=terms.device)
+    jk = j.unsqueeze(-1) + k.long()                                      # (n, K)
+    weight = torch.where(jk % 2 == 0, 2.0 / (jk + 1).to(terms.dtype), 0.0)
+    return terms.unsqueeze(-2).mul(weight).sum(-1)                       # (M, n)
 
 
 def series_order(t: Tensor, scheme: Tensor) -> Tensor:
@@ -371,11 +383,9 @@ def take0(x: Tensor, index: Tensor) -> Tensor:
 
 
 def take1(x: Tensor, index: Tensor) -> Tensor:
-    """``x[:, index]``: by ``index_select`` on a GPU (its backward adds atomically, that of indexing sorts the
-    indices), by indexing on a CPU (there several times faster than ``index_select`` off the first dimension)."""
-    if x.is_cuda:
-        return x.index_select(1, index)
-    return x[:, index]
+    """``x[:, index]`` by ``index_select``: its backward adds the gradients in place, that of indexing sorts the
+    indices (on a CPU two to three times slower with the backward)."""
+    return x.index_select(1, index)
 
 
 def constants(device: torch.device, dtype: torch.dtype) -> Dict[str, Tensor]:
@@ -454,13 +464,24 @@ def config_kernel(ua: Tensor, ub: Tensor, s: Tensor, per_slot: Tensor, da: Tenso
                   rho: Tensor) -> Tensor:
     """:func:`config_interaction` from the tables of its charge pairs (unit positions ``ua``, ``ub`` ``(M, 3)``,
     slots ``s`` ``(M,)``, the summing matrix ``per_slot`` ``(M, S)``)."""
-    pa = ua * take1(da, s).unsqueeze(-1)                            # (P, M, 3)
+    offset, rest = config_geometry(ua, ub, s, da, db, rho)
+    return config_sum(offset, rest, r, per_slot)
+
+
+def config_geometry(ua: Tensor, ub: Tensor, s: Tensor, da: Tensor, db: Tensor, rho: Tensor) -> Tuple[Tensor, Tensor]:
+    """The parts of the squared distances of :func:`config_kernel` that do not depend on ``r``, ``(R, M)`` each:
+    the offset of the charges along the axis and the squared transverse separation plus the additive term."""
+    pa = ua * take1(da, s).unsqueeze(-1)                            # (R, M, 3)
     pb = ub * take1(db, s).unsqueeze(-1)
     diff = pb - pa
-    dz = diff[..., 2] + r[:, None]
     rs = take1(rho, s)
-    d2 = diff[..., 0] * diff[..., 0] + diff[..., 1] * diff[..., 1] + dz * dz + rs * rs
-    return 27.211386245988 * torch.matmul(torch.rsqrt(d2), per_slot)                  # HARTREE
+    return diff[..., 2], diff[..., 0] * diff[..., 0] + diff[..., 1] * diff[..., 1] + rs * rs
+
+
+def config_sum(offset: Tensor, rest: Tensor, r: Tensor, per_slot: Tensor) -> Tensor:
+    """:func:`config_kernel` from the parts of :func:`config_geometry` ``(P, M)`` at the separations ``r``."""
+    dz = offset + r[:, None]
+    return 27.211386245988 * torch.matmul(torch.rsqrt(dz * dz + rest), per_slot)        # HARTREE
 
 
 # rotation from the diatomic frame to the molecular frame
