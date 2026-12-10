@@ -225,11 +225,12 @@ def test_float32_tolerance_of_padded_batches():
     H[1] = torch.diag(torch.tensor([-100.0, -30.0, 5.0]))
     assert scf.float32_tolerance(H, 1e-9) == 0.4 * EPS * 100.0
     wpos, wz = WATER
-    ref = ForceStressOutput(PM3(), compute_stress=False)
+    ref = ForceStressOutput(PM3(), compute_stress=False)(_graph(wpos, wz, torch.float64))["forces"]
     alone = _pure(PM3())(_graph(wpos, wz))["forces"]
     batch = _pure(PM3())(_batch(_graph(*FORMAMIDE), _graph(wpos, wz)))["forces"][-3:]
-    error = (batch.double() - ref(_graph(wpos, wz, torch.float64))["forces"]).abs().max()
-    assert float(error) < 2.0 * float((alone.double() - ref(_graph(wpos, wz, torch.float64))["forces"]).abs().max())
+    # far above the float32 round-off of the forces, far below the error of a tolerance taken from the padding
+    for forces in (alone, batch):
+        assert float((forces.double() - ref).abs().max()) < 1e-4
 
 
 def test_nddo_option_can_be_switched():
