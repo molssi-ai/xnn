@@ -221,7 +221,8 @@ Agreement with the upstream codes under identical weights:
   <https://doi.org/10.1007/s00894-012-1667-x>`_; `Stewart and Stewart, J. Mol.
   Model. 29, 284 (2023) <https://doi.org/10.1007/s00894-023-05695-1>`_): MOPAC
   23.2.5 to about 1e-6 kcal/mol in heats of formation and 1e-7 in charges,
-  open shells and transition metals included. The PM6 and PM7 S22 interaction
+  open shells and transition metals included, when both converge the SCF as
+  far as MOPAC's ``PRECISE SCFCRT=1.D-12``. The PM6 and PM7 S22 interaction
   energies of the PM7 paper are reproduced. MOPAC's PM6-ORG gradient
   is not the derivative of its energy, while xnn's is.
 - **OM2, OM3, ODM2, ODM3** (`Dral et al., J. Chem. Theory Comput. 12, 1082

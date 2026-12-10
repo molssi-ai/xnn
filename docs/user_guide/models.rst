@@ -1072,10 +1072,11 @@ two dipole sets, those of the direct and of the polar field, together in one
 set of iterations, as Tinker does; its dipoles and forces then agree with the
 reference to the solver tolerance. A float32 HIPPO model
 evaluates the radial ladders of its pair terms in float64 and casts.
-``mixed_precision=True`` evaluates them in float32 throughout, as Tinker9's
-mixed precision does. That is ten to thirty percent faster per MD step,
-depending on the GPU. The energies stay at the float32 round-off and the forces
-lose up to one digit. It has no effect on a float64 model or on AMOEBA.
+``mixed_precision=True`` evaluates them in float32 on the fast path, as
+Tinker9's mixed precision does. That is ten to thirty percent faster per MD
+step, depending on the GPU. The energies stay at the float32 round-off and the forces
+lose up to one digit. It has no effect on a float64 model, and AMOEBA has no
+such option.
 
 .. code-block:: python
 
@@ -1387,8 +1388,9 @@ PM6-ML
   same value in kcal/mol, as MOPAC reports it. The three parts are returned as
   ``energy_pm6``, ``energy_disp`` and ``energy_ml``. The PM6 outputs, such as
   ``charges`` and ``dipole``, are returned too.
-- PM6 always computes in float64. A float32 model runs the correction and D3
-  in float32, as the MOPAC interface does.
+- By default PM6 computes in float64. A float32 model runs the correction and
+  D3 in float32, as the MOPAC interface does. With ``pure_float32``, PM6 runs
+  in float32 too.
 - The published correction has a kink in its energy where an atom's
   surroundings are exactly symmetric, as for the central atom of a tetrahedral
   CH4 or NH4+. The force on that atom is undefined at that point, as in
@@ -1436,6 +1438,8 @@ geometries, and its gradient reproduces the training forces.
 - Pass a list of ``sigma`` values and ``validation`` structures to pick the length scale with the lowest
   force error.
 - Every structure must list the atoms in the model's order.
+- The model computes in float64 only, because float32 loses most digits of its energies and forces. A
+  cast to float32 and ``pure_float32`` leave it in float64 with a warning.
 - Large training sets are fitted iteratively when the kernel matrix does not fit in memory. Pass
   ``solver="cg"`` to choose this yourself. The result matches the exact fit to the tolerance ``tol``
   (1e-4 by default).
@@ -1475,39 +1479,72 @@ molecules only. The published parameters are downloaded from the MOPAC sources
 on first use, with a ``LICENSE.txt`` beside them and a one-time warning about
 the license that applies to them.
 
-- ``trainable`` also accepts the constants of the corrections: ``"YNE"`` (the
-  acetylenic C-C term: its energy and the start and end of its switch), and
-  for PM7 ``"DISP"`` (dispersion scale and damping) and ``"HBOND"``
-  (hydrogen-bond scales and O...O energy). They are not part of a MOPAC
-  parameter file.
-- ``correction_constants`` sets the values of these constants, and
-  ``yne_switch="smooth"`` gives the acetylenic term a switch with smooth
-  Hessians, and ``yne_switch="off"`` removes it. ``hbond_switch="smooth"``
-  removes the jumps of PM7's hydrogen-bond term, and ``hbond_torsion="smooth"``
-  its kinks.
+**SCF convergence**
+
+- By default the SCF stops when the energy changes by less than 1e-4 kcal/mol,
+  MOPAC's criterion, and the density by less than 1e-4 in closed shells and
+  1e-5 in open shells. The density test keeps open shells from stopping early
+  on a higher state. ``tol_energy`` (eV) and ``tol_density`` change this.
+- ``tol_density=1e-9`` and ``tol_energy=1e-10`` converge as far as MOPAC's
+  ``PRECISE SCFCRT=1.D-12``. xnn and MOPAC then agree to round-off. Hessians
+  always converge this far.
+- ``scf_rotations`` sets the steps near convergence: ``"quasi_newton"``, the
+  default on a CPU, or ``"fock_diis"``, the default on a GPU, where it replays
+  CUDA graphs. Both reach the same solution.
+- ``scf_starts`` anneals the orbital occupations of a cold start, which
+  settles long chains quickly. The default, ``"auto"``, shortens the first
+  start of large molecules.
+
+**Excited-state solutions**
+
+- ``scf_stability=True`` checks each cold-start solution for a saddle point
+  and follows it downhill to the lowest solution. This helps some aluminium
+  compounds, open-shell atoms and radicals. With ``unrestricted=True``, a
+  closed shell can also break its spin symmetry, as for stretched bonds.
+- The check makes a cold start 1.5 to 3 times as long. Warm starts, as in
+  molecular dynamics, are not checked, so a trajectory stays on one state.
+  PM6-ML takes the option among its ``pm6`` options.
+- A hot start also leaves local minima above the ground state:
+  ``scf_starts=[[0.5, 4], [1.0, 80], [2.0, 25], [8.0, 10]]`` with
+  ``restart_gap=8.0``. The solution found can break the symmetry of the
+  molecule and lie below MOPAC's.
+
+**Memory**
+
+- On Linux, a CPU evaluation of 400 atoms or more keeps the memory it frees,
+  which saves about a fifth of the time at 1200 atoms. The process then holds
+  the peak memory of one evaluation until
+  :func:`~xnn.sqmnn.models.release_memory` gives it back.
+
+**Fitting**
+
+- ``trainable`` also takes the constants of the corrections: ``"YNE"`` (the
+  acetylenic C-C term), and for PM7 ``"DISP"`` (dispersion scale and damping)
+  and ``"HBOND"`` (hydrogen-bond scales and O...O energy).
+- ``correction_constants`` sets their values. ``yne_switch="smooth"`` gives
+  the acetylenic term smooth Hessians, and ``"off"`` removes it.
+  ``hbond_switch="smooth"`` and ``hbond_torsion="smooth"`` remove the jumps
+  and kinks of PM7's hydrogen-bond term.
 - ``correction_constants={"HH_SHORT": [A, b, R_c]}`` adds a short-range H-H
-  term, ``A exp(-b (R - R_c)^2)`` switched off between 1.1 and 1.4 Angstrom.
+  term, ``A exp(-b (R - R_c)^2)``, switched off between 1.1 and 1.4 Angstrom.
   It is not part of any published method. ``trainable=["HH_SHORT"]`` also
   switches it on.
 - ``bond_order_terms`` adds an energy that switches on with the bond order of
   chosen element pairs, and ``resonance_overlap`` rescales the p resonance
   integrals. Both can be trained, see :ref:`howto-hessians`.
-- To fit ionization potentials, give structures an ``ionization_potential``
-  label (eV) and set ``ionization_weight`` in ``optim``. Dipoles known
-  without a direction go in a ``dipole_magnitude`` label (e Angstrom), with
-  ``dipole_magnitude_weight``.
-- Their parameter gradients are exact. Their derivatives with respect to the
-  positions need ``position_response=True``.
-- Hessians and their parameter gradients are exact, see
-  :ref:`howto-hessians`.
-- Each structure of a batch gets the result it would get alone. Only the
-  structures that need them get the extra SCF starts of ``scf_starts``, and
-  each structure stops iterating once it has converged.
+- ``ionization_potential`` (eV) and ``dipole_magnitude`` (e Angstrom) labels
+  fit ionization potentials and dipoles without a direction, weighted by
+  ``ionization_weight`` and ``dipole_magnitude_weight`` in ``optim``. Their
+  derivatives with respect to the positions need ``position_response=True``.
+- Parameter gradients and Hessians are exact, see :ref:`howto-hessians`.
 - In a fit that evaluates the same batches at every step, set
-  ``density_cache`` to the number of batches. Each batch then starts its SCF
-  from its own last solution, which needs far fewer iterations than a cold
-  start.
+  ``density_cache`` to the number of batches. Each batch then restarts its SCF
+  from its last solution, which takes far fewer iterations.
 
+**Batches**
+
+- Each structure gets the SCF steps and the result it would get alone, in any
+  batch and on any device.
 
 Tight-binding methods: GFN0-xTB, GFN1-xTB, GFN2-xTB
 ---------------------------------------------------
@@ -1632,6 +1669,8 @@ cover molecules of H, C, N, O and F.
   train, or ``["all"]`` for every table. Energy and force losses have exact
   gradients.
 - ``scf_converged`` reports whether the self-consistent cycle converged.
+- ``scf_stability=True`` follows the solution of a cold start out of saddle
+  points of the energy, as for PM3 to PM7 above.
 - On a GPU, ``use_fast`` replays CUDA graphs for batch compositions that
   recur. The results are the same (see :ref:`howto-fast-paths`).
 - ``export_torchscript_potential`` exports the methods for LAMMPS. The energy

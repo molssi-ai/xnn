@@ -126,8 +126,8 @@ RESPA (multiple time steps):
 - ``--terms valence`` serves the bonded terms.
 - ``--terms nonbonded`` serves everything else, ion terms included.
 - The two add up to the default ``--terms all``, forces and stress included.
-- ``--dtype mixed`` runs the model in mixed precision, which is faster. Use
-  float64 for NVE runs.
+- ``--dtype mixed`` runs a HIPPO model in mixed precision, which is faster.
+  Use float64 for NVE runs.
 
 The :ref:`cli` guide lists every option available to you.
 
