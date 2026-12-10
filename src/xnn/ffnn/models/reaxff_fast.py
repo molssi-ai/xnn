@@ -9,7 +9,7 @@ import triton
 from torch import Tensor
 
 from .classical_fast import fast_supported
-from .classical_kernels import _cell_args, _delayed, _scalars
+from .classical_kernels import _acc, _cell_args, _delayed, _scalars
 
 
 class NonbondedTerms(torch.autograd.Function):
@@ -21,7 +21,7 @@ class NonbondedTerms(torch.autograd.Function):
     @staticmethod
     def forward(ctx, pos, cell, q, table, c):
         from . import reaxff_kernels as rk
-        out = torch.zeros(pos.shape[0], 2, dtype=torch.float64, device=pos.device)
+        out = torch.zeros(pos.shape[0], 2, dtype=c["acc"], device=pos.device)
         if c["E"]:
             rk._go(rk._nonbonded_forward, (triton.cdiv(c["E"], rk.BLOCK),), *c["args"](pos, cell, q, table), out,
                    c["E"], c["T"], **c["flags"], BLOCK=rk.BLOCK, num_warps=rk.WARPS)
@@ -52,7 +52,7 @@ class NonbondedTerms(torch.autograd.Function):
             rk._go(rk._nonbonded_forces, (triton.cdiv(c["E"], rk.BLOCK),), *args, g.detach().contiguous(), g_pos,
                    c["E"], c["T"], **c["flags"], BLOCK=rk.BLOCK, num_warps=rk.WARPS)
         elif c["E"]:
-            out = torch.zeros(pos.shape[0], 2, dtype=torch.float64, device=pos.device)
+            out = torch.zeros(pos.shape[0], 2, dtype=c["acc"], device=pos.device)
             kernel = rt._nonbonded_forward_r if full else rt._nonbonded_forward_rx
             rk._go(kernel, (triton.cdiv(c["E"], rk.BLOCK),), *args, out, c["E"], c["T"], g_ptr=g.detach().contiguous(),
                    **grads, **c["flags"], BLOCK=rk.BLOCK, num_warps=rk.WARPS)
@@ -68,13 +68,15 @@ class NonbondedTerms(torch.autograd.Function):
 def nonbonded(pos: Tensor, cell: Optional[Tensor], batch: Tensor, src: Tensor, dst: Tensor,
               shifts: Optional[Tensor], species: Tensor, q: Tensor, table: Tensor, dtype: torch.dtype, ke: float,
               cutoff: float, vdw1: float, safety: float, shield: bool, wall: bool, twice: bool = False,
-              forces: bool = False) -> tuple:
+              forces: bool = False, keep_dtype: bool = False) -> tuple:
     """The per-atom van der Waals and Coulomb energies ``(N,)`` each in ``dtype`` of the directed pair list
     ``(src, dst)`` with image shifts ``shifts`` (or ``None``), the species index per atom, the charges and the
     ``(S, S, NB_COLUMNS)`` table of :func:`~.reaxff_kernels.nonbonded_table`; ``twice`` differentiable twice in
     the positions, charges and table (:mod:`.reaxff_train`, the cell a constant); ``forces`` instead the two
-    total energies ``(2,)`` and their position gradient ``(N, 3)`` (float64) in one pass, not differentiable."""
-    sc = _scalars((float(ke), float(cutoff), float(vdw1), float(safety), 1.0 / 3.0), pos.device)
+    total energies ``(2,)`` and their position gradient ``(N, 3)`` (float64) in one pass, not differentiable;
+    ``keep_dtype`` every sum in ``dtype`` instead of float64."""
+    acc = _acc(dtype, keep_dtype)
+    sc = _scalars((float(ke), float(cutoff), float(vdw1), float(safety), 1.0 / 3.0), pos.device, acc)
     _, bat_t, s_t, has = _cell_args(pos, cell, batch, shifts)
     dt = triton.language.float64 if dtype == torch.float64 else triton.language.float32
     src_c, dst_c, t_c = src.contiguous(), dst.contiguous(), species.contiguous()
@@ -95,15 +97,16 @@ def nonbonded(pos: Tensor, cell: Optional[Tensor], batch: Tensor, src: Tensor, d
         names = rk._nonbonded_forward.arg_names[2:10]
         lc = {"kernel": "_nonbonded_forward", "index": (src_c, dst_c), "cast": cast, "names": names,
               "M": int(src.shape[0]), "N": int(pos.shape[0]), "K": 2, "extra": (int(table.shape[0]),), "dt": dt,
+              "acc": acc,
               "consts": dict(HAS_CELL=has, SHIELD=bool(shield), WALL=bool(wall))}
         e = kernel_terms_twice(lc, (s_t, pos, cell_t, bat_t, t_c, q, table, sc))
         return e[:, 0].to(dtype), e[:, 1].to(dtype)
-    c = {"args": args, "E": int(src.shape[0]), "T": int(table.shape[0]),
+    c = {"args": args, "E": int(src.shape[0]), "T": int(table.shape[0]), "acc": acc,
          "flags": dict(DT=dt, HAS_CELL=has, SHIELD=bool(shield), WALL=bool(wall))}
     if forces:
         from . import reaxff_kernels as rk
-        e = torch.zeros(2, dtype=torch.float64, device=pos.device)
-        g = torch.zeros(pos.shape[0], 3, dtype=torch.float64, device=pos.device)
+        e = torch.zeros(2, dtype=acc, device=pos.device)
+        g = torch.zeros(pos.shape[0], 3, dtype=acc, device=pos.device)
         if c["E"]:
             rk._go(rk._nonbonded_energy_forces, (triton.cdiv(c["E"], rk.BLOCK),), *args(pos, cell if has else pos, q,
                    table), e, g, c["E"], c["T"], **c["flags"], BLOCK=rk.BLOCK, num_warps=rk.WARPS)
@@ -121,7 +124,7 @@ class BondCorrections(torch.autograd.Function):
     def forward(ctx, bop_si, bop_pi, bop_pp, deltap, spt, tab, gen, c):
         from . import reaxff_kernels as rk
         outs = [torch.zeros(c["M"], dtype=c["dtype"], device=bop_si.device) for _ in range(4)]
-        e = torch.zeros(c["N"], dtype=torch.float64, device=bop_si.device)
+        e = torch.zeros(c["N"], dtype=c["acc"], device=bop_si.device)
         if c["M"]:
             rk._go(rk._bond_corrections_forward, (triton.cdiv(c["M"], rk.BLOCK),), *c["args"](bop_si, bop_pi, bop_pp,
                    deltap, spt, tab, gen), *outs, e, c["M"], c["T"], DT=c["dt"], ACT=c["ACT"], BLOCK=rk.BLOCK,
@@ -149,10 +152,10 @@ class BondCorrections(torch.autograd.Function):
             scratch = [torch.zeros(c["M"], dtype=c["dtype"], device=dev) for _ in range(4)]
             names = ("bop_ptr_g", "bpi_ptr_g", "bpp_ptr_g", "dp_ptr_g", "spt_ptr_g", "tab_ptr_g", "gen_ptr_g")
             kernel = rt._bond_corrections_forward_r if full else rt._bond_corrections_forward_rx
-            rk._go(kernel, (triton.cdiv(c["M"], rk.BLOCK),), *args, *scratch, torch.zeros(c["N"], dtype=torch.float64,
+            rk._go(kernel, (triton.cdiv(c["M"], rk.BLOCK),), *args, *scratch, torch.zeros(c["N"], dtype=c["acc"],
                    device=dev), c["M"], c["T"], g_bo0_ptr=given(g0, c["M"], c["dtype"]), g_bosi_ptr=given(gsi, c["M"],
                    c["dtype"]), g_bopi_ptr=given(gpi, c["M"], c["dtype"]), g_bopp_ptr=given(gpp, c["M"], c["dtype"]),
-                   g_ptr=given(ge, c["N"], torch.float64), **dict(zip(names, grads)), DT=c["dt"], ACT=c["ACT"],
+                   g_ptr=given(ge, c["N"], c["acc"]), **dict(zip(names, grads)), DT=c["dt"], ACT=c["ACT"],
                    BLOCK=rk.BLOCK, num_warps=rk.WARPS)
         out = [gr.reshape(x.shape).to(x.dtype) for gr, x in zip(grads, inputs)] + [None] * (7 - len(grads))
         return _delayed(inputs, *out, None)
@@ -160,12 +163,13 @@ class BondCorrections(torch.autograd.Function):
 
 def bond_corrections(b_src: Tensor, b_dst: Tensor, bop_si: Tensor, bop_pi: Tensor, bop_pp: Tensor, deltap: Tensor,
                      species: Tensor, spt: Tensor, tab: Tensor, gen: Tensor, dtype: torch.dtype,
-                     act: Optional[Tensor] = None) -> tuple:
+                     act: Optional[Tensor] = None, keep_dtype: bool = False) -> tuple:
     """``(bo0, bosi, bopi, bopp)`` per bond and the per-atom bond energy ``(N,)`` in ``dtype`` of the bond list
     ``(b_src, b_dst)`` (LAMMPS conventions), from the uncorrected bond orders, the uncorrected coordination per
     atom, the per-species table ``(S, 2)`` (valency, correction valency), the per-species-pair table
     ``(S, S, BC_COLUMNS)`` and the general ``(boc1, boc2)``; ``act`` the integer flags of the bonds that take
-    part (the others get zero bond orders; all without)."""
+    part (the others get zero bond orders; all without); ``keep_dtype`` the energy summed in ``dtype`` instead of
+    float64."""
     dt = triton.language.float64 if dtype == torch.float64 else triton.language.float32
     src_c, dst_c, t_c = b_src.contiguous(), b_dst.contiguous(), species.contiguous()
 
@@ -174,7 +178,7 @@ def bond_corrections(b_src: Tensor, b_dst: Tensor, bop_si: Tensor, bop_pi: Tenso
             t_c, sp.detach().contiguous().to(dtype), tb.detach().contiguous().to(dtype),
             gn.detach().contiguous().to(dtype), src_c if act is None else act)
     c = {"args": args, "M": int(b_src.shape[0]), "N": int(deltap.shape[0]), "T": int(tab.shape[0]), "dt": dt,
-         "dtype": dtype, "ACT": act is not None}
+         "dtype": dtype, "ACT": act is not None, "acc": _acc(dtype, keep_dtype)}
     bo0, bosi, bopi, bopp, e = BondCorrections.apply(bop_si, bop_pi, bop_pp, deltap, spt, tab, gen, c)
     return bo0, bosi, bopi, bopp, e.to(dtype)
 
@@ -246,7 +250,7 @@ class AtomTerms(torch.autograd.Function):
         dev, N, M = bo0.device, c["N"], c["M"]
         ins = [x.detach().contiguous().to(c["dtype"]) for x in (bo0, bopi, bopp, delta)]
         so, dpil = (torch.zeros(N, dtype=c["dtype"], device=dev) for _ in range(2))
-        e = torch.zeros(N, dtype=torch.float64, device=dev)
+        e = torch.zeros(N, dtype=c["acc"], device=dev)
         nlp = torch.zeros(N, dtype=c["dtype"], device=dev)
         if M:
             rk._go(rk._bond_atom_sums_forward, (triton.cdiv(M, rk.BLOCK),), *c["bonds"], *ins, *c["tables"], so, dpil,
@@ -265,36 +269,37 @@ class AtomTerms(torch.autograd.Function):
         bo0, bopi, bopp, delta, so, dpil = ctx.saved_tensors
         c = ctx.c
         dev, N, M, dtype = bo0.device, c["N"], c["M"], c["dtype"]
-        ge = torch.zeros(N, dtype=torch.float64, device=dev) if ge is None else ge.detach().contiguous()
+        ge = torch.zeros(N, dtype=c["acc"], device=dev) if ge is None else ge.detach().contiguous()
         gnlp = torch.zeros(N, dtype=dtype, device=dev) if gnlp is None else gnlp.detach().contiguous().to(dtype)
         del3, dpil_g, so_g = (torch.zeros(N, dtype=dtype, device=dev) for _ in range(3))
         if N:
             rk._go(rt._atom_terms_forward_rx, (triton.cdiv(N, rk.BLOCK),), delta, so, dpil, *c["atoms"],
-                   torch.zeros(N, dtype=dtype, device=dev), torch.zeros(N, dtype=torch.float64, device=dev), N,
+                   torch.zeros(N, dtype=dtype, device=dev), torch.zeros(N, dtype=c["acc"], device=dev), N,
                    g_nlp_ptr=gnlp, g_ptr=ge, del_ptr_g=del3, dpil_ptr_g=dpil_g, so_ptr_g=so_g, DT=c["dt"],
                    BLOCK=rk.BLOCK, num_warps=rk.WARPS)
         grads = [torch.zeros(M, dtype=dtype, device=dev) for _ in range(3)] + [torch.zeros(N, dtype=dtype, device=dev)]
         if M:
             rk._go(rt._bond_atom_sums_forward_rx, (triton.cdiv(M, rk.BLOCK),), *c["bonds"], bo0, bopi, bopp, delta,
                    *c["tables"], torch.zeros(N, dtype=dtype, device=dev), torch.zeros(N, dtype=dtype, device=dev),
-                   torch.zeros(N, dtype=torch.float64, device=dev), M, c["T"], g_so_ptr=so_g, g_dpil_ptr=dpil_g,
+                   torch.zeros(N, dtype=c["acc"], device=dev), M, c["T"], g_so_ptr=so_g, g_dpil_ptr=dpil_g,
                    g_ptr=ge, bo0_ptr_g=grads[0], bpi_ptr_g=grads[1], bpp_ptr_g=grads[2], del_ptr_g=grads[3],
                    DT=c["dt"], BLOCK=rk.BLOCK, num_warps=rk.WARPS)
         return grads[0], grads[1], grads[2], grads[3] + del3, None
 
 
 def atom_terms(b_src: Tensor, b_dst: Tensor, bo0: Tensor, bopi: Tensor, bopp: Tensor, delta: Tensor, species: Tensor,
-               at: Tensor, ap: Tensor, gen: Tensor, dtype: torch.dtype) -> tuple:
+               at: Tensor, ap: Tensor, gen: Tensor, dtype: torch.dtype, keep_dtype: bool = False) -> tuple:
     """The per-atom energies (float64) of the lone pairs, the over- and under-coordination, the C-C
     over-coordination and the triple-bond stabilization of a stepper's bonds and the lone pairs per atom (LAMMPS
-    conventions, constant parameters: the tables ``at``, ``ap`` and ``gen`` of :mod:`.reaxff_kernels`)."""
+    conventions, constant parameters: the tables ``at``, ``ap`` and ``gen`` of :mod:`.reaxff_kernels`);
+    ``keep_dtype`` the energies summed in ``dtype`` instead of float64."""
     dt = triton.language.float64 if dtype == torch.float64 else triton.language.float32
     t_c = species.contiguous()
     tables = (t_c, at.detach().contiguous().to(dtype), ap.detach().contiguous().to(dtype),
               gen.detach().contiguous().to(dtype))
     c = {"bonds": (b_src.contiguous(), b_dst.contiguous()), "tables": tables,
          "atoms": (t_c, tables[1], tables[3]), "M": int(b_src.shape[0]), "N": int(delta.shape[0]),
-         "T": int(at.shape[0]), "dt": dt, "dtype": dtype}
+         "T": int(at.shape[0]), "dt": dt, "dtype": dtype, "acc": _acc(dtype, keep_dtype)}
     return AtomTerms.apply(bo0, bopi, bopp, delta, c)
 
 
@@ -306,7 +311,7 @@ class KernelTerms(torch.autograd.Function):
     @staticmethod
     def forward(ctx, c, *inputs):
         from . import reaxff_kernels as rk
-        out = torch.zeros(c["N"], c["K"], dtype=torch.float64, device=inputs[0].device)
+        out = torch.zeros(c["N"], c["K"], dtype=c["acc"], device=inputs[0].device)
         if c["M"]:
             rk._go(getattr(rk, c["kernel"]), (triton.cdiv(c["M"], rk.BLOCK),), *c["index"], *c["cast"](inputs), out,
                    c["M"], *c["extra"], DT=c["dt"], **c["consts"], BLOCK=rk.BLOCK, num_warps=rk.WARPS)
@@ -334,7 +339,7 @@ class KernelTerms(torch.autograd.Function):
         # the gradients of the arrays the adjoint takes (an input it reads as a constant, such as an offset, has none)
         grads = {k: v for k, v in grads.items() if k in kernel.arg_names}
         if c["M"]:
-            scratch = torch.zeros(c["N"], c["K"], dtype=torch.float64, device=inputs[0].device)
+            scratch = torch.zeros(c["N"], c["K"], dtype=c["acc"], device=inputs[0].device)
             rk._go(kernel, (triton.cdiv(c["M"], rk.BLOCK),), *c["index"], *cast, scratch, c["M"], *c["extra"],
                    g_ptr=g.detach().contiguous(), **grads, DT=c["dt"], **c["consts"], BLOCK=rk.BLOCK,
                    num_warps=rk.WARPS)
@@ -345,11 +350,12 @@ class KernelTerms(torch.autograd.Function):
 
 def kernel_terms(kernel: str, index: tuple, inputs: tuple, n_atoms: int, k: int, extra: tuple,
                  dtype: torch.dtype, consts: dict = None, twice: bool = False, act: Optional[Tensor] = None,
-                 keep: tuple = ()) -> Tensor:
+                 keep: tuple = (), keep_dtype: bool = False) -> Tensor:
     """The per-atom energies ``(N, k)`` in ``dtype`` of :class:`KernelTerms` for ``kernel`` of
     :mod:`.reaxff_kernels`; ``extra`` its integer arguments after the term count, ``consts`` its compile-time
     switches; ``twice`` differentiable twice (:mod:`.reaxff_train`); ``act`` the integer flags of the terms that
-    take part (all without); ``keep`` the arguments passed in their own precision (positions)."""
+    take part (all without); ``keep`` the arguments passed in their own precision (positions); ``keep_dtype`` the
+    energies summed in ``dtype`` instead of float64."""
     from . import reaxff_kernels as rk
     fn = getattr(rk, kernel)
     consts = dict(consts or {})
@@ -364,7 +370,7 @@ def kernel_terms(kernel: str, index: tuple, inputs: tuple, n_atoms: int, k: int,
                      else x.detach().contiguous() for name, x in zip(names, xs))
     c = {"kernel": kernel, "index": tuple(i.contiguous() for i in index), "cast": cast, "names": names,
          "M": int(index[0].shape[0]), "N": int(n_atoms), "K": int(k), "extra": tuple(extra), "dt": dt,
-         "consts": dict(consts or {})}
+         "consts": dict(consts or {}), "acc": _acc(dtype, keep_dtype)}
     if twice:
         from .reaxff_train import kernel_terms_twice
         return kernel_terms_twice(c, inputs).to(dtype)

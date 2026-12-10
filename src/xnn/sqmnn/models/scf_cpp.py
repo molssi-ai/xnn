@@ -11,10 +11,12 @@ The kernels are turned on and built through :mod:`xnn.common.models.cpu_extensio
 """
 from typing import Dict, List, Optional, Tuple
 
+import numpy as np
 import torch
 from torch import Tensor
 
 from .bond_order import BondOrder, fock_host
+from .scf_host import AufbauBoundary, degenerate_mean, gradient_tolerance
 
 _SOURCE = r"""
 #include <torch/extension.h>
@@ -107,8 +109,8 @@ template <typename T> struct LoopT : Loop {
   std::vector<Group<T>> groups;
   // the state (tensors, so that the PyTorch side reads them in place)
   at::Tensor P_t, C_t, Fx_t, Pn_t, Cn_t, F_t, FP_t, tot_t, occ_t, occn_t, eps_t, dP_t, dE_t, dG_t, eold_t;
-  at::Tensor active_t, settling_t, stuck_t;
-  T *P, *C, *Fx, *Pn, *Cn, *F, *FP, *tot, *occ, *occn, *eps, *dP, *dE, *dG, *eold;
+  at::Tensor active_t, settling_t, stuck_t, loose_t;
+  T *P, *C, *Fx, *Pn, *Cn, *F, *FP, *tot, *occ, *occn, *eps, *dP, *dE, *dG, *eold, *loose;
   bool *active, *settling, *stuck;
   // scratch and the DIIS ring: Fock matrices and errors (B, size, S n n), overlaps (B, size, size)
   std::vector<T> atom, err, focks, errors, gram, lu, rhs, column;
@@ -168,6 +170,7 @@ template <typename T> struct LoopT : Loop {
     active_t = at::ones({B}, flags);
     settling_t = at::zeros({B}, flags);
     stuck_t = at::zeros({B}, flags);
+    loose_t = at::zeros({B}, options);
     P = P_t.template data_ptr<T>();
     C = C_t.template data_ptr<T>();
     Fx = Fx_t.template data_ptr<T>();
@@ -186,6 +189,7 @@ template <typename T> struct LoopT : Loop {
     active = active_t.template data_ptr<bool>();
     settling = settling_t.template data_ptr<bool>();
     stuck = stuck_t.template data_ptr<bool>();
+    loose = loose_t.template data_ptr<T>();
     atom.assign(N * kk, T(0));
     err.assign(S * B * nn, T(0));
     focks.assign(B * size * S * nn, T(0));
@@ -210,7 +214,7 @@ template <typename T> struct LoopT : Loop {
   void settle(bool on, double tol_density, double tol_energy) override {
     tol[0] = T(tol_density);
     tol[1] = T(tol_energy);
-    tol[2] = T(1.0e4 * tol_density);
+    tol[2] = T((sizeof(T) == 4 ? 40.0 : 1.0e4) * (std::isinf(tol_density) ? 1.0e-5 : tol_density));
     for (int64_t b = 0; b < B; ++b) settling[b] = on;
   }
 
@@ -504,7 +508,7 @@ template <typename T> struct LoopT : Loop {
       }
       // changes within the round-off of the energy (16 units in its last place) count as none
       const T en = T(energy[b]);
-      const T de = std::abs(en - eold[b]) - T(3.552713678800501e-15) * std::abs(en);
+      const T de = std::abs(en - eold[b]) - T(16) * std::numeric_limits<T>::epsilon() * std::abs(en);
       dE[b] = active[b] ? std::max(de, T(0)) : T(0);
       eold[b] = en;
     }
@@ -623,10 +627,11 @@ template <typename T> struct LoopT : Loop {
         std::memcpy(occ + (s * B + b) * n, occn + (s * B + b) * n, sizeof(T) * n);
       }
       // a structure converged in this iteration stops here; one whose density and energy no longer change
-      // while the orbital gradient stays takes a plain step next
-      const bool still = dP[b] < tol[0] && dE[b] < tol[1] && settling[b];
-      const bool done = still && dG[b] < tol[2];
-      stuck[b] = still && !done;
+      // while the orbital gradient stays takes a plain step next (the density change by 1e-5 without a
+      // density criterion)
+      const bool settled = dE[b] < tol[1] && settling[b];
+      const bool done = settled && dP[b] < (loose[b] > tol[0] ? loose[b] : tol[0]) && dG[b] < tol[2];
+      stuck[b] = settled && dP[b] < (std::isinf(double(tol[0])) ? T(1.0e-5) : tol[0]) && !done;
       active[b] = !done;
     }
   }
@@ -659,7 +664,8 @@ template <typename T> struct LoopT : Loop {
       case 13: return stuck_t;
       case 14: return settling_t;
       case 15: return F_t;
-      default: return tot_t;
+      case 16: return tot_t;
+      default: return loose_t;
     }
   }
 };
@@ -741,7 +747,10 @@ _FUNCTIONS = ["create", "start", "settle", "reset", "run", "fock", "energies", "
               "buffer"]
 # the buffers of a loop by name (the argument of the kernel's ``buffer``)
 _BUFFERS = {name: i for i, name in enumerate(("P", "C", "active", "dP", "dE", "dG", "Fx", "P_new", "C_new", "occ",
-                                              "occ_new", "eps", "e_old", "stuck", "settling", "F", "total"))}
+                                              "occ_new", "eps", "e_old", "stuck", "settling", "F", "total",
+                                              "loose"))}
+# the buffers of a rotated state held through a diagonalization (see CppLoop.hold)
+_HELD = ("C_new", "occ_new", "P_new", "dP", "eps")
 # the stages of the kernel's ``run``
 _FOCK, _DIAGONALIZE, _OCCUPY, _COMMIT = 1, 2, 3, 4
 #: Largest number of orbitals per atom block of the kernels (s, p and d orbitals).
@@ -801,7 +810,7 @@ class CppLoop:
                  bond_order: Optional[BondOrder] = None):
         self.bond_order = bond_order
         self.blocks = blocks
-        self.flag = torch.zeros([], dtype=torch.bool)
+        self.flag = torch.zeros([H.shape[0]], dtype=torch.bool)
         self.schedule = None
         self.shift = 0.0
         self.weight = weight
@@ -830,6 +839,14 @@ class CppLoop:
         self._queued = 0
         self._kt = 0.0
         self._last = None
+        # the buffers the progress of an iteration reads (their storage is fixed), and the kernel's tolerances
+        self._views = [self._lib.buffer(self._state, _BUFFERS[name]).numpy()
+                       for name in ("dP", "dE", "dG", "settling", "active")]
+        self._tol = [0.0] * 3
+        self._loose = self._lib.buffer(self._state, _BUFFERS["loose"]).numpy()
+        # the orbital energies and orbitals of an iteration, and its aufbau boundary
+        self._eps, self._C_new = (self._lib.buffer(self._state, _BUFFERS[name]).numpy() for name in ("eps", "C_new"))
+        self._boundary = AufbauBoundary(n_occ.long().numpy(), H.shape[-1])
 
     def _defer(self, stage: int) -> None:
         if self._queued == 16:
@@ -890,9 +907,19 @@ class CppLoop:
         self._run()
         self._lib.start(self._state, P.detach())
 
+    def set_loose(self, loose: Tensor) -> None:
+        """A density tolerance per structure that holds where larger than the run's (see
+        :meth:`~.scf.SCFLoop.set_loose`)."""
+        self._run()
+        self._loose[...] = loose.detach().cpu().numpy()
+
     def settle(self, on: bool, tol_density: float, tol_energy: float) -> None:
         self._run()
         self._lib.settle(self._state, on, tol_density, tol_energy)
+        # the kernel's tolerances, in the buffers' dtype
+        dtype = self._views[0].dtype
+        self._tol = [float(dtype.type(t)) for t in
+                     (tol_density, tol_energy, gradient_tolerance(tol_density, dtype == np.float32))]
 
     def fock_step(self) -> None:
         if self.bond_order is None:
@@ -915,13 +942,40 @@ class CppLoop:
         F = self._buffer("F")
         return F.clone(), self._lib.energies(self._state).to(F.dtype)
 
-    def rotate_step(self) -> None:
+    def rotate_step(self, rows: Optional[Tensor] = None) -> None:
         """The orbitals of the extrapolated Fock matrices by rotation of the previous ones (the PyTorch form of
-        :class:`~.scf.SCFLoop` on the buffers: a few products in place of a diagonalization)."""
+        :class:`~.scf.SCFLoop` on the buffers: a few products in place of a diagonalization); every structure's
+        (``rows`` is for the quasi-Newton loops)."""
         from .scf import _pseudo_diagonalize
         C, self.flag = _pseudo_diagonalize(self._buffer("Fx"), self.C, self._buffer("occ") > 0, self.blocks)
         self._lib.rotated(self._state, C)
         self._last = None
+
+    def hold(self) -> List[Tensor]:
+        """The rotated state before a diagonalization of the same iteration (see :meth:`~.scf.SCFLoop.hold`)."""
+        return [self._buffer(name).clone() for name in _HELD]
+
+    def merge(self, keep: Tensor, held: List[Tensor]) -> None:
+        """The state of :meth:`hold` for the structures ``keep``, the diagonalized one for the others."""
+        for name, x in zip(_HELD, held):
+            buffer = self._buffer(name)
+            buffer.copy_(torch.where(keep.reshape([1, -1] + [1] * (x.dim() - 2)) if x.dim() > 1 else keep, x,
+                                     buffer))
+        self._last = None
+
+    def progress(self) -> Tuple[List[float], List[bool]]:
+        """The density change of each structure in the last iteration and whether it still iterates (see
+        :meth:`~.scf.SCFLoop.progress`)."""
+        if self._queued == 1 and self._queue == _COMMIT:
+            # the commit that waits for the next call: the structures it stops (the kernel's rule, on the values
+            # and the tolerances in the buffers' dtype)
+            dP, dE, dG, settling, active = (v.tolist() for v in self._views)
+            t0, t1, t2 = self._tol
+            loose = self._loose.tolist()
+            return dP, [active[b] and not (dP[b] < max(t0, loose[b]) and dE[b] < t1 and settling[b] and dG[b] < t2)
+                        for b in range(len(dP))]
+        self._run()
+        return self._views[0].tolist(), self._views[4].tolist()
 
     def diagonalize(self) -> None:
         self._defer(_DIAGONALIZE)
@@ -930,6 +984,22 @@ class CppLoop:
         self._defer(_OCCUPY)
         self._kt = kt
         self._run()
+        if kt > 0.0:
+            # orbitals degenerate to round-off: the same smeared occupations (see scf.degenerate_mean), and the
+            # densities of the iteration again
+            mean = degenerate_mean(self._eps)
+            if mean is not self._eps:
+                self._eps[...] = mean
+                self._defer(_OCCUPY)
+                self._run()
+        else:
+            # degenerate orbitals across the aufbau boundary: the same occupied ones whatever the solver returned
+            # (see scf.canonical_orbitals), and their occupations and densities again
+            C = self._boundary.canonical(self._eps, self._C_new, self._views[4])
+            if C is not None:
+                self._C_new[...] = C
+                self._defer(_OCCUPY)
+                self._run()
 
     def commit(self) -> None:
         self._defer(_COMMIT)

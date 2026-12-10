@@ -10,6 +10,7 @@ n_rbf: 6
 extra:
   n_spherical: 7
   n_bilinear: 8
+  pure_float32: false # float32 models: every step in float32, energy sums included (false: float64 sums)
   # p: 6                        # envelope exponent of eq 8 (reference code: envelope_exponent = p - 1)
   # output_init: glorot_orthogonal   # or zeros (fresh model predicts exactly atom_ref)
   # species: [1, 6, 8]

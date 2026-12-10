@@ -295,7 +295,8 @@ class AIMNet2(GNNPotential):
 
     Subclasses :class:`~xnn.gnn.models.base.GNNPotential` for the species
     bookkeeping and the per-element reference energy ``atom_ref`` (the
-    paper's atomic energy shifts, kept in float64 whatever the model dtype).
+    paper's atomic energy shifts, kept in float64 whatever the model dtype;
+    in float32 when a float32 model has ``pure_float32`` on).
 
     Parameters
     ----------
@@ -388,6 +389,8 @@ class AIMNet2(GNNPotential):
     # passes stay shared; see MultiHead)
     head_modules = ("readout", "atom_ref")
     refreshes_ghosts = True
+    __jit_unused_properties__ = ["pure_float32"]
+    __jit_ignored_attributes__ = ["_exact_shifts"]
 
     def __init__(
         self,
@@ -413,6 +416,7 @@ class AIMNet2(GNNPotential):
         atomic_energies=None,
     ):
         super().__init__(species, cutoff)
+        self._pure_float32 = False
         # registered again below, after the network, so that the first
         # floating parameter (what sets the model's dtype when it is served)
         # is a network weight and the float64 shifts stay a special case
@@ -495,17 +499,62 @@ class AIMNet2(GNNPotential):
         if atomic_energies is not None:
             self.set_atomic_energies(atomic_energies)
 
+    @property
+    def pure_float32(self) -> bool:
+        """Whether a float32 model also keeps its shifts and energy sums in float32.
+
+        Off, the per-element shifts, the atomic energies and the Coulomb sums
+        are float64 whatever the model dtype. On, a float32 model stores the
+        shifts in float32 and sums in float32 (see
+        :func:`~xnn.common.models.base.set_pure_float32`); the exact float64
+        shifts are kept aside and come back when the option is turned off or
+        the model is cast to float64.
+        """
+        return self._pure_float32
+
+    @pure_float32.setter
+    def pure_float32(self, value: bool) -> None:
+        self._pure_float32 = bool(value)
+        if self.atom_ref.weight.dtype != self._shift_dtype():
+            self._place_shifts(self.atom_ref.weight.data)
+
+    def _shift_dtype(self) -> torch.dtype:
+        """The dtype of the shifts and the energy sums: float64 unless a float32 model is pure."""
+        pure = self._pure_float32 and self.embedding.weight.dtype == torch.float32
+        return torch.float32 if pure else torch.float64
+
+    def _place_shifts(self, values: Tensor) -> None:
+        """Store the shifts ``values`` in the dtype the model sums its energies in."""
+        weight = self.atom_ref.weight
+        dtype = self._shift_dtype()
+        # the float64 values behind float32 shifts, as long as those are unchanged
+        exact = self.__dict__.get("_exact_shifts")
+        if values.dtype == torch.float64:
+            exact = values
+        elif exact is None or not torch.equal(exact.to(values), values):
+            exact = values.to(torch.float64)
+        self.__dict__["_exact_shifts"] = None if dtype == torch.float64 else exact
+        weight.data = exact.to(device=weight.device, dtype=dtype)
+
     def _apply(self, fn, recurse=True):
         # a cast of the model (float32 serving, half precision) leaves the
         # shifts in float64 with their exact values (the parent's cast would
         # round them to the new precision first: 1e-4 eV on a 2000 eV shift,
         # 3e-3 eV on iodine's); a device move keeps them where the model went
-        exact = self.atom_ref.weight.data
+        shifts = self.atom_ref.weight.data
         out = super()._apply(fn, recurse)
         weight = self.atom_ref.weight
-        if weight.dtype != torch.float64:
-            weight.data = exact.to(device=weight.device, dtype=torch.float64)
+        if weight.dtype != self._shift_dtype() or weight.dtype != shifts.dtype:
+            self._place_shifts(shifts.to(weight.device))
         return out
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        # float64 shifts loaded into float32 ones keep their exact values aside
+        loaded = state_dict.get(prefix + "atom_ref.weight")
+        if (loaded is not None and loaded.dtype == torch.float64
+                and self.atom_ref.weight.dtype != torch.float64):
+            self.__dict__["_exact_shifts"] = loaded.detach().clone()
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def equilibrate(self, charges: Tensor, weights: Tensor, total: Tensor, batch: Tensor,
                     num_graphs: int, eps: float = NQE_EPSILON) -> Tensor:
@@ -568,8 +617,11 @@ class AIMNet2(GNNPotential):
 
     def _coulomb_long_range(self, charges: Tensor, pos: Tensor, cell: Optional[Tensor],
                             pbc: Optional[Tensor], batch: Tensor, num_graphs: int,
-                            edge_index: Tensor, r: Tensor) -> Tensor:
-        """Per-atom Coulomb energies of the predicted charges by the chosen method (eV, float64)."""
+                            edge_index: Tensor, r: Tensor, keep_dtype: bool = False) -> Tensor:
+        """Per-atom Coulomb energies of the predicted charges by the chosen method.
+
+        In eV and float64, or in the dtype of the charges with ``keep_dtype``.
+        """
         method = self.coulomb
         assert method is not None
         periodic = torch.zeros(charges.shape[0], dtype=torch.bool, device=charges.device)
@@ -579,12 +631,13 @@ class AIMNet2(GNNPotential):
             if cell is not None and pbc is not None and bool(periodic.any()):
                 raise ValueError("coulomb='simple' sums every pair of a molecule; periodic "
                                  "structures need coulomb='dsf', 'ewald' or 'pme'")
-            return coulomb_direct(charges, pos, batch, num_graphs=num_graphs)
+            return coulomb_direct(charges, pos, batch, num_graphs=num_graphs, keep_dtype=keep_dtype)
         if method == "dsf":
-            return coulomb_dsf(charges, edge_index, r, self.dsf_alpha, self.lr_cutoff)
+            return coulomb_dsf(charges, edge_index, r, self.dsf_alpha, self.lr_cutoff, keep_dtype=keep_dtype)
         # ewald / pme: the lattice sum for the periodic structures of the
         # batch, the all-pairs sum for the others
-        node = torch.zeros(charges.shape[0], dtype=torch.float64, device=charges.device)
+        node = torch.zeros(charges.shape[0], dtype=charges.dtype if keep_dtype else torch.float64,
+                           device=charges.device)
         if cell is not None and pbc is not None:
             for i in range(num_graphs):
                 flags = pbc[i]
@@ -600,16 +653,18 @@ class AIMNet2(GNNPotential):
                 local = remap[edge_index[:, on_edge]]
                 if method == "ewald":
                     part = coulomb_ewald(charges[idx], pos[idx], cell[i], local, r[on_edge],
-                                         self.ewald_alpha, self.lr_cutoff, self.ewald_k_cutoff)
+                                         self.ewald_alpha, self.lr_cutoff, self.ewald_k_cutoff,
+                                         keep_dtype=keep_dtype)
                 else:
                     part = coulomb_pme(charges[idx], pos[idx], cell[i], local, r[on_edge],
                                        self.ewald_alpha, self.lr_cutoff, self.ewald_accuracy,
-                                       self.pme_spline_order)
+                                       self.pme_spline_order, keep_dtype=keep_dtype)
                 node = node.index_add(0, idx, part)
         free = ~periodic
         if bool(free.any()):
             idx = free.nonzero().squeeze(1)
-            node = node.index_add(0, idx, coulomb_direct(charges[idx], pos[idx], batch[idx]))
+            node = node.index_add(0, idx, coulomb_direct(charges[idx], pos[idx], batch[idx],
+                                                         keep_dtype=keep_dtype))
         return node
 
     @torch.jit.unused
@@ -790,7 +845,10 @@ class AIMNet2(GNNPotential):
         assert q is not None
         charges = q.sum(-1)
 
-        node_energy = (self.readout(aim).squeeze(-1).to(torch.float64)
+        # float64 sums, or float32 ones when a float32 model keeps its shifts in float32
+        sum_dtype = self.atom_ref.weight.dtype
+        keep_dtype = sum_dtype != torch.float64
+        node_energy = (self.readout(aim).squeeze(-1).to(sum_dtype)
                        + self.atom_ref(atomic_numbers).squeeze(-1))
         node_coulomb = torch.zeros_like(node_energy)
         if self.coulomb is not None:
@@ -800,9 +858,9 @@ class AIMNet2(GNNPotential):
                     * gather_rows(charges, src) * gather_rows(charges, dst) / r)
             if capturing and self.cutoff > self.aev_cutoff:
                 pair = pair * (r < self.aev_cutoff)      # the local environment's edges only
-            node_coulomb = -scatter_sum(pair.to(torch.float64), dst, num_nodes)
+            node_coulomb = -scatter_sum(pair.to(sum_dtype), dst, num_nodes)
             node_coulomb = node_coulomb + self._coulomb_long_range(
-                charges, pos, cell, pbc, batch, num_graphs, edge_index, r_all)
+                charges, pos, cell, pbc, batch, num_graphs, edge_index, r_all, keep_dtype)
             node_energy = node_energy + node_coulomb
 
         result = {"node_energy": node_energy, "node_coulomb": node_coulomb,
@@ -909,7 +967,8 @@ class AIMNet2(GNNPotential):
             "node_features": out["node_features"],
             "charges": charges,
             "dipole": scatter_sum(charges[:, None] * data.pos.to(dtype), batch, num_graphs),
-            "energy_coulomb": structure_sum(out["node_coulomb"], batch, num_graphs),
+            "energy_coulomb": structure_sum(out["node_coulomb"], batch, num_graphs,
+                                            keep_dtype=self._pure_float32),
         }
         if "spin_charges" in out:
             result["spin_charges"] = out["spin_charges"]

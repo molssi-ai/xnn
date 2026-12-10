@@ -22,3 +22,4 @@ kpoints: null                 # periodic cells: Monkhorst-Pack grid [n1, n2, n3]
 onsite_correction: null       # no effect: the method has no self-consistent cycle
 orbital_potential: null       # no effect: the method has no self-consistent cycle
 use_fast: auto                # fast path: small batches on a GPU run on the host (auto or true); false keeps them on the GPU
+pure_float32: false           # float32 models: every step in float32, energy sums included (false: float64 sums)

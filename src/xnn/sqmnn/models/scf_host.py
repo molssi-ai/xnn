@@ -25,6 +25,32 @@ HOST_SCF_ELEMENTS_THREADED = 110 * 110
 #: Basis size from which the host iterations rotate the orbitals near convergence (the PyTorch loop's is
 #: :data:`~.scf.PSEUDO_MIN_BASIS`).
 HOST_PSEUDO_MIN_BASIS = 64
+#: Most steps of the Fermi-level search of smeared host iterations (it settles on the last bit far sooner).
+FERMI_STEPS = 100
+
+
+#: The density change that sets the SCF's safeguards without a density criterion (``tol_density`` infinite, the
+#: default of the PM models: the energy change alone): the orbital gradient's tolerance, the check of the aufbau
+#: occupation and the density criterion of float32 iterations are then those of this change.
+DENSITY_GUARD = 1e-5
+
+
+def guarded_density(tol_density: float) -> float:
+    """``tol_density``, or :data:`DENSITY_GUARD` where it is infinite (no density criterion)."""
+    return tol_density if tol_density < float("inf") else 1e-5                # DENSITY_GUARD
+
+
+def gradient_tolerance(tol_density: float, single: bool) -> float:
+    """The tolerance of the orbital gradient ``F P - P F`` (eV) that goes with the density tolerance
+    ``tol_density`` (:func:`guarded_density`: it guards against a stalled SCF whose energy no longer changes):
+    ``1e4`` times it, or ``40`` times for float32 matrices (``single``), the ratio of the round-off of their
+    gradient to that of their density (see :func:`~.scf.float32_tolerance`)."""
+    return (40.0 if single else 1.0e4) * guarded_density(tol_density)
+
+
+def energy_round_off(single: bool) -> float:
+    """Sixteen units in the last place of an energy (relative): changes below it count as none."""
+    return 16.0 * (1.1920928955078125e-07 if single else 2.220446049250313e-16)
 
 
 def fits(H: Tensor) -> bool:
@@ -77,9 +103,83 @@ def one_blas_thread():
             blas[1](before)
 
 
+def _spacing(dtype) -> float:
+    # the relative spacing of :func:`~.scf.degenerate_boundary`: 1024 units of round-off
+    return 1024.0 * (2.220446049250313e-16 if dtype == np.float64 else 1.1920928955078125e-07)
+
+
+class AufbauBoundary:
+    """The aufbau boundary of the fixed electron counts ``n_occ`` ``(S, B)`` in ``n`` orbitals, for
+    :func:`~.scf.canonical_orbitals` on host arrays: the check of :func:`~.scf.degenerate_boundary` reads the two
+    orbital energies around the boundary of each row (cheap), and the new orbitals come where it finds a
+    cluster."""
+
+    def __init__(self, n_occ: np.ndarray, n: int):
+        self.n_occ = n_occ
+        B = n_occ.shape[-1]
+        # the structure of each row with a boundary and the flat index of its highest occupied orbital
+        self.pairs = [(r % B, r * n + int(k) - 1) for r, k in enumerate(n_occ.reshape(-1).tolist()) if 0 < k < n]
+        if len(self.pairs) > 8:
+            self.rows, self.below = (np.array(x, dtype=np.int64) for x in zip(*self.pairs))
+
+    def canonical(self, eps: np.ndarray, C: np.ndarray, active: Optional[np.ndarray] = None) -> Optional[np.ndarray]:
+        """The orbitals ``C`` with the degenerate clusters across the boundary replaced, or None where there is
+        none (in the structures ``active``, default all)."""
+        if not self.split(eps, active):
+            return None
+        from .scf import canonical_orbitals
+        out = canonical_orbitals(torch.from_numpy(eps), torch.from_numpy(C), torch.from_numpy(self.n_occ),
+                                 None if active is None else torch.from_numpy(np.ascontiguousarray(active)))
+        return None if out is None else out.numpy()
+
+    def split(self, eps: np.ndarray, active: Optional[np.ndarray] = None) -> bool:
+        """Whether the boundary of a structure ``active`` (default all) lies inside degenerate orbitals."""
+        flat, spacing = eps.reshape(-1), _spacing(eps.dtype)
+        if len(self.pairs) <= 8:
+            for b, i in self.pairs:
+                lo, hi = float(flat[i]), float(flat[i + 1])
+                if hi - lo <= spacing * (1.0 + abs(lo) + abs(hi)) and (active is None or active[b]):
+                    return True
+            return False
+        else:
+            lo, hi = flat[self.below], flat[self.below + 1]
+            near = hi - lo <= spacing * (1.0 + np.abs(lo) + np.abs(hi))
+            if active is not None:
+                near &= active[self.rows]
+            return bool(near.any())
+
+
+def degenerate_mean(eps: np.ndarray) -> np.ndarray:
+    """:func:`~.scf.degenerate_mean` of host arrays: each run of orbital energies degenerate to round-off and not
+    already equal replaced by its mean (in the arrays' dtype); ``eps`` itself where there is none."""
+    spacing = _spacing(eps.dtype)
+    gap = eps[..., 1:] - eps[..., :-1]
+    if gap.size == 0 or gap.min() > spacing * (1.0 + 2.0 * float(np.abs(eps).max())):
+        return eps                                 # no two energies close enough (the usual case)
+    size = np.abs(eps)
+    near = gap <= spacing * (1.0 + size[..., 1:] + size[..., :-1])
+    split = near & (gap != 0)
+    if not split.any():
+        return eps
+    n = eps.shape[-1]
+    out = eps.copy()
+    rows, flat, near = eps.reshape(-1, n), out.reshape(-1, n), near.reshape(-1, n - 1)
+    for r in np.flatnonzero(split.reshape(-1, n - 1).any(-1)):
+        i = 0
+        while i < n - 1:
+            j = i
+            while j < n - 1 and near[r, j]:
+                j += 1
+            if j > i:
+                flat[r, i:j + 1] = rows[r, i:j + 1].mean(dtype=eps.dtype)
+            i = j + 1
+    return out
+
+
 def _sigmoid(x: np.ndarray) -> np.ndarray:
-    with np.errstate(over="ignore"):
-        return 1.0 / (1.0 + np.exp(-x))
+    # the exponent clipped where the result is zero to round-off anyway (no overflow warning to silence)
+    limit = 80.0 if x.dtype == np.float32 else 700.0
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -limit, limit)))
 
 
 class _TwoElectron:
@@ -148,8 +248,13 @@ class _TwoElectron:
             ka, kb = g["ka"], g["kb"]
             coul_a = np.matmul(g["Wc"], Pt[g["bb"]].reshape(-1, kb * kb, 1))
             coul_b = np.matmul(Pt[g["aa"]].reshape(-1, 1, ka * ka), g["Wc"])
-            flat = (flat + np.bincount(g["acc_a"], coul_a.reshape(-1), self.atom_size)
-                    + np.bincount(g["acc_b"], coul_b.reshape(-1), self.atom_size))
+            if flat.dtype == np.float64:
+                flat = (flat + np.bincount(g["acc_a"], coul_a.reshape(-1), self.atom_size)
+                        + np.bincount(g["acc_b"], coul_b.reshape(-1), self.atom_size))
+            else:
+                # in the arrays' dtype (bincount sums in float64)
+                np.add.at(flat, g["acc_a"], coul_a.reshape(-1))
+                np.add.at(flat, g["acc_b"], coul_b.reshape(-1))
             pair = (-exchange * np.matmul(g["Wx"], Ps[g["ab"]].reshape(-1, ka * kb, 1))).reshape(-1)
             # each off-diagonal block at (A, B) and its transpose at (B, A); every element has one source
             out[g["ab"]] = pair
@@ -159,11 +264,14 @@ class _TwoElectron:
 
 
 class _HostDIIS:
-    """The host-count form of :class:`~.scf.DIIS` on NumPy arrays."""
+    """The host-count form of :class:`~.scf.DIIS` on NumPy arrays; after :meth:`reset_rows`, or an extrapolation
+    that takes the matrices of some structures only, a count per structure (the device form)."""
 
     def __init__(self, nb: int, fock_shape: List[int], n_error: int, size: int, dtype):
         self.size = size
         self.n = 0
+        self.shared = True
+        self.count = np.zeros(nb, dtype=np.int64)
         self.focks = np.zeros([nb, size] + fock_shape, dtype=dtype)
         self.errors = np.zeros([nb, size, n_error], dtype=dtype)
         self.gram = np.zeros([nb, size, size], dtype=dtype)
@@ -171,8 +279,26 @@ class _HostDIIS:
 
     def reset(self) -> None:
         self.n = 0
+        self.shared = True
 
-    def extrapolate(self, F: np.ndarray, err: np.ndarray) -> np.ndarray:
+    def _split(self) -> None:
+        if self.shared:
+            self.count.fill(self.n)
+            self.shared = False
+
+    def reset_rows(self, rows: np.ndarray) -> None:
+        """Forget the history of the structures ``rows`` (a mask)."""
+        if rows.all():
+            self.reset()
+        elif rows.any():
+            self._split()
+            self.count[rows] = 0
+            self.gram[rows] = 0.0
+
+    def extrapolate(self, F: np.ndarray, err: np.ndarray, rows: Optional[np.ndarray] = None) -> np.ndarray:
+        if rows is not None or not self.shared:
+            self._split()
+            return self._rows(F, err, rows)
         nb = F.shape[0]
         e = err.reshape(nb, -1)
         slot = self.n % self.size
@@ -195,10 +321,34 @@ class _HostDIIS:
         out = np.matmul(c[:, None, :], self.focks[:, :m].reshape(nb, m, -1)).reshape(F.shape)
         return np.where(ok.reshape([-1] + [1] * (F.ndim - 1)), out, F)
 
+    def _rows(self, F: np.ndarray, err: np.ndarray, rows: Optional[np.ndarray]) -> np.ndarray:
+        # the device form: the whole ring, the slots a structure has not filled decoupled
+        nb = F.shape[0]
+        e = err.reshape(nb, -1)
+        idx = np.arange(nb) if rows is None else np.flatnonzero(rows)
+        slot = self.count[idx] % self.size
+        self.count[idx] += 1
+        self.errors[idx, slot] = e[idx]
+        self.focks[idx, slot] = F[idx]
+        valid = np.arange(self.size)[None, :] < self.count[:, None]
+        row = np.where(valid, np.matmul(self.errors, e[:, :, None])[..., 0], 0.0)[idx]
+        self.gram[idx, slot, :] = row
+        self.gram[idx, :, slot] = row
+        pair = valid[:, :, None] & valid[:, None, :]
+        scale = np.maximum(np.where(valid, np.abs(np.diagonal(self.gram, axis1=1, axis2=2)), 0.0).max(-1), 1e-30)
+        Bm = np.where(pair, self.gram / scale[:, None, None] + 1e-12 * self.eye, self.eye)
+        y, ok = _solve(Bm, valid.astype(Bm.dtype))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            c = y / y.sum(-1, keepdims=True)
+        out = np.matmul(c[:, None, :], self.focks.reshape(nb, self.size, -1)).reshape(F.shape)
+        use = (self.count >= 2) & ok
+        return np.where(use.reshape([-1] + [1] * (F.ndim - 1)), out, F)
 
-def _solve(A: np.ndarray):
-    """``A^-1 1`` of each matrix of ``A`` and whether it is regular (the singular ones keep zeros)."""
-    ones = np.ones(A.shape[:2] + (1,), dtype=A.dtype)
+
+def _solve(A: np.ndarray, rhs: Optional[np.ndarray] = None):
+    """``A^-1 1`` (or ``A^-1 rhs``) of each matrix of ``A`` and whether it is regular (the singular ones keep
+    zeros)."""
+    ones = (np.ones(A.shape[:2], dtype=A.dtype) if rhs is None else rhs)[..., None]
     try:
         return np.linalg.solve(A, ones)[..., 0], np.ones(A.shape[0], dtype=bool)
     except np.linalg.LinAlgError:
@@ -221,14 +371,21 @@ class HostLoop:
 
     def __init__(self, layout, H: Tensor, W1: Dict[str, Tensor], W2, n_occ: Tensor, weight: float,
                  unrestricted: bool, diis_size: int, filled: int, blocks: List[Optional[int]],
-                 bond_order: Optional[BondOrder] = None):
+                 bond_order: Optional[BondOrder] = None, quasi_newton: bool = False):
+        from .scf import RotationDIIS
         self.bond_order = bond_order
         self.blocks = blocks
-        self.flag = torch.zeros([], dtype=torch.bool)
+        self.quasi_newton = quasi_newton
+        self.rotations = RotationDIIS(diis_size)
+        self.flag = torch.zeros([H.shape[0]], dtype=torch.bool)
+        # with quasi_newton the structures whose last iteration was a rotation (see scf.SCFLoop)
+        self.on = torch.zeros([H.shape[0]], dtype=torch.bool)
+        self.on_all = self.on_any = self.holding = False
         self.schedule = None
         self.shift = 0.0
         self.H = H.detach().numpy()
         self.n_occ = n_occ.numpy()
+        self._boundary = AufbauBoundary(self.n_occ, H.shape[-1])
         self.weight = weight
         self.unrestricted = unrestricted
         self.filled = filled
@@ -253,6 +410,7 @@ class HostLoop:
         self.settling = np.zeros(B, dtype=bool)
         self.stuck = np.zeros(B, dtype=bool)
         self.tol = np.zeros(3, dtype=dt)
+        self.loose = np.zeros(B, dtype=dt)
         self.diis = _HostDIIS(B, [S, n, n], S * n * n, diis_size, dt)
 
     @property
@@ -286,9 +444,21 @@ class HostLoop:
         self._active.fill(True)
         self.stuck.fill(False)
         self.diis.reset()
+        self.rotations.reset()
+        self._set_on(torch.zeros_like(self.on))
+
+    def _set_on(self, on: Tensor) -> None:
+        self.on = on
+        self.on_all = self.quasi_newton and bool(on.all())
+        self.on_any = self.quasi_newton and bool(on.any())
+
+    def set_loose(self, loose: Tensor) -> None:
+        """A density tolerance per structure that holds where larger than the run's (see
+        :meth:`~.scf.SCFLoop.set_loose`)."""
+        self.loose[:] = loose.detach().cpu().numpy()
 
     def settle(self, on: bool, tol_density: float, tol_energy: float) -> None:
-        self.tol[:] = (tol_density, tol_energy, 1.0e4 * tol_density)
+        self.tol[:] = (tol_density, tol_energy, gradient_tolerance(tol_density, self.tol.dtype == np.float32))
         self.settling.fill(on)
 
     def _fock_energy(self, P: np.ndarray):
@@ -311,27 +481,81 @@ class HostLoop:
 
     def fock_step(self) -> None:
         F, energy = self._fock_energy(self._P)
-        # F and P are symmetric: P F = (F P)^T
-        FP = np.matmul(F, self._P)
-        err = FP - FP.swapaxes(-1, -2)
-        self._dG = np.where(self._active, np.abs(err).max(axis=(0, 2, 3)), 0.0).astype(F.dtype, copy=False)
-        Fx = self.diis.extrapolate(F.transpose(1, 0, 2, 3), err.transpose(1, 0, 2, 3)).transpose(1, 0, 2, 3)
-        self.Fx = np.where(self.stuck[None, :, None, None], F, Fx)
+        if self.on_all:
+            # the rotation extrapolates and gives the orbital gradient
+            self.Fx = F
+        else:
+            # F and P are symmetric: P F = (F P)^T
+            FP = np.matmul(F, self._P)
+            err = FP - FP.swapaxes(-1, -2)
+            # err is antisymmetric to the bit, so its largest entry is its largest magnitude (no abs pass)
+            grad = np.where(self._active, err.max(axis=(0, 2, 3)), 0.0)
+            rows, plain = None, self.stuck
+            if self.on_any:
+                # the structures still rotating keep their rotation's gradient and take no extrapolation
+                on = self.on.numpy()
+                rows, plain = ~on, self.stuck | on
+                grad = np.where(on & self._active, self._dG, grad)
+            self._dG = grad.astype(F.dtype, copy=False)
+            Fx = self.diis.extrapolate(F.transpose(1, 0, 2, 3), err.transpose(1, 0, 2, 3), rows)
+            self.Fx = np.where(plain[None, :, None, None], F, Fx.transpose(1, 0, 2, 3))
         # changes within the round-off of the energy (16 units in its last place) count as none
-        de = np.abs(energy - self.e_old) - 3.552713678800501e-15 * np.abs(energy)
+        de = np.abs(energy - self.e_old) - energy_round_off(energy.dtype == np.float32) * np.abs(energy)
         self._dE = np.where(self._active, np.maximum(de, 0.0), 0.0).astype(F.dtype, copy=False)
         self.e_old = energy.copy()
 
-    def rotate_step(self) -> None:
+    def rotate_step(self, rows: Optional[Tensor] = None) -> None:
         """The orbitals of the extrapolated Fock matrices by rotation of the previous ones (the PyTorch form of
-        :class:`~.scf.SCFLoop` on views of the arrays: a few products in place of a diagonalization)."""
-        from .scf import _pseudo_diagonalize
-        C, self.flag = _pseudo_diagonalize(torch.from_numpy(self.Fx), self.C, torch.from_numpy(self.occ > 0),
-                                           self.blocks)
+        :class:`~.scf.SCFLoop` on views of the arrays: a few products in place of a diagonalization); ``rows``
+        as there."""
+        from .scf import _pseudo_diagonalize, quasi_newton_rotation
+        Fx = torch.from_numpy(self.Fx)
+        if self.quasi_newton:
+            # the loop starts from a density, so the orbital energies are those of a diagonalization
+            C, self.flag, grad = quasi_newton_rotation(Fx, self.C, torch.from_numpy(self.eps),
+                                                       torch.from_numpy(self.occ), self.blocks, self.rotations)
+            took = torch.ones_like(self.on) if rows is None else rows
+            on, t = self.on.numpy(), took.numpy()
+            self._dG = np.where(on & t & self._active, grad.numpy(), self._dG).astype(self.Fx.dtype, copy=False)
+            if rows is not None:
+                self.diis.reset_rows(on & ~t)
+                self.rotations.reset_rows(~rows)
+            self._set_on(took)
+        else:
+            C, self.flag = _pseudo_diagonalize(Fx, self.C, torch.from_numpy(self.occ > 0), self.blocks)
         self._changes(C.numpy(), self.occ, self.filled)
+
+    def hold(self) -> List[np.ndarray]:
+        """The rotated state before a diagonalization of the same iteration (see :meth:`~.scf.SCFLoop.hold`)."""
+        self.holding = True
+        return [x.copy() for x in (self.C_new, self.occ_new, self.P_new, self._dP, self.eps)]
+
+    def merge(self, keep: Tensor, held: List[np.ndarray]) -> None:
+        """The state of :meth:`hold` for the structures ``keep``, the diagonalized one for the others."""
+        k = keep.numpy()
+        self.C_new = np.where(k[None, :, None, None], held[0], self.C_new)
+        self.occ_new = np.where(k[None, :, None], held[1], self.occ_new)
+        self.P_new = np.where(k[None, :, None, None], held[2], self.P_new)
+        self._dP = np.where(k, held[3], self._dP)
+        self.eps = np.where(k[None, :, None], held[4], self.eps)
+        self.holding = False
+        if self.on_any:
+            self.diis.reset_rows(self.on.numpy() & ~k)
+            self.rotations.reset_rows(~keep)
+            self._set_on(self.on & keep)
+
+    def progress(self):
+        """The density change of the last iteration and the structures still iterating (see
+        :meth:`~.scf.SCFLoop.progress`)."""
+        return self._dP.tolist(), self._active.tolist()
 
     def diagonalize(self) -> None:
         from .scf import eigh
+        if self.on_any and not self.holding:
+            # the rotations' history and the Fock matrices extrapolated before them are of other orbitals
+            self.diis.reset_rows(self.on.numpy())
+            self.rotations.reset()
+            self._set_on(torch.zeros_like(self.on))
         idx = np.flatnonzero(self._active)
         if idx.size < self._active.size:
             # only the structures still iterating
@@ -341,21 +565,42 @@ class HostLoop:
                 self.eps[:, idx] = eps.numpy()
                 self.C_new = self.C_new.copy()
                 self.C_new[:, idx] = C.numpy()
+                self._canonical(self._active)
             return
         eps, C = eigh(torch.from_numpy(np.ascontiguousarray(self.Fx)))
         self.eps, self.C_new = eps.numpy(), C.numpy()
+        self._canonical()
+
+    def _canonical(self, rows: Optional[np.ndarray] = None) -> None:
+        C = self._boundary.canonical(self.eps, self.C_new, rows)
+        if C is not None:
+            self.C_new = C
 
     def _fermi(self, kt: float) -> np.ndarray:
-        eps, w = self.eps, self.weight
+        eps, w = degenerate_mean(self.eps), self.weight
         target = self.n_occ.astype(eps.dtype) * w
         lo = eps.min(-1) - 50.0 * kt - 1.0
         hi = eps.max(-1) + 50.0 * kt + 1.0
-        for _ in range(100):
-            mu = 0.5 * (lo + hi)
-            more = (w * _sigmoid((mu[..., None] - eps) / kt)).sum(-1) > target
-            hi = np.where(more, mu, hi)
-            lo = np.where(more, lo, mu)
-        mu = 0.5 * (lo + hi)
+        # Newton steps on the electron count, kept inside a bisection bracket, until the count is the target to
+        # round-off (the Fermi level of the PyTorch section search, in a few steps instead of a fixed many)
+        done = 8.0 * np.finfo(eps.dtype).eps * np.maximum(target, 1.0)
+        # first guess: halfway between the highest occupied and lowest empty orbital of the aufbau occupations
+        n = eps.shape[-1]
+        k = np.clip(self.n_occ, 1, n)[..., None]
+        mu = 0.5 * (np.take_along_axis(eps, k - 1, -1) + np.take_along_axis(eps, np.minimum(k, n - 1), -1))[..., 0]
+        for _ in range(FERMI_STEPS):
+            f = w * _sigmoid((mu[..., None] - eps) / kt)
+            excess = f.sum(-1) - target
+            if bool((np.abs(excess) <= done).all()):
+                return f
+            more = excess > 0
+            hi, lo = np.where(more, mu, hi), np.where(more, lo, mu)
+            slope = (f * (1.0 - f / w)).sum(-1) / kt
+            step = mu - np.divide(excess, slope, out=np.full_like(excess, np.inf), where=slope > 0)
+            new = np.where((step > lo) & (step < hi), step, 0.5 * (lo + hi))
+            if np.array_equal(new, mu):              # settled on the last bit
+                return f
+            mu = new
         return w * _sigmoid((mu[..., None] - eps) / kt)
 
     def _changes(self, C: np.ndarray, occ: np.ndarray, m: Optional[int]) -> None:
@@ -389,10 +634,11 @@ class HostLoop:
             self._C = np.where(a[None, :, None, None], self.C_new, self._C)
             self.occ = np.where(a[None, :, None], self.occ_new, self.occ)
         # the structures converged in this iteration stop here; those whose density and energy no longer change
-        # while the orbital gradient stays take a plain step next
-        still = (self._dP < self.tol[0]) & (self._dE < self.tol[1]) & self.settling
-        done = still & (self._dG < self.tol[2])
-        self.stuck = still & ~done & a
+        # while the orbital gradient stays take a plain step next (the density change by the guard of
+        # :func:`guarded_density` without a density criterion)
+        settled = (self._dE < self.tol[1]) & self.settling
+        done = settled & (self._dP < np.maximum(self.loose, self.tol[0])) & (self._dG < self.tol[2])
+        self.stuck = settled & (self._dP < guarded_density(float(self.tol[0]))) & ~done & a
         self._active = a & ~done
 
     def changes(self) -> List[float]:

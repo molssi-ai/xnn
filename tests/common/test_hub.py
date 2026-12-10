@@ -6,6 +6,7 @@ splits, ``AtomicDataset`` wrapping) is exercised against a synthetic rMD17-shape
 opt-in test actually hits figshare when ``XNN_TEST_NETWORK=1``.
 """
 import os
+import warnings
 
 import numpy as np
 import pytest
@@ -1157,3 +1158,204 @@ def test_h2_combustion_builder(tmp_path, monkeypatch):
                           ({"reactions": ["99"]}, "reactions")):
         with pytest.raises(ValueError, match=match):
             load_dataset("h2_combustion", cache_dir=cache, **kwargs)
+
+
+# omol (OMol25 ASE-db LMDB archives of molecular DFT data)
+def _ase_json(row):
+    """Encode a row the way ASE's db JSON does, so the builder's decoder is exercised."""
+    import json
+
+    def default(o):
+        if isinstance(o, np.ndarray):
+            return {"__ndarray__": [list(o.shape), o.dtype.name, o.ravel().tolist()]}
+        raise TypeError(type(o))
+
+    return json.dumps(row, default=default)
+
+
+def _omol_rows():
+    """Two rows: a closed-shell neutral one and an open-shell cation, with uneven metadata."""
+    water = {"numbers": np.array([8, 1, 1]),
+             "positions": np.array([[0.0, 0.0, 0.0], [0.0, 0.76, 0.59], [0.0, -0.76, 0.59]]),
+             "energy": -2080.5, "forces": np.array([[0.0, 0.0, -0.3], [0.0, 0.2, 0.15], [0.0, -0.2, 0.15]]),
+             "data": {"charge": 0, "spin": 1, "num_atoms": 3, "source": "omol/elytes/a", "data_id": "elytes",
+                      "num_electrons": 10, "unrestricted": False, "homo_energy": [-8.86],
+                      "warnings": ["a libXC message"],
+                      "integrated_densities": np.array([5.0, 5.0, 10.0]),
+                      "mulliken_charges": np.array([-0.7, 0.35, 0.35])}}
+    cation = {"numbers": np.array([3, 1]),
+              "positions": np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 1.6]]),
+              "energy": -210.25, "forces": np.array([[0.0, 0.0, 0.4], [0.0, 0.0, -0.4]]),
+              "data": {"charge": 1, "spin": 2, "num_atoms": 2, "source": "omol/metals/b", "data_id": "metals",
+                       "num_electrons": 3, "unrestricted": True,
+                       "mulliken_spins": np.array([0.9, 0.1])}}
+    return [water, cation]
+
+
+def _omol_cache(tmp_path, limit=None):
+    """Build the ``.npz`` cache the builder reads, straight from the rows."""
+    from xnn.common.data.hub import omol
+
+    arrays = omol._row_arrays(iter(_omol_rows()), limit)
+    path = omol._cache_path(tmp_path / "omol", "val_neutral", limit)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(path, **arrays)
+    return path
+
+
+def _omol_archive(path):
+    """Write a tar holding one ``.aselmdb`` file with the two rows, as the release ships them."""
+    import tarfile
+    import tempfile
+    import zlib
+
+    lmdb = pytest.importorskip("lmdb")
+    with tempfile.TemporaryDirectory() as tmp:
+        db = os.path.join(tmp, "data0000.aselmdb")
+        env = lmdb.open(db, subdir=False, map_size=1 << 22)
+        with env.begin(write=True) as txn:
+            for i, row in enumerate(_omol_rows(), start=1):
+                txn.put(str(i).encode(), zlib.compress(_ase_json(row).encode()))
+            txn.put(b"nextid", zlib.compress(b"3"))
+        env.close()
+        with tarfile.open(path, "w") as tar:
+            tar.add(db, arcname="neutral_val/data0000.aselmdb")
+    return path
+
+
+def test_omol_registered():
+    assert "omol" in list_datasets()
+
+
+def test_omol_decode_value_reads_plain_and_compressed_json():
+    import zlib
+
+    from xnn.common.data.hub import omol
+
+    text = _ase_json({"numbers": np.array([1, 8]), "energy": -1.5}).encode()
+    for raw in (text, zlib.compress(text)):
+        row = omol.decode_value(raw)
+        assert isinstance(row["numbers"], np.ndarray)
+        assert list(row["numbers"]) == [1, 8] and row["energy"] == -1.5
+
+
+def test_omol_structures_charges_spins_and_metadata(tmp_path):
+    _omol_cache(tmp_path)
+    frames = load_dataset("omol", split="all", cache_dir=tmp_path, return_info=True)
+    assert len(frames) == 2
+    first, second = frames
+    assert list(first["atomic_numbers"]) == [8, 1, 1] and first["pos"].shape == (3, 3)
+    assert first["energy"] == pytest.approx(-2080.5) and first["forces"].shape == (3, 3)
+    assert first["total_charge"] == 0.0 and first["spin_multiplicity"] == 1.0
+    assert second["total_charge"] == 1.0 and second["spin_multiplicity"] == 2.0
+    assert "cell" not in first and "pbc" not in first
+    assert first["info"]["source"] == "omol/elytes/a" and first["info"]["data_id"] == "elytes"
+    assert first["info"]["num_electrons"] == 10.0
+    assert first["info"]["unrestricted"] is False and second["info"]["unrestricted"] is True
+    assert first["info"]["homo_energy"] == [-8.86]
+    assert np.allclose(first["info"]["mulliken_charges"], [-0.7, 0.35, 0.35])
+    # a field only the second row carries is back-filled, and a missing one is NaN
+    assert np.allclose(second["info"]["mulliken_spins"], [0.9, 0.1])
+    assert np.isnan(first["info"]["mulliken_spins"]).all()
+    assert np.isnan(second["info"]["mulliken_charges"]).all()
+    assert "num_atoms" not in first["info"] and "charge" not in first["info"]
+    assert "warnings" not in first["info"]                    # ORCA messages are not carried
+    # a three-long field of a three-atom molecule stays whole, it is not read as one value per atom
+    assert first["info"]["integrated_densities"] == [5.0, 5.0, 10.0]
+    assert second["info"]["integrated_densities"] is None
+
+
+def test_omol_units_splits_and_dataset(tmp_path):
+    _omol_cache(tmp_path)
+    ev = load_dataset("omol", split="all", cache_dir=tmp_path)
+    kcal = load_dataset("omol", split="all", cache_dir=tmp_path, units="kcal/mol")
+    assert kcal[0]["energy"] == pytest.approx(ev[0]["energy"] / KCAL)
+    assert np.allclose(kcal[0]["forces"], ev[0]["forces"] / KCAL)
+    splits = load_dataset("omol", cache_dir=tmp_path, n_val=1)
+    assert len(splits["train"]) == 1 and len(splits["val"]) == 1
+    assert len(load_dataset("omol", split="train", cache_dir=tmp_path, n_val=1, n_train=0)) == 0
+    ds = load_dataset("omol", split="train", cache_dir=tmp_path, n_val=1, cutoff=5.0)
+    assert isinstance(ds, AtomicDataset)
+    assert ds[0].total_charge is not None and ds[0].spin_multiplicity is not None
+
+
+def test_omol_rejects_unknown_subset_units_and_split(tmp_path):
+    _omol_cache(tmp_path)
+    for kwargs, match in (({"subset": "nope"}, "subset"), ({"units": "furlongs"}, "units"),
+                          ({"split": "nope"}, "split")):
+        with pytest.raises(ValueError, match=match):
+            load_dataset("omol", cache_dir=tmp_path, **kwargs)
+
+
+def test_omol_cache_is_kept_per_cap(tmp_path):
+    _omol_cache(tmp_path, limit=1)
+    assert len(load_dataset("omol", split="all", cache_dir=tmp_path, max_structures=1)) == 1
+    # the uncapped cache is a different file, so the capped one never stands in for it
+    assert not (tmp_path / "omol" / "val_neutral.npz").exists()
+
+
+def test_omol_row_without_forces_is_rejected():
+    from xnn.common.data.hub import omol
+
+    with pytest.raises(ValueError, match="forces"):
+        omol._row_arrays(iter([{"numbers": np.array([1]), "positions": np.zeros((1, 3)),
+                                "energy": 0.0}]), None)
+    with pytest.raises(ValueError, match="no structures"):
+        omol._row_arrays(iter([]), None)
+
+
+def test_omol_reads_the_archive_and_warns_about_the_license(tmp_path, monkeypatch):
+    """The first download converts the LMDB archive, writes the license note and warns once."""
+    pytest.importorskip("lmdb")
+    from xnn.common.data.hub import omol
+    from xnn.common.models.hub.provenance import NOTE, ParameterLicenseWarning
+
+    def fake_download(url, dest, md5=None, quiet=False, chunk=1 << 20):
+        from pathlib import Path
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.exists():
+            _omol_archive(dest)
+        return dest
+
+    monkeypatch.setattr(omol, "download_file", fake_download)
+    with pytest.warns(ParameterLicenseWarning, match="CC BY 4.0"):
+        frames = load_dataset("omol", split="all", cache_dir=tmp_path, return_info=True)
+    assert len(frames) == 2
+    assert frames[0]["energy"] == pytest.approx(-2080.5)
+    assert list(frames[1]["atomic_numbers"]) == [3, 1]
+    assert frames[1]["spin_multiplicity"] == 2.0
+    note = (tmp_path / "omol" / NOTE).read_text()
+    assert "OMol25" in note and "CC BY 4.0" in note and "not part of xnn" in note
+    # the cache is read on the second call, without warning again
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ParameterLicenseWarning)
+        assert len(load_dataset("omol", split="all", cache_dir=tmp_path)) == 2
+
+
+def test_omol_iter_rows_needs_aselmdb_files(tmp_path):
+    pytest.importorskip("lmdb")
+    from xnn.common.data.hub import omol
+
+    with pytest.raises(FileNotFoundError, match="aselmdb"):
+        list(omol.iter_rows(tmp_path))
+
+
+def test_omol_iter_rows_without_lmdb_says_which_extra_to_install(tmp_path, monkeypatch):
+    import sys
+
+    from xnn.common.data.hub import omol
+
+    monkeypatch.setitem(sys.modules, "lmdb", None)
+    with pytest.raises(ImportError, match=r"xnns\[hub\]"):
+        list(omol.iter_rows(tmp_path))
+
+
+def test_omol_rejects_a_per_atom_field_of_the_wrong_length():
+    from xnn.common.data.hub import omol
+
+    row = {"numbers": np.array([8, 1, 1]), "positions": np.zeros((3, 3)), "energy": 0.0,
+           "forces": np.zeros((3, 3)),
+           "data": {"charge": 0, "spin": 1, "mulliken_charges": np.array([0.1, 0.2])}}
+    with pytest.raises(ValueError, match="length 2 for 3 atoms"):
+        omol._row_arrays(iter([row]), None)

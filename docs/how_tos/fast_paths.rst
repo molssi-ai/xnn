@@ -79,9 +79,9 @@ What to expect
 - **Export.** TorchScript and LAMMPS exports always contain the reference, so
   an exported model runs anywhere TorchScript does.
 - **HIPPO in mixed precision.** ``use_fast`` never changes the numbers. The
-  HIPPO option ``mixed_precision=True`` does: it evaluates the pair terms fully
-  in float32, as Tinker9 does. MD steps get faster. The energies stay at the
-  float32 round-off, and the forces lose up to one digit.
+  HIPPO option ``mixed_precision=True`` does: it evaluates the radial parts of
+  the pair terms in float32, as Tinker9 does. MD steps get faster. The
+  energies stay at the float32 round-off, and the forces lose up to one digit.
 
 .. _howto-fast-paths-cpu:
 
@@ -204,6 +204,36 @@ equal those of ordinary evaluations to round-off.
   results.
 - The PM methods pad batches to a few standard sizes, so batches of different
   molecules share graphs. This also speeds up shuffled training.
+
+Semiempirical methods on a CPU
+==============================
+On a CPU, PM3, PM6, PM6-ORG and PM7 can evaluate large molecules with compiled
+code. :func:`torch.compile` turns the pair integrals with their forces and the
+Fock builds of the SCF into fused C++/OpenMP kernels. The results equal those
+of the PyTorch functions to round-off.
+
+.. code-block:: python
+
+   from xnn.sqmnn.models import PM7
+
+   model = PM7().eval()                 # "auto": compiled for 1000 atoms or more on several threads
+   model.set_use_fast(True)             # compiled at every size
+   model.set_use_fast(False)            # never compiled
+
+- With several threads, an evaluation takes 0.65 to 0.9 of the time of the
+  PyTorch functions, from about 100 atoms to 1200. With one thread it is
+  slower, because the time goes into large matrix products, so ``"auto"``
+  leaves it off.
+- It also needs less memory: 5.6 to 6.5 GB instead of 6.5 to 8 GB for an
+  evaluation with forces at 1200 atoms.
+- The first compilation takes about a minute. Later runs read the compiled
+  kernels from the disk cache and take a few seconds. A new molecule size
+  compiles once more.
+- On more than one thread, ``"auto"`` compiles from the third evaluation of a
+  molecule with at least 1000 atoms, where the time saved repays the compilation within a few dozen
+  evaluations. Set ``use_fast=True`` for long runs on smaller molecules.
+- It needs a C++ compiler and Python 3.12 or older. Training and Hessians run
+  the PyTorch functions.
 
 Molecular dynamics with classical force fields
 ==============================================

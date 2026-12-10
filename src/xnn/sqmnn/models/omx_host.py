@@ -29,10 +29,13 @@ def fits(pos: Tensor, n_pairs: int, need_grad: bool) -> bool:
 
 
 @functools.lru_cache(maxsize=None)
-def _constants() -> Dict[str, np.ndarray]:
+def _constants(single: bool = False) -> Dict[str, np.ndarray]:
+    """The tables of the build as arrays: float64, or float32 (``single``) for float32 positions."""
     from .omx import _SP_BLOCKS
-    out = {name: t.numpy() for name, t in coulomb_constants(torch.device("cpu"), torch.float64).items()}
-    out["eye3"], out["sp_blocks"] = np.eye(3), np.array(_SP_BLOCKS)
+    dtype = torch.float32 if single else torch.float64
+    out = {name: t.numpy() for name, t in coulomb_constants(torch.device("cpu"), dtype).items()}
+    real = out["boys_table"].dtype
+    out["eye3"], out["sp_blocks"] = np.eye(3, dtype=real), np.array(_SP_BLOCKS, dtype=real)
     return out
 
 
@@ -44,7 +47,7 @@ def _boys(t: np.ndarray, m_max: int, table: np.ndarray) -> np.ndarray:
     """:func:`~.gaussian_coulomb._boys_values`: the Taylor table below the limit, erf and upward recursion above."""
     terms, limit, step = 8, 12.0, 0.05
     if t.size == 0:
-        return np.zeros(t.shape + (m_max + 1,))
+        return np.zeros(t.shape + (m_max + 1,), dtype=t.dtype)
     small = t < limit
     down = up = None
     if small.any():
@@ -150,7 +153,7 @@ def _pair_repulsion(pA, EA, pB, EB, vec, hA, hB, c, one_group: int) -> np.ndarra
     if vec.shape[0] < one_group:
         return _repulsion(pA, EA, pB, EB, vec, c)
     parts = [np.flatnonzero((hA if g >= 2 else ~hA) & (hB if g % 2 == 1 else ~hB)) for g in range(4)]
-    W = np.zeros((vec.shape[0], 4, 4, 4, 4))
+    W = np.zeros((vec.shape[0], 4, 4, 4, 4), dtype=vec.dtype)
     for group in range(4):
         a_h, b_h = group >= 2, group % 2 == 1
         sel = parts[group]
@@ -191,7 +194,7 @@ def _sp_s_overlaps(vec, aA, sA, pA, aB, sB):
 
 
 def _diag_embed(v: np.ndarray) -> np.ndarray:
-    out = np.zeros(v.shape + (v.shape[-1],))
+    out = np.zeros(v.shape + (v.shape[-1],), dtype=v.dtype)
     i = np.arange(v.shape[-1])
     out[..., i, i] = v
     return out
@@ -199,15 +202,16 @@ def _diag_embed(v: np.ndarray) -> np.ndarray:
 
 def pair_matrices(el: Dict[str, Tensor], layout, pos: Tensor, ea: Tensor, has: Tensor, valid: Tensor, k: int,
                   second_order: bool, one_group: int) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
-    """:func:`~.omx.omx_pair_matrices` on NumPy copies of its inputs (CPU tensors without gradients); the outputs
-    are tensors sharing the arrays' memory."""
-    c = _constants()
+    """:func:`~.omx.omx_pair_matrices` on NumPy copies of its inputs (CPU tensors without gradients), in the
+    dtype of ``pos``; the outputs are tensors sharing the arrays' memory."""
+    real = np.float32 if pos.dtype == torch.float32 else np.float64
+    c = _constants(real == np.float32)
     hartree = 1.0 / 3.674932248e-2                                                 # HARTREE
     e = {name: t.detach().numpy() for name, t in el.items()}
     pa, pb = layout.pair_a.numpy(), layout.pair_b.numpy()
     ea_, pos_ = ea.numpy(), pos.detach().numpy()
     n_pairs, n_atoms = pa.shape[0], ea_.shape[0]
-    mask = np.zeros((n_atoms, 4))
+    mask = np.zeros((n_atoms, 4), dtype=real)
     mask[:, :k] = has.numpy()
 
     eA, eB = ea_[pa], ea_[pb]
@@ -285,9 +289,9 @@ def pair_matrices(el: Dict[str, Tensor], layout, pos: Tensor, ea: Tensor, has: T
     shape = (layout.n_struct, layout.n_basis, layout.n_basis)
 
     def scatter(atom, pair):
-        return np.concatenate([atom.reshape(-1), pair.reshape(-1), np.zeros(1)])[dense].reshape(shape)
+        return np.concatenate([atom.reshape(-1), pair.reshape(-1), np.zeros(1, dtype=real)])[dense].reshape(shape)
 
-    zero_atoms = np.zeros((n_atoms, k, k))
+    zero_atoms = np.zeros((n_atoms, k, k), dtype=real)
     S_full = scatter(zero_atoms, S[:, :k, :k])
     beta_full = scatter(zero_atoms, beta[:, :k, :k])
     ones_atom = mask[:, :k, None] * mask[:, None, :k]
@@ -303,7 +307,7 @@ def pair_matrices(el: Dict[str, Tensor], layout, pos: Tensor, ea: Tensor, has: T
         K = K - K.swapaxes(1, 2)
         phi2 = scatter(zero_atoms, (0.5 * (g2A + g2B))[:, None, None] * mAB[:, :k, :k])
         H = H + phi2 / 8.0 * (K @ S_full - S_full @ K)
-    H = (H + _diag_embed((~valid.numpy()) * (1.0e4 / hartree))) * hartree
+    H = (H + _diag_embed((~valid.numpy()).astype(real) * (1.0e4 / hartree))) * hartree
 
     m = mask[:, :k]
     W1 = e["W1"][ea_][:, :k, :k, :k, :k] * (m[:, :, None, None, None] * m[:, None, :, None, None]

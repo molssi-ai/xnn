@@ -49,6 +49,7 @@ import numpy as np
 import torch
 
 from ..data import structure_to_graph
+from ..models.base import is_pure_float32
 from ..models.hub.checkpoint import float_dtype
 from .step_graph import TERMS, StepGraph, plan_core
 
@@ -137,7 +138,7 @@ class MDIEngine:
         forces and stress are those of the subset. A subset needs a model
         with step plans (AMOEBA, HIPPO) and evaluates on them on any device.
     mixed_precision : bool, optional
-        Serve a float32 AMOEBA or HIPPO model with its ``mixed_precision``
+        Serve a float32 HIPPO model with its ``mixed_precision``
         option on (the radial ladders of the fast pair terms in float32), by
         default ``False``.
 
@@ -173,9 +174,9 @@ class MDIEngine:
             raise ValueError(f"terms must be one of {TERMS} (got {terms!r})")
         self.terms = terms
         if mixed_precision:
-            cores = [m for m in self.model.modules() if hasattr(m, "mixed_precision")]
+            cores = [m for m in self.model.modules() if getattr(m, "supports_mixed_precision", False)]
             if not cores:
-                raise ValueError("mixed precision needs a model with a mixed-precision option (AMOEBA, HIPPO)")
+                raise ValueError("mixed precision needs a model with a mixed-precision option (HIPPO)")
             if float_dtype(self.model) != torch.float32:
                 raise ValueError("mixed precision serves a float32 model")
             for m in cores:
@@ -321,7 +322,7 @@ class MDIEngine:
             The terms served, ``"all"`` (default), ``"valence"`` or
             ``"nonbonded"`` (see the class).
         mixed_precision : bool, optional
-            Serve an AMOEBA or HIPPO model in float32 with its mixed-precision
+            Serve a HIPPO model in float32 with its mixed-precision
             option on (see the class); ``dtype`` then defaults to float32.
 
         Returns
@@ -395,14 +396,16 @@ class MDIEngine:
         # 36 ms on the GPU, and 0.6 ms once vesin's cell list is available.
         # positions and cell in float64 whatever the model's dtype: edge vectors
         # formed from float32 absolute coordinates carry an error that grows
-        # with the box (graph.compute_dtype gives the model its own dtype)
+        # with the box (graph.compute_dtype gives the model its own dtype); a pure
+        # float32 model takes them in float32
+        geo = self.dtype if is_pure_float32(self.model) else torch.float64
         struct = {
-            "pos": torch.as_tensor(self._positions(), dtype=torch.float64, device=self.device),
+            "pos": torch.as_tensor(self._positions(), dtype=geo, device=self.device),
             "atomic_numbers": torch.as_tensor(self.atomic_numbers,
                                               dtype=torch.long,
                                               device=self.device),
             "cell": (torch.as_tensor(self.cell_bohr * BOHR_TO_ANGSTROM,
-                                     dtype=torch.float64, device=self.device)
+                                     dtype=geo, device=self.device)
                      if self.cell_bohr is not None else None),
             "pbc": (torch.ones(3, dtype=torch.bool, device=self.device)
                     if self.cell_bohr is not None else None),
@@ -664,7 +667,7 @@ def main(argv=None) -> None:
     p.add_argument("--device", default="cpu",
                    help='torch device, e.g. "cpu" or "cuda:0" (default: cpu)')
     p.add_argument("--dtype", choices=["float32", "float64", "mixed"], default=None,
-                   help="dtype to serve in (default: the checkpoint's own); 'mixed' serves an AMOEBA or "
+                   help="dtype to serve in (default: the checkpoint's own); 'mixed' serves a "
                         "HIPPO model in float32 with its mixed-precision option on")
     p.add_argument("--terms", choices=list(TERMS), default="all",
                    help="terms served, for RESPA in the driver: 'all' (default), 'valence' (the bonded "

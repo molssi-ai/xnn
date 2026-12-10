@@ -62,6 +62,7 @@ from torch.nn import functional as F
 from xnn.common.data import AtomicGraph
 from xnn.common.finetune.lora import register_lora_target
 from xnn.common.models.base import InteratomicPotential
+from xnn.common.models.constants import ExactFloat64Constants, register_constant
 from xnn.common.models.fast import FastPathModule
 from xnn.common.models.ops import gather_rows, scatter_sum, shifted_softplus, softplus_inverse
 from xnn.common.models.registry import register_model
@@ -263,7 +264,7 @@ class _OutputBlock(nn.Module):
 
 
 @register_model("physnet")
-class PhysNet(InteratomicPotential):
+class PhysNet(ExactFloat64Constants, InteratomicPotential):
     """Faithful PhysNet (Unke & Meuwly 2019): energies, forces, and charges.
 
     See the module docstring for the architecture walk-through. All options
@@ -338,6 +339,7 @@ class PhysNet(InteratomicPotential):
     head_modules = ("output_blocks", "Eshift", "Escale", "Qshift", "Qscale")
     # the D3 parameter properties read their tensors by computed names (eager only)
     __jit_unused_properties__ = ["s6", "s8", "a1", "a2"]
+    __jit_ignored_attributes__ = ["_exact_constants"]
     lr_cut: Optional[float]
     sr_cut: float
 
@@ -410,15 +412,12 @@ class PhysNet(InteratomicPotential):
                 setattr(self, f"_{name}", nn.Parameter(torch.tensor(
                     float(softplus_inverse(default)))))
             else:
-                self.register_buffer(f"_{name}",
-                                     torch.tensor(float(value)))
+                register_constant(self, f"_{name}", float(value))
             setattr(self, f"_{name}_learnable", value is None)
         if use_dispersion:
-            dt = torch.get_default_dtype()
-            self.register_buffer("_d3_c6ab", d3.legacy_c6_table(str(d3_references)).to(dt),
-                                 persistent=False)
-            self.register_buffer("_d3_rcov", d3.d3_rcov.to(dt), persistent=False)
-            self.register_buffer("_d3_r2r4", d3.d3_r2r4.to(dt), persistent=False)
+            register_constant(self, "_d3_c6ab", d3.legacy_c6_table(str(d3_references)), persistent=False)
+            register_constant(self, "_d3_rcov", d3.d3_rcov, persistent=False)
+            register_constant(self, "_d3_r2r4", d3.d3_r2r4, persistent=False)
 
         if atomic_energies is not None or atomic_scales is not None:
             if species is None:
@@ -514,6 +513,8 @@ class PhysNet(InteratomicPotential):
         if total_charge is None:
             total_charge = torch.zeros(num_graphs, dtype=Qa.dtype,
                                        device=Qa.device)
+        else:
+            total_charge = total_charge.to(Qa.dtype)         # a float64 charge of the batch keeps float32 charges
         q_sum = scatter_sum(Qa, batch, num_graphs)
         return Qa + ((total_charge - q_sum) / n_per)[batch]
 

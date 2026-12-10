@@ -88,11 +88,13 @@ def _count(count, M: int, device) -> Tensor:
 _SCALARS: dict = {}
 
 
-def _segments(N: int, widths: dict, device, flat: Optional[Tensor] = None) -> tuple:
+def _segments(N: int, widths: dict, device, flat: Optional[Tensor] = None,
+              dtype: torch.dtype = torch.float64) -> tuple:
     """Per-atom accumulators ``(N, width)`` (``(N,)`` for a width of one) as contiguous segments of one
-    float64 buffer, zeroed in one fill (or views into ``flat``, e.g. that buffer cast once)."""
+    buffer of ``dtype`` (float64 by default), zeroed in one fill (or views into ``flat``, e.g. that buffer
+    cast once)."""
     if flat is None:
-        flat = torch.zeros(N * sum(widths.values()), dtype=torch.float64, device=device)
+        flat = torch.zeros(N * sum(widths.values()), dtype=dtype, device=device)
     out, at = {}, 0
     for key, width in widths.items():
         view = flat[at * N:(at + width) * N]
@@ -106,12 +108,12 @@ def _cast_segments(flat: Tensor, N: int, widths: dict, dtype) -> dict:
     return _segments(N, widths, flat.device, flat if flat.dtype == dtype else flat.to(dtype))[0]
 
 
-def _scalar(value: float, device) -> Tensor:
-    """A float64 scalar on the device for a kernel to read (cached: no copy from the host per call,
-    which a CUDA-graph capture forbids)."""
-    key = (value, str(device))
+def _scalar(value: float, device, dtype: torch.dtype = torch.float64) -> Tensor:
+    """A scalar of ``dtype`` on the device for a kernel to read (cached: no copy from the host per
+    call, which a CUDA-graph capture forbids)."""
+    key = (value, str(device), dtype)
     if key not in _SCALARS:
-        _SCALARS[key] = torch.tensor([value], dtype=torch.float64, device=device)
+        _SCALARS[key] = torch.tensor([value], dtype=dtype, device=device)
     return _SCALARS[key]
 
 
@@ -151,11 +153,11 @@ def _add_sorted(ptr, first, last, idx, v, same, tail, rest, TAIL: tl.constexpr):
 _tables: dict = {}
 
 
-def constants(device: torch.device) -> Tensor:
-    """The float64 table of the ladder constants on ``device`` (made once)."""
-    key = str(device)
+def constants(device: torch.device, dtype: torch.dtype = torch.float64) -> Tensor:
+    """The table of the ladder constants on ``device`` in ``dtype`` (float64 by default; made once)."""
+    key = (str(device), dtype)
     if key not in _tables:
-        _tables[key] = torch.tensor(lad.CONSTANTS, dtype=torch.float64, device=device)
+        _tables[key] = torch.tensor(lad.CONSTANTS, dtype=dtype, device=device)
     return _tables[key]
 
 
@@ -262,6 +264,8 @@ def _pairs_forward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_p
     ``keep_d`` from the distance and the cutoffs of the scalars instead of loading them. With
     ``SELECT`` the lanes take the pairs listed in ``sel`` (increasing, so still sorted by i), the
     first ``n`` of them; the others are not visited."""
+    # float64, or the working precision of a pure float32 evaluation (the type of the scalars)
+    wide = sc_ptr.dtype.element_ty
     acc = enode_ptr.dtype.element_ty
     start = tl.program_id(0) * BLOCK
     n = tl.load(n_ptr)
@@ -335,8 +339,8 @@ def _pairs_forward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_p
     zk = tl.load(pk + 1, mask=m, other=2.0)
     # the distance and the ladders, the latter in float64 as the eager path evaluates them
     # the float32 square root and division of the GPU are approximate and biased: both through float64
-    R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64)).to(rx.dtype)
-    inv = (1.0 / R.to(tl.float64)).to(rx.dtype)
+    R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide)).to(rx.dtype)
+    inv = (1.0 / R.to(wide)).to(rx.dtype)
     if KEEP_R:
         # the Ewald factors from the distance: within the real-space cutoffs in a cell, one otherwise
         keep = tl.where(per > 0.0, tl.where(R < tl.load(sc_ptr + 12).to(R.dtype), 1.0, 0.0), 1.0).to(R.dtype)
@@ -349,10 +353,10 @@ def _pairs_forward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_p
         zk64 = zk
     else:
         # the ladders in float64 whatever the working precision, cast afterwards
-        R64 = R.to(tl.float64)
+        R64 = R.to(wide)
         inv64 = 1.0 / R64
-        zi64 = zi.to(tl.float64)
-        zk64 = zk.to(tl.float64)
+        zi64 = zi.to(wide)
+        zk64 = zk.to(wide)
     dtype = rx.dtype
     zero = rx * 0.0
     val_i = qi - core_i
@@ -364,7 +368,7 @@ def _pairs_forward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_p
     vk64 = val_k.to(R64.dtype)
     if GROUP != 2:
         c0, c1, c2, c3, c4, c5 = _coulomb6(inv)
-        ae = (alpha_e * per.to(tl.float64)).to(dtype)
+        ae = (alpha_e * per.to(wide)).to(dtype)
         e0, e1, e2, e3, e4, e5 = _ewald6(R, inv, ae, inv_sqrt_pi.to(dtype))
         # the deficits of the damped kernels (the Coulomb ladder minus the damped one) in the ladder
         # precision: the valence of i seen by the core of k (exponent zi), of k by the core of i
@@ -439,7 +443,7 @@ def _pairs_forward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_p
         # the damping scale minus one, 0.5 (3 lam5 - lam3) - 1 with lam3 = 1 + D1 R^3, lam5 = 1 - D2 R^5 / 3
         R3 = R64 * R64 * R64
         fm1 = (-0.5 * (dd2 * R3 * R64 * R64 + dd1 * R3)).to(dtype)
-        xd = (alpha_d * per.to(tl.float64)).to(dtype) * R
+        xd = (alpha_d * per.to(wide)).to(dtype) * R
         xd2 = xd * xd
         g = libdevice.exp(-xd2) * (1.0 + xd2 + 0.5 * xd2 * xd2)
         inv2 = inv * inv
@@ -487,7 +491,7 @@ def _pairs_forward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_p
         fix, fiy, fiz = _field(qk * c1 - (vk64 * ik1).to(dtype), dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz,
                                rx, ry, rz, c1 - ik1.to(dtype), c2 - ik2.to(dtype), c3 - ik3.to(dtype), 1.0)
         # the Ewald field of the total multipoles minus their bare field, on the kept pairs of a cell
-        ap = (alpha_p * per.to(tl.float64)).to(dtype)
+        ap = (alpha_p * per.to(wide)).to(dtype)
         p0, p1, p2, p3, p4, p5 = _ewald6(R, inv, ap, inv_sqrt_pi.to(dtype))
         v1 = (p1 - c1) * keep * per
         v2 = (p2 - c2) * keep * per
@@ -583,7 +587,8 @@ def pairs_forward(i_: Tensor, k_: Tensor, r_vec: Tensor, scales: Tensor, keep: T
     params : Tensor
         The per-atom parameter table ``(N, NP)`` (:data:`PARAMS` plus the use flag).
     scalars : Tensor
-        The float64 scalars of the evaluation (:data:`SCALARS`).
+        The scalars of the evaluation (:data:`SCALARS`, :func:`scalar_table`): float64, or the working
+        dtype for a pure float32 evaluation, whose sums and ladders the kernel then keeps in that dtype.
     polar, expol : bool
         Whether the fields and mutual ladders, and the exchange-polarization tensors, are computed.
     switch_modes : tuple of int
@@ -612,9 +617,10 @@ def pairs_forward(i_: Tensor, k_: Tensor, r_vec: Tensor, scales: Tensor, keep: T
     """
     M, N = int(i_.shape[0]), int(q.shape[0])
     dtype, device = r_vec.dtype, r_vec.device
-    # the sums over pairs accumulate in float64 whatever the working precision
+    # the sums over pairs accumulate in the type of the scalars: float64 whatever the working precision,
+    # or that precision in a pure float32 evaluation
     widths = {"e_node": 4, "field_d": 3, "field_p": 3, **({"expol": 9} if (polar and expol) else {})}
-    out, flat = _segments(N, widths, device)
+    out, flat = _segments(N, widths, device, dtype=scalars.dtype)
     out.setdefault("expol", None)
     out.update({"du": torch.zeros(M, 2, dtype=dtype, device=device),
                 "e_pair": ((torch.empty if select is None else torch.zeros)(M, 4, dtype=dtype, device=device)
@@ -649,7 +655,7 @@ def pairs_forward(i_: Tensor, k_: Tensor, r_vec: Tensor, scales: Tensor, keep: T
         _go(kernel, (triton.cdiv(M, TILE),),
             i_, k_, r_vec.contiguous(), scales.contiguous(), dummy if keep is None else keep.contiguous(),
             dummy if keep_d is None else keep_d.contiguous(), per.contiguous(), q.contiguous(), d.contiguous(),
-            Q.reshape(N, 9).contiguous(), params.contiguous(), constants(device), scalars, out["e_node"],
+            Q.reshape(N, 9).contiguous(), params.contiguous(), constants(device, scalars.dtype), scalars, out["e_node"],
             out["e_pair"] if write_pairs else dummy, out["field_d"], out["field_p"], out["du"],
             out["expol"] if out["expol"] is not None else dummy, _count(count, M, device),
             dummy if select is None else select, *extra, SELECT=select is not None, KEEP_R=keep is None,
@@ -818,6 +824,8 @@ def _pairs_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_
     ladders, 3 the repulsion, dispersion, charge transfer and exchange polarization, 0 all; the
     groups after the first add to the stored pair-vector gradient. ``SELECT`` as in the forward
     kernel: the pairs not visited keep a zero gradient."""
+    # float64, or the working precision of a pure float32 evaluation (the type of the scalars)
+    wide = sc_ptr.dtype.element_ty
     acc = gq_ptr.dtype.element_ty
     start = tl.program_id(0) * BLOCK
     n = tl.load(n_ptr)
@@ -894,8 +902,8 @@ def _pairs_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_
     g_disp = 0.5 * (tl.load(ge_ptr + i * 4 + 2, mask=m, other=0.0) + tl.load(ge_ptr + k * 4 + 2, mask=m, other=0.0))
     g_ct = 0.5 * (tl.load(ge_ptr + i * 4 + 3, mask=m, other=0.0) + tl.load(ge_ptr + k * 4 + 3, mask=m, other=0.0))
     # the float32 square root and division of the GPU are approximate and biased: both through float64
-    R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64)).to(rx.dtype)
-    inv = (1.0 / R.to(tl.float64)).to(rx.dtype)
+    R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide)).to(rx.dtype)
+    inv = (1.0 / R.to(wide)).to(rx.dtype)
     if KEEP_R:
         # the Ewald factors from the distance: within the real-space cutoffs in a cell, one otherwise
         keep = tl.where(per > 0.0, tl.where(R < tl.load(sc_ptr + 12).to(R.dtype), 1.0, 0.0), 1.0).to(R.dtype)
@@ -908,10 +916,10 @@ def _pairs_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_
         zk64 = zk
     else:
         # the ladders in float64 whatever the working precision, cast afterwards
-        R64 = R.to(tl.float64)
+        R64 = R.to(wide)
         inv64 = 1.0 / R64
-        zi64 = zi.to(tl.float64)
-        zk64 = zk.to(tl.float64)
+        zi64 = zi.to(wide)
+        zk64 = zk.to(wide)
     dtype = rx.dtype
     zero = rx * 0.0
     if GROUP != 3:
@@ -920,7 +928,7 @@ def _pairs_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_
         ki0, ki1, ki2, ki3, ki4 = lad.core_valence_deficit4(c_ptr, R64, inv64, zk64, zi64)
         ik0, ik1, ik2, ik3, ik4 = lad.core_valence_deficit4(c_ptr, R64, inv64, zi64, zk64)
     if GROUP == 0 or GROUP == 1:
-        ae = (alpha_e * per.to(tl.float64)).to(dtype)
+        ae = (alpha_e * per.to(wide)).to(dtype)
         e0, e1, e2, e3, e4, e5 = _ewald6(R, inv, ae, inv_sqrt_pi.to(dtype))
         ov0, ov1, ov2, ov3, ov4, ov5 = lad.overlap_deficit5(c_ptr, R64, inv64, zi64, zk64)
     val_i = qi - core_i
@@ -1110,7 +1118,7 @@ def _pairs_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_
         R3 = R2 * R64
         fm1 = (-0.5 * (dd2 * R3 * R2 + dd1 * R3)).to(dtype)
         dfdamp = (-0.5 * (dd3 * R3 * R3 + 6.0 * dd2 * R2 * R2 + 3.0 * dd1 * R2)).to(dtype)
-        ad = (alpha_d * per.to(tl.float64)).to(dtype)
+        ad = (alpha_d * per.to(wide)).to(dtype)
         xd = ad * R
         xd2 = xd * xd
         expd = libdevice.exp(-xd2)
@@ -1235,7 +1243,7 @@ def _pairs_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, keepd_ptr, per_ptr, q_
         grz += b_rz
         gsr += b_C * (qk * c2 - vik2) + b_D1 * jd2 + b_D2 * jd3 + b_D3 * jd4
         # the Ewald difference of the total multipoles, both ways
-        ap = (alpha_p * per.to(tl.float64)).to(dtype)
+        ap = (alpha_p * per.to(wide)).to(dtype)
         p0, p1, p2, p3, p4, p5 = _ewald6(R, inv, ap, inv_sqrt_pi.to(dtype))
         kp = keep * per
         v1 = (p1 - c1) * kp
@@ -1409,7 +1417,7 @@ def pairs_backward(i_: Tensor, k_: Tensor, r_vec: Tensor, scales: Tensor, keep: 
     M, N = int(i_.shape[0]), int(q.shape[0])
     dtype, device = r_vec.dtype, r_vec.device
     widths = {"grad_q": 1, "grad_d": 3, "grad_Q": 9}
-    out, flat = _segments(N, widths, device)
+    out, flat = _segments(N, widths, device, dtype=scalars.dtype)
     out["grad_r"] = torch.zeros(M, 3, dtype=dtype, device=device)
 
     keys = ("grad_r", "grad_q", "grad_d", "grad_Q")
@@ -1436,8 +1444,9 @@ def pairs_backward(i_: Tensor, k_: Tensor, r_vec: Tensor, scales: Tensor, keep: 
             out["grad_r"] if keep is None else keep.contiguous(),
             out["grad_r"] if keep_d is None else keep_d.contiguous(),
             per.contiguous(), q.contiguous(), d.contiguous(), Q.reshape(N, 9).contiguous(), params.contiguous(),
-            constants(device), scalars, given(g_node, (N, 4)), given(g_field_d, (N, 3)), given(g_field_p, (N, 3)),
-            given(g_du, (M, 2)), given(g_expol, (N, 9)), out["grad_r"], out["grad_q"], out["grad_d"], out["grad_Q"],
+            constants(device, scalars.dtype), scalars, given(g_node, (N, 4)), given(g_field_d, (N, 3)),
+            given(g_field_p, (N, 3)), given(g_du, (M, 2)), given(g_expol, (N, 9)), out["grad_r"], out["grad_q"],
+            out["grad_d"], out["grad_Q"],
             _count(count, M, device), out["grad_r"] if select is None else select)
     kernel = _pairs_backward
     if tangents is not None:
@@ -1467,7 +1476,7 @@ def pairs_param_grad(i_: Tensor, k_: Tensor, r_vec: Tensor, scales: Tensor, keep
     from . import amoeba_tangents as tg
     M, N = int(i_.shape[0]), int(q.shape[0])
     dtype, device = r_vec.dtype, r_vec.device
-    grad = torch.zeros(N, NP, dtype=torch.float64, device=device)
+    grad = torch.zeros(N, NP, dtype=scalars.dtype, device=device)
     grad_t = None if tangents is None else torch.zeros_like(grad)
     if M:
         def given(t, shape):
@@ -1482,8 +1491,8 @@ def pairs_param_grad(i_: Tensor, k_: Tensor, r_vec: Tensor, scales: Tensor, keep
             _go(kernel, (triton.cdiv(M, TILE),),
                 i_, k_, r_vec.contiguous(), scales.contiguous(), dummy if keep is None else keep.contiguous(),
                 dummy if keep_d is None else keep_d.contiguous(), per.contiguous(), q.contiguous(), d.contiguous(),
-                Q.reshape(N, 9).contiguous(), params.contiguous(), constants(device), scalars, dummy, dummy, dummy,
-                dummy, dummy, dummy, _count(count, M, device), dummy if select is None else select,
+                Q.reshape(N, 9).contiguous(), params.contiguous(), constants(device, scalars.dtype), scalars, dummy,
+                dummy, dummy, dummy, dummy, dummy, _count(count, M, device), dummy if select is None else select,
                 given(g_node, (N, 4)), given(g_field_d, (N, 3)), given(g_field_p, (N, 3)), given(g_du, (M, 2)),
                 given(g_expol, (N, 9)), grad, *extra, SELECT=select is not None, KEEP_R=keep is None, POLAR=bool(polar),
                 EXPOL=bool(polar and expol), WRITE_PAIRS=False, SW_REP=int(switch_modes[0]), SW_CT=int(switch_modes[1]),
@@ -1501,7 +1510,7 @@ def amoeba_param_grad(i_: Tensor, k_: Tensor, r_vec: Tensor, scales: Tensor, kee
     from . import amoeba_tangents as tg
     M, N = int(i_.shape[0]), int(q.shape[0])
     dtype, device = r_vec.dtype, r_vec.device
-    grad = torch.zeros(N, AMOEBA_NP, dtype=torch.float64, device=device)
+    grad = torch.zeros(N, AMOEBA_NP, dtype=scalars.dtype, device=device)
     grad_t = None if tangents is None else torch.zeros_like(grad)
     if M:
         def given(t, shape):
@@ -1601,20 +1610,21 @@ def _shift_cell_grad(s_ptr, g_ptr, out_ptr, n_ptr, programs, BLOCK: tl.constexpr
     """``out (3, 3) += sum_e s[e] (x) g[e]`` over the pairs before the count: the gradient of the image
     shifts' product with the one cell, in float64. Each of the ``programs`` strides over the blocks with
     its sums in registers and adds them once (one add per block into nine addresses would serialize)."""
+    wide = out_ptr.dtype.element_ty
     n = tl.load(n_ptr)
     lane = tl.arange(0, BLOCK).to(tl.int64)
-    a00 = tl.zeros((BLOCK,), tl.float64)
+    a00 = tl.zeros((BLOCK,), wide)
     a01, a02, a10, a11, a12, a20, a21, a22 = a00, a00, a00, a00, a00, a00, a00, a00
     start = (tl.program_id(0) * BLOCK).to(tl.int64)
     while start < n:
         e = start + lane
         m = e < n
-        gx = tl.load(g_ptr + e * 3, mask=m, other=0.0).to(tl.float64)
-        gy = tl.load(g_ptr + e * 3 + 1, mask=m, other=0.0).to(tl.float64)
-        gz = tl.load(g_ptr + e * 3 + 2, mask=m, other=0.0).to(tl.float64)
-        s0 = tl.load(s_ptr + e * 3, mask=m, other=0.0).to(tl.float64)
-        s1 = tl.load(s_ptr + e * 3 + 1, mask=m, other=0.0).to(tl.float64)
-        s2 = tl.load(s_ptr + e * 3 + 2, mask=m, other=0.0).to(tl.float64)
+        gx = tl.load(g_ptr + e * 3, mask=m, other=0.0).to(wide)
+        gy = tl.load(g_ptr + e * 3 + 1, mask=m, other=0.0).to(wide)
+        gz = tl.load(g_ptr + e * 3 + 2, mask=m, other=0.0).to(wide)
+        s0 = tl.load(s_ptr + e * 3, mask=m, other=0.0).to(wide)
+        s1 = tl.load(s_ptr + e * 3 + 1, mask=m, other=0.0).to(wide)
+        s2 = tl.load(s_ptr + e * 3 + 2, mask=m, other=0.0).to(wide)
         a00, a01, a02 = a00 + s0 * gx, a01 + s0 * gy, a02 + s0 * gz
         a10, a11, a12 = a10 + s1 * gx, a11 + s1 * gy, a12 + s1 * gz
         a20, a21, a22 = a20 + s2 * gx, a21 + s2 * gy, a22 + s2 * gz
@@ -1689,15 +1699,17 @@ def _rows_scatter(ptr_ptr, pair_ptr, other_ptr, i_ptr, g_ptr, out_ptr, n_ptr, CH
     tl.store(out_ptr + a * 3 + 2, tl.sum(sz, 0))
 
 
-def shift_cell_gradient(shift: Tensor, g: Tensor, count=None) -> Tensor:
-    """``sum_e shift[e] (x) g[e]`` ``(3, 3)`` in float64 over the pairs before ``count`` (all without it): the
+def shift_cell_gradient(shift: Tensor, g: Tensor, count=None, keep_dtype: bool = False) -> Tensor:
+    """``sum_e shift[e] (x) g[e]`` ``(3, 3)`` in float64 (in the dtype of ``g`` with ``keep_dtype``) over
+    the pairs before ``count`` (all without it): the
     gradient of the image shifts' product with the one cell. One Triton launch on a GPU (no matrix
     product, whose library workspace a recorded CUDA graph does not keep), a product on a CPU."""
     M = int(shift.shape[0])
+    dtype = g.dtype if keep_dtype else torch.float64
     if not g.is_cuda:
         n = M if count is None else int(count)
-        return shift[:n].to(torch.float64).t() @ g[:n].to(torch.float64)
-    acc = torch.zeros(3, 3, dtype=torch.float64, device=g.device)
+        return shift[:n].to(dtype).t() @ g[:n].to(dtype)
+    acc = torch.zeros(3, 3, dtype=dtype, device=g.device)
     if M:
         programs = min(triton.cdiv(M, SHIFT_BLOCK), SHIFT_PROGRAMS)
         _shift_cell_grad[(programs,)](shift.contiguous(), g.contiguous(), acc, _count(count, M, g.device), programs,
@@ -1712,12 +1724,14 @@ class PairDifference(torch.autograd.Function):
     by one kernel (``index_add`` serializes the adds of a list sorted by atom), over the compressed
     ``rows`` of the pairs (:func:`pair_rows`) when given. Differentiable in the positions, any
     number of times (its gradient is :class:`PairScatter`), and in the cell (one product of the
-    shifts with the incoming gradient); ``count`` as in :func:`pairs_forward`."""
+    shifts with the incoming gradient, summed in float64 or with ``keep_dtype`` in its own dtype);
+    ``count`` as in :func:`pairs_forward`."""
 
     @staticmethod
-    def forward(ctx, pos, i_, k_, count=None, shift=None, cell=None, dtype=None, rows=None):
+    def forward(ctx, pos, i_, k_, count=None, shift=None, cell=None, dtype=None, rows=None, keep_dtype=False):
         ctx.save_for_backward(i_, k_, *(() if shift is None else (shift,)))
         ctx.count, ctx.n, ctx.dtype, ctx.rows = count, int(pos.shape[0]), pos.dtype, rows
+        ctx.keep_dtype = bool(keep_dtype)
         M = int(i_.shape[0])
         out = torch.empty(M, 3, dtype=dtype or pos.dtype, device=pos.device)
         if M:
@@ -1735,8 +1749,8 @@ class PairDifference(torch.autograd.Function):
         if len(ctx.needs_input_grad) > 5 and ctx.needs_input_grad[5]:
             # the vectors hold shift @ cell: a reduction over the pairs before the count (no matrix product,
             # whose library workspace a recorded CUDA graph does not keep)
-            g_cell = shift_cell_gradient(ctx.saved_tensors[2], g, ctx.count).to(ctx.dtype)
-        return out, None, None, None, None, g_cell, None, None
+            g_cell = shift_cell_gradient(ctx.saved_tensors[2], g, ctx.count, ctx.keep_dtype).to(ctx.dtype)
+        return out, None, None, None, None, g_cell, None, None, None
 
 
 class PairScatter(torch.autograd.Function):
@@ -1871,14 +1885,17 @@ def _sorted_pair_rows(i_: Tensor, k_: Tensor, N: int, valid=None) -> tuple:
         pad = at >= valid
         ci = torch.where(pad, torch.full_like(i_, N), i_)
         ck = torch.where(pad, torch.full_like(k_, N), k_)
-    count_i = torch.bincount(ci, minlength=N + 1)
-    count_k = torch.bincount(ck, minlength=N + 1)
-    ptr = torch.zeros(N + 2, dtype=torch.int64, device=device)
-    ptr[1:] = torch.cumsum(count_i + count_k, 0)
-    first_i = torch.cumsum(count_i, 0) - count_i
-    first_k = torch.cumsum(count_k, 0) - count_k
     by_k = torch.argsort(narrow_keys(ck, N + 1), stable=True)
     ck_sorted = ck.index_select(0, by_k)
+    # where each atom's entries start among the sorted first and second atoms (the padding, atom N, last):
+    # counted by a search of the sorted keys, with no atomic adds and no read on the host
+    bounds = torch.arange(N + 2, dtype=ci.dtype, device=device)
+    edge_i = torch.searchsorted(ci, bounds)
+    edge_k = torch.searchsorted(ck_sorted, bounds.to(ck_sorted.dtype))
+    first_i, first_k = edge_i[:-1], edge_k[:-1]
+    count_i, count_k = edge_i[1:] - first_i, edge_k[1:] - first_k
+    ptr = torch.zeros(N + 2, dtype=torch.int64, device=device)
+    ptr[1:] = torch.cumsum(count_i + count_k, 0)
     put_i = ptr.index_select(0, ci) + at - first_i.index_select(0, ci)
     put_k = (ptr.index_select(0, ck_sorted) + count_i.index_select(0, ck_sorted) + at
              - first_k.index_select(0, ck_sorted))
@@ -1993,31 +2010,37 @@ def select_pairs_within(r: Tensor, cutoff_sq: Tensor, valid: Optional[Tensor] = 
 
 @triton.jit
 def _plan_checks(pos_ptr, ref_ptr, last_ptr, conv_ptr, need_ptr, out_ptr, n_atoms, n_need, half_bits, half_sq_bits,
-                 steps1, BLOCK: tl.constexpr):
-    """The rebuild tests of a step plan in one pass over the atoms (float64): ``out[0]`` whether an
-    atom moved by more than half the skin since the pairs were found, ``out[1]`` whether it will
-    after ``steps1 - 1`` more steps like the one from ``last``; ``last`` then takes the positions.
+                 steps1, SINGLE: tl.constexpr, BLOCK: tl.constexpr):
+    """The rebuild tests of a step plan in one pass over the atoms, in the type of ``out`` (float64;
+    float32 with ``SINGLE``): ``out[0]`` whether an atom moved by more than half the skin since the
+    pairs were found, ``out[1]`` whether it will after ``steps1 - 1`` more steps like the one from
+    ``last``; ``last`` then takes the positions.
     The first program copies the solves' convergence and needed iterations to ``out[2:]``. The
-    thresholds come as the bits of float64 numbers; ``out[:2]`` must be zero before."""
+    thresholds come as the bits of numbers of that type; ``out[:2]`` must be zero before."""
+    wide = out_ptr.dtype.element_ty
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
     m = e < n_atoms
-    # the bits as int64 (a zero comes as int32)
-    half = half_bits.to(tl.int64).to(tl.float64, bitcast=True)
-    half_sq = half_sq_bits.to(tl.int64).to(tl.float64, bitcast=True)
+    if SINGLE:
+        half = half_bits.to(tl.int32).to(tl.float32, bitcast=True)
+        half_sq = half_sq_bits.to(tl.int32).to(tl.float32, bitcast=True)
+    else:
+        # the bits as int64 (a zero comes as int32)
+        half = half_bits.to(tl.int64).to(tl.float64, bitcast=True)
+        half_sq = half_sq_bits.to(tl.int64).to(tl.float64, bitcast=True)
     px = tl.load(pos_ptr + e * 3, mask=m, other=0.0)
     py = tl.load(pos_ptr + e * 3 + 1, mask=m, other=0.0)
     pz = tl.load(pos_ptr + e * 3 + 2, mask=m, other=0.0)
-    lx = tl.load(last_ptr + e * 3, mask=m, other=0.0).to(tl.float64)
-    ly = tl.load(last_ptr + e * 3 + 1, mask=m, other=0.0).to(tl.float64)
-    lz = tl.load(last_ptr + e * 3 + 2, mask=m, other=0.0).to(tl.float64)
-    dx = px.to(tl.float64) - tl.load(ref_ptr + e * 3, mask=m, other=0.0)
-    dy = py.to(tl.float64) - tl.load(ref_ptr + e * 3 + 1, mask=m, other=0.0)
-    dz = pz.to(tl.float64) - tl.load(ref_ptr + e * 3 + 2, mask=m, other=0.0)
+    lx = tl.load(last_ptr + e * 3, mask=m, other=0.0).to(wide)
+    ly = tl.load(last_ptr + e * 3 + 1, mask=m, other=0.0).to(wide)
+    lz = tl.load(last_ptr + e * 3 + 2, mask=m, other=0.0).to(wide)
+    dx = px.to(wide) - tl.load(ref_ptr + e * 3, mask=m, other=0.0)
+    dy = py.to(wide) - tl.load(ref_ptr + e * 3 + 1, mask=m, other=0.0)
+    dz = pz.to(wide) - tl.load(ref_ptr + e * 3 + 2, mask=m, other=0.0)
     d2 = dx * dx + dy * dy + dz * dz
-    sx = px.to(tl.float64) - lx
-    sy = py.to(tl.float64) - ly
-    sz = pz.to(tl.float64) - lz
-    ahead = tl.sqrt(d2) + steps1.to(tl.float64) * tl.sqrt(sx * sx + sy * sy + sz * sz)
+    sx = px.to(wide) - lx
+    sy = py.to(wide) - ly
+    sz = pz.to(wide) - lz
+    ahead = tl.sqrt(d2) + steps1.to(wide) * tl.sqrt(sx * sx + sy * sy + sz * sz)
     outdated = tl.max(tl.where(m & (d2 > half_sq), 1, 0), 0)
     due = tl.max(tl.where(m & (ahead > half), 1, 0), 0)
     # every program that finds an atom stores the same 1
@@ -2029,25 +2052,28 @@ def _plan_checks(pos_ptr, ref_ptr, last_ptr, conv_ptr, need_ptr, out_ptr, n_atom
     tl.store(last_ptr + e * 3 + 1, py.to(last_ptr.dtype.element_ty), mask=m)
     tl.store(last_ptr + e * 3 + 2, pz.to(last_ptr.dtype.element_ty), mask=m)
     if tl.program_id(0) == 0:
-        tl.store(out_ptr + 2, tl.load(conv_ptr).to(tl.float64))
+        tl.store(out_ptr + 2, tl.load(conv_ptr).to(wide))
         for j in range(n_need):
-            tl.store(out_ptr + 3 + j, tl.load(need_ptr + j).to(tl.float64))
+            tl.store(out_ptr + 3 + j, tl.load(need_ptr + j).to(wide))
 
 
 def plan_checks(pos: Tensor, reference: Tensor, last: Tensor, converged: Tensor, needed: Tensor, skin: float,
                 steps: int) -> Tensor:
-    """``[outdated, due, converged, *needed]`` of a step plan as one float64 tensor from one kernel
+    """``[outdated, due, converged, *needed]`` of a step plan as one tensor in the dtype of ``needed``
+    (float64, or float32 for a pure float32 model) from one kernel
     (see :meth:`~xnn.ffnn.models.amoeba.StepPlan.checks`), with ``last`` set to ``pos``."""
     import struct
     n = int(pos.shape[0])
-    out = torch.zeros(3 + int(needed.numel()), dtype=torch.float64, device=pos.device)
+    single = needed.dtype == torch.float32
+    out = torch.zeros(3 + int(needed.numel()), dtype=needed.dtype, device=pos.device)
 
     def bits(x: float) -> int:
-        return struct.unpack("<q", struct.pack("<d", float(x)))[0]
+        return struct.unpack("<i" if single else "<q", struct.pack("<f" if single else "<d", float(x)))[0]
 
     _go(_plan_checks, (triton.cdiv(max(n, 1), 256),),
         pos.detach().contiguous(), reference.contiguous(), last, converged.reshape(-1), needed.reshape(-1).contiguous(),
-        out, n, int(needed.numel()), bits(0.5 * skin), bits((0.5 * skin) ** 2), steps + 1, BLOCK=256, num_warps=4)
+        out, n, int(needed.numel()), bits(0.5 * skin), bits((0.5 * skin) ** 2), steps + 1, SINGLE=single, BLOCK=256,
+        num_warps=4)
     return out
 
 
@@ -2187,18 +2213,19 @@ def _vdw_pair(r_ptr, off_ptr, par_ptr, sc_ptr, e, i, k, m, NP: tl.constexpr, RAD
     """The van der Waals site vector of a pair (``r + off_k - off_i``), its length and the combined
     radius and well depth, in float64 (the combining rules: ``RADIUS`` 0 arithmetic, 1 geometric,
     2 cubic mean; ``EPSILON`` 0 geometric, 1 arithmetic, 2 HHG)."""
+    wide = sc_ptr.dtype.element_ty
     vx = (tl.load(r_ptr + e * 3, mask=m, other=1.0) + tl.load(off_ptr + k * 3, mask=m, other=0.0)
-          - tl.load(off_ptr + i * 3, mask=m, other=0.0)).to(tl.float64)
+          - tl.load(off_ptr + i * 3, mask=m, other=0.0)).to(wide)
     vy = (tl.load(r_ptr + e * 3 + 1, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 1, mask=m, other=0.0)
-          - tl.load(off_ptr + i * 3 + 1, mask=m, other=0.0)).to(tl.float64)
+          - tl.load(off_ptr + i * 3 + 1, mask=m, other=0.0)).to(wide)
     vz = (tl.load(r_ptr + e * 3 + 2, mask=m, other=0.0) + tl.load(off_ptr + k * 3 + 2, mask=m, other=0.0)
-          - tl.load(off_ptr + i * 3 + 2, mask=m, other=0.0)).to(tl.float64)
+          - tl.load(off_ptr + i * 3 + 2, mask=m, other=0.0)).to(wide)
     tiny = tl.load(sc_ptr + 9)
     rv = tl.sqrt(vx * vx + vy * vy + vz * vz + tiny)
-    ri = tl.load(par_ptr + i * NP, mask=m, other=1.0).to(tl.float64)
-    rk = tl.load(par_ptr + k * NP, mask=m, other=1.0).to(tl.float64)
-    ei = tl.load(par_ptr + i * NP + 1, mask=m, other=0.0).to(tl.float64)
-    ek = tl.load(par_ptr + k * NP + 1, mask=m, other=0.0).to(tl.float64)
+    ri = tl.load(par_ptr + i * NP, mask=m, other=1.0).to(wide)
+    rk = tl.load(par_ptr + k * NP, mask=m, other=1.0).to(wide)
+    ei = tl.load(par_ptr + i * NP + 1, mask=m, other=0.0).to(wide)
+    ek = tl.load(par_ptr + k * NP + 1, mask=m, other=0.0).to(wide)
     if RADIUS == 2:
         rmin = (ri * ri * ri + rk * rk * rk) / (ri * ri + rk * rk + tiny)
     elif RADIUS == 1:
@@ -2228,6 +2255,8 @@ def _amoeba_forward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr,
     (``_real_space_fields``). ``GROUP`` selects the terms of a launch: 1 the electrostatics, 2 the van
     der Waals term, 0 both. ``SW_VDW`` switches the van der Waals energy: 0 not, 1 on the pairs of
     cells, 2 on every pair. ``KEEP_R`` and ``SELECT`` as in :func:`_pairs_forward`."""
+    # float64, or the working precision of a pure float32 evaluation (the type of the scalars)
+    wide = sc_ptr.dtype.element_ty
     acc = enode_ptr.dtype.element_ty
     start = tl.program_id(0) * BLOCK
     n = tl.load(n_ptr)
@@ -2259,7 +2288,7 @@ def _amoeba_forward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr,
         # van der Waals between the reduced sites, in float64 as a whole
         vx, vy, vz, rv, rmin, eps = _vdw_pair(r_ptr, off_ptr, par_ptr, sc_ptr, e, i, k, m, NP, RADIUS, EPSILON)
         e_vdw, de_vdw = _halgren(rv, rmin, eps, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8))
-        e_vdw = e_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(tl.float64)
+        e_vdw = e_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(wide)
         if SW_VDW > 0:
             sw = _switch(rv, tl.load(sc_ptr + 4), tl.load(sc_ptr + 5))
             if SW_VDW == 1:
@@ -2295,14 +2324,14 @@ def _amoeba_forward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr,
         qkyz = tl.load(Q_ptr + k * 9 + 5, mask=m, other=0.0)
         qkzz = tl.load(Q_ptr + k * 9 + 8, mask=m, other=0.0)
         # the float32 square root and division of the GPU are approximate and biased: both through float64
-        R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64)).to(dtype)
-        inv = (1.0 / R.to(tl.float64)).to(dtype)
+        R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide)).to(dtype)
+        inv = (1.0 / R.to(wide)).to(dtype)
         if KEEP_R:
             keep = tl.where(per > 0.0, tl.where(R < tl.load(sc_ptr + 6).to(dtype), 1.0, 0.0), 1.0).to(dtype)
         else:
             keep = tl.load(keep_ptr + e, mask=m, other=0.0)
         c0, c1, c2, c3, c4, c5 = _coulomb6(inv)
-        ae = (tl.load(sc_ptr + 2) * per.to(tl.float64)).to(dtype)
+        ae = (tl.load(sc_ptr + 2) * per.to(wide)).to(dtype)
         e0, e1, e2, e3, e4, e5 = _ewald6(R, inv, ae, inv_sqrt_pi)
         # the point ladder: the Coulomb ladder scaled by s1, in a cell the Ewald interaction minus the
         # excluded fraction of the bare one; the whole on the kept pairs
@@ -2320,11 +2349,11 @@ def _amoeba_forward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr,
         tl.atomic_add(enode_ptr + k * 2, (0.5 * e_mp).to(acc), mask=m, sem="relaxed")
         if POLAR:
             # the Thole-damped ladder (in float64, cast) and the fields of each set at the other atom
-            R64 = R.to(tl.float64)
-            l3, l5, l7, l9 = _thole(R64, tl.load(par_ptr + i * NP + 2, mask=m, other=0.0).to(tl.float64),
-                                    tl.load(par_ptr + k * NP + 2, mask=m, other=0.0).to(tl.float64),
-                                    tl.load(par_ptr + i * NP + 3, mask=m, other=0.0).to(tl.float64),
-                                    tl.load(par_ptr + k * NP + 3, mask=m, other=0.0).to(tl.float64), sc_ptr)
+            R64 = R.to(wide)
+            l3, l5, l7, l9 = _thole(R64, tl.load(par_ptr + i * NP + 2, mask=m, other=0.0).to(wide),
+                                    tl.load(par_ptr + k * NP + 2, mask=m, other=0.0).to(wide),
+                                    tl.load(par_ptr + i * NP + 3, mask=m, other=0.0).to(wide),
+                                    tl.load(par_ptr + k * NP + 3, mask=m, other=0.0).to(wide), sc_ptr)
             t1 = l3.to(dtype) * c1
             t2 = l5.to(dtype) * c2
             t3 = l7.to(dtype) * c3
@@ -2333,7 +2362,7 @@ def _amoeba_forward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr,
             fix, fiy, fiz = _field(qk * t1, dkx, dky, dkz, qkxx, qkxy, qkxz, qkyy, qkyz, qkzz, rx, ry, rz,
                                    t1, t2, t3, 1.0)
             # the Ewald field of the multipoles minus their bare field, on the kept pairs of a cell
-            ap = (tl.load(sc_ptr + 3) * per.to(tl.float64)).to(dtype)
+            ap = (tl.load(sc_ptr + 3) * per.to(wide)).to(dtype)
             p0, p1, p2, p3, p4, p5 = _ewald6(R, inv, ap, inv_sqrt_pi)
             v1 = (p1 - c1) * keep * per
             v2 = (p2 - c2) * keep * per
@@ -2373,6 +2402,8 @@ def _amoeba_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr
     dipoles, quadrupoles and van der Waals site offsets (atomic adds). ``GROUP`` selects the terms
     of a launch: 1 the permanent multipole energy, 2 the fields and mutual ladders, 3 the van der
     Waals term, 0 all; the groups after the first add to the stored pair-vector gradient."""
+    # float64, or the working precision of a pure float32 evaluation (the type of the scalars)
+    wide = sc_ptr.dtype.element_ty
     acc = gq_ptr.dtype.element_ty
     start = tl.program_id(0) * BLOCK
     n = tl.load(n_ptr)
@@ -2409,7 +2440,7 @@ def _amoeba_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr
         # van der Waals: a radial function of the site vector, whose gradient goes to the pair vector
         # and to the offsets of both sites
         g_vdw = 0.5 * (tl.load(ge_ptr + i * 2 + 1, mask=m, other=0.0)
-                       + tl.load(ge_ptr + k * 2 + 1, mask=m, other=0.0)).to(tl.float64)
+                       + tl.load(ge_ptr + k * 2 + 1, mask=m, other=0.0)).to(wide)
         vx, vy, vz, rv, rmin, eps = _vdw_pair(r_ptr, off_ptr, par_ptr, sc_ptr, e, i, k, m, NP, RADIUS, EPSILON)
         e_vdw, de_vdw = _halgren(rv, rmin, eps, tl.load(sc_ptr + 7), tl.load(sc_ptr + 8))
         if SW_VDW > 0:
@@ -2419,7 +2450,7 @@ def _amoeba_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr
                 sw = tl.where(per > 0.0, sw, 1.0)
                 dsw = tl.where(per > 0.0, dsw, 0.0)
             de_vdw = de_vdw * sw + e_vdw * dsw
-        gv = g_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(tl.float64) * de_vdw / rv
+        gv = g_vdw * tl.load(s_ptr + e * 8, mask=m, other=0.0).to(wide) * de_vdw / rv
         gvx = (gv * vx).to(dtype)
         gvy = (gv * vy).to(dtype)
         gvz = (gv * vz).to(dtype)
@@ -2454,8 +2485,8 @@ def _amoeba_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr
         qkyy = tl.load(Q_ptr + k * 9 + 4, mask=m, other=0.0)
         qkyz = tl.load(Q_ptr + k * 9 + 5, mask=m, other=0.0)
         qkzz = tl.load(Q_ptr + k * 9 + 8, mask=m, other=0.0)
-        R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(tl.float64)).to(dtype)
-        inv = (1.0 / R.to(tl.float64)).to(dtype)
+        R = tl.sqrt((rx * rx + ry * ry + rz * rz).to(wide)).to(dtype)
+        inv = (1.0 / R.to(wide)).to(dtype)
         if KEEP_R:
             keep = tl.where(per > 0.0, tl.where(R < tl.load(sc_ptr + 6).to(dtype), 1.0, 0.0), 1.0).to(dtype)
         else:
@@ -2492,7 +2523,7 @@ def _amoeba_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr
         # R (every member of the point ladder to the next order)
         g_mp = 0.5 * (tl.load(ge_ptr + i * 2, mask=m, other=0.0) + tl.load(ge_ptr + k * 2, mask=m, other=0.0))
         s1 = tl.load(s_ptr + e * 8 + 1, mask=m, other=0.0)
-        ae = (tl.load(sc_ptr + 2) * per.to(tl.float64)).to(dtype)
+        ae = (tl.load(sc_ptr + 2) * per.to(wide)).to(dtype)
         e0, e1, e2, e3, e4, e5 = _ewald6(R, inv, ae, inv_sqrt_pi)
         w_mp = g_mp * tl.load(sc_ptr).to(dtype) * keep
         u0 = s1 * c0 + (e0 - c0) * per
@@ -2558,11 +2589,11 @@ def _amoeba_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr
         gix = gfdix * sd + gfpix * sp
         giy = gfdiy * sd + gfpiy * sp
         giz = gfdiz * sd + gfpiz * sp
-        R64 = R.to(tl.float64)
-        l3, l5, l7, l9 = _thole(R64, tl.load(par_ptr + i * NP + 2, mask=m, other=0.0).to(tl.float64),
-                                tl.load(par_ptr + k * NP + 2, mask=m, other=0.0).to(tl.float64),
-                                tl.load(par_ptr + i * NP + 3, mask=m, other=0.0).to(tl.float64),
-                                tl.load(par_ptr + k * NP + 3, mask=m, other=0.0).to(tl.float64), sc_ptr)
+        R64 = R.to(wide)
+        l3, l5, l7, l9 = _thole(R64, tl.load(par_ptr + i * NP + 2, mask=m, other=0.0).to(wide),
+                                tl.load(par_ptr + k * NP + 2, mask=m, other=0.0).to(wide),
+                                tl.load(par_ptr + i * NP + 3, mask=m, other=0.0).to(wide),
+                                tl.load(par_ptr + k * NP + 3, mask=m, other=0.0).to(wide), sc_ptr)
         t1 = l3.to(dtype) * c1
         t2 = l5.to(dtype) * c2
         t3 = l7.to(dtype) * c3
@@ -2608,7 +2639,7 @@ def _amoeba_backward(i_ptr, k_ptr, r_ptr, s_ptr, keep_ptr, per_ptr, q_ptr, d_ptr
         grz += b_rz
         gsr += b_C * qk * t2 + b_D1 * t2 + b_D2 * t3 + b_D3 * t4
         # the Ewald difference of the multipoles, both ways, unscaled in both fields
-        ap = (tl.load(sc_ptr + 3) * per.to(tl.float64)).to(dtype)
+        ap = (tl.load(sc_ptr + 3) * per.to(wide)).to(dtype)
         p0, p1, p2, p3, p4, p5 = _ewald6(R, inv, ap, inv_sqrt_pi)
         kp = keep * per
         v1 = (p1 - c1) * kp
@@ -2720,7 +2751,7 @@ def amoeba_pairs_forward(i_: Tensor, k_: Tensor, r_vec: Tensor, scales: Tensor, 
     M, N = int(i_.shape[0]), int(q.shape[0])
     dtype, device = r_vec.dtype, r_vec.device
     widths = {"e_node": 2, "field_d": 3, "field_p": 3}
-    out, flat = _segments(N, widths, device)
+    out, flat = _segments(N, widths, device, dtype=scalars.dtype)
     out.update({"du": torch.zeros(M, 2, dtype=dtype, device=device),
                 "e_pair": ((torch.empty if select is None else torch.zeros)(M, 2, dtype=dtype, device=device)
                            if write_pairs else None)})
@@ -2764,7 +2795,7 @@ def amoeba_pairs_backward(i_: Tensor, k_: Tensor, r_vec: Tensor, scales: Tensor,
     M, N = int(i_.shape[0]), int(q.shape[0])
     dtype, device = r_vec.dtype, r_vec.device
     widths = {"grad_q": 1, "grad_d": 3, "grad_Q": 9, "grad_off": 3}
-    out, flat = _segments(N, widths, device)
+    out, flat = _segments(N, widths, device, dtype=scalars.dtype)
     out["grad_r"] = torch.zeros(M, 3, dtype=dtype, device=device)
     keys = ("grad_r", "grad_q", "grad_d", "grad_Q", "grad_off")
     if tangents is not None:
@@ -2874,12 +2905,14 @@ class _AmoebaPairsGrad(torch.autograd.Function):
 
 
 def amoeba_scalar_table(coulomb: float, alpha_e: float, alpha_p: float, vdw_window: tuple, ewald_cutoff: float,
-                        delta: float, gamma: float, tiny: float, device: torch.device) -> Tensor:
-    """The float64 scalars of an AMOEBA evaluation (:data:`AMOEBA_SCALARS`); ``vdw_window`` is the
-    ``(taper, cutoff)`` of the van der Waals switch (zeros without one)."""
+                        delta: float, gamma: float, tiny: float, device: torch.device,
+                        dtype: torch.dtype = torch.float64) -> Tensor:
+    """The scalars of an AMOEBA evaluation (:data:`AMOEBA_SCALARS`) in ``dtype``, which is also the
+    type the kernels compute their float64 steps and sums in (the working dtype for a pure float32
+    evaluation); ``vdw_window`` is the ``(taper, cutoff)`` of the van der Waals switch (zeros without one)."""
     values = [coulomb, 1.0 / math.sqrt(math.pi), alpha_e, alpha_p, *vdw_window, ewald_cutoff, delta, gamma, tiny,
               1.0 / 6.0, 0.6, 18.0 / 35.0, 9.0 / 35.0]
-    return torch.tensor(values, dtype=torch.float64, device=device)
+    return torch.tensor(values, dtype=dtype, device=device)
 
 
 def available() -> bool:
@@ -3751,13 +3784,13 @@ def gather_field(grid: Tensor, jac: Tensor, w: Tensor, start: Tensor, batch: Ten
     K1, K2, K3 = (int(k) for k in mesh)
     if N and w.device.type == "cpu" and cpu_kernels.available():
         from .amoeba_cpu import gather
-        gather(grid, jac, w, start, batch, mesh, (acc, acc, acc), d.contiguous(), _scalar(float(coef), acc.device),
-               guard, 1, True)
+        gather(grid, jac, w, start, batch, mesh, (acc, acc, acc), d.contiguous(),
+               _scalar(float(coef), acc.device, acc.dtype), guard, 1, True)
     elif N:
         _go(_gather_c, (triton.cdiv(N, SPREAD_BLOCK),),
             grid.contiguous(), jac.contiguous(), w, start, batch.contiguous(), acc, acc, acc, d.contiguous(),
-            _scalar(float(coef), acc.device), N, acc if guard is None else guard, K1=K1, K2=K2, K3=K3, P=P, DERIV=1,
-            FIELD=True, BLOCK=SPREAD_BLOCK, SP=_lanes(P), GUARD=guard is not None, num_warps=SPREAD_WARPS)
+            _scalar(float(coef), acc.device, acc.dtype), N, acc if guard is None else guard, K1=K1, K2=K2, K3=K3, P=P,
+            DERIV=1, FIELD=True, BLOCK=SPREAD_BLOCK, SP=_lanes(P), GUARD=guard is not None, num_warps=SPREAD_WARPS)
     return acc
 
 
@@ -3928,7 +3961,7 @@ def _pcg_apply(p_ptr, f_ptr, ap_ptr, inv_ptr, expol_ptr, mask_ptr, scal_ptr, n_a
     tl.store(ap_ptr + n * 3, ax, mask=m)
     tl.store(ap_ptr + n * 3 + 1, ay, mask=m)
     tl.store(ap_ptr + n * 3 + 2, az, mask=m)
-    tl.atomic_add(scal_ptr, tl.sum((px * ax + py * ay + pz * az).to(tl.float64), 0), sem="relaxed")
+    tl.atomic_add(scal_ptr, tl.sum((px * ax + py * ay + pz * az).to(scal_ptr.dtype.element_ty), 0), sem="relaxed")
 
 
 @triton.jit
@@ -3994,8 +4027,9 @@ def _pcg_step(x_ptr, r_ptr, z_ptr, p_ptr, ap_ptr, diag_ptr, blocks_ptr, scal_ptr
     tl.store(z_ptr + n * 3, zx, mask=m)
     tl.store(z_ptr + n * 3 + 1, zy, mask=m)
     tl.store(z_ptr + n * 3 + 2, zz, mask=m)
-    tl.atomic_add(scal_ptr + 2, tl.sum((rx * zx + ry * zy + rz_ * zz).to(tl.float64), 0), sem="relaxed")
-    tl.atomic_add(scal_ptr + 3, tl.sum((sx * sx + sy * sy + sz * sz).to(tl.float64), 0), sem="relaxed")
+    acc = scal_ptr.dtype.element_ty
+    tl.atomic_add(scal_ptr + 2, tl.sum((rx * zx + ry * zy + rz_ * zz).to(acc), 0), sem="relaxed")
+    tl.atomic_add(scal_ptr + 3, tl.sum((sx * sx + sy * sy + sz * sz).to(acc), 0), sem="relaxed")
 
 
 @triton.jit
@@ -4034,9 +4068,10 @@ def _pcg_direction(p_ptr, z_ptr, in_ptr, out_ptr, n_atoms, bound, BLOCK: tl.cons
         tl.store(out_ptr + 5, tl.where(now, taken, taken + 1.0))
 
 
-def pcg_scalars(rz: Tensor) -> Tensor:
-    """The two scalar buffers ``(2, 6)`` of a solve, the first holding ``sum(r * z)`` of the start."""
-    scal = torch.zeros(2, 6, dtype=torch.float64, device=rz.device)
+def pcg_scalars(rz: Tensor, keep_dtype: bool = False) -> Tensor:
+    """The two scalar buffers ``(2, 6)`` of a solve (float64, or in the dtype of ``rz`` with
+    ``keep_dtype``), the first holding ``sum(r * z)`` of the start."""
+    scal = torch.zeros(2, 6, dtype=rz.dtype if keep_dtype else torch.float64, device=rz.device)
     scal[0, 1] = rz
     return scal
 
@@ -4070,14 +4105,17 @@ def pcg_direction(p: Tensor, z: Tensor, scal_in: Tensor, scal_out: Tensor, bound
 
 
 def scalar_table(coulomb: float, alpha_e: float, alpha_p: float, alpha_d: float, windows: dict, cutoff: float,
-                 device: torch.device, ewald_cutoffs: tuple = (0.0, 0.0)) -> Tensor:
-    """The float64 scalars of an evaluation (:data:`SCALARS`); ``windows`` maps ``"rep"``, ``"ct"``,
+                 device: torch.device, ewald_cutoffs: tuple = (0.0, 0.0),
+                 dtype: torch.dtype = torch.float64) -> Tensor:
+    """The scalars of an evaluation (:data:`SCALARS`) in ``dtype``, which is also the type the kernels
+    compute their float64 steps and sums in (the working dtype for a pure float32 evaluation);
+    ``windows`` maps ``"rep"``, ``"ct"``,
     ``"disp"`` to ``(taper, cutoff)`` pairs (zeros when the term has no switch), ``ewald_cutoffs`` holds
     the real-space cutoffs of the electrostatics and the dispersion."""
     rep, ct, disp = windows.get("rep", (0.0, 0.0)), windows.get("ct", (0.0, 0.0)), windows.get("disp", (0.0, 0.0))
     values = [coulomb, 1.0 / math.sqrt(math.pi), alpha_e, alpha_p, alpha_d, rep[0], rep[1], ct[0], ct[1],
               disp[0], disp[1], cutoff, *ewald_cutoffs]
-    return torch.tensor(values, dtype=torch.float64, device=device)
+    return torch.tensor(values, dtype=dtype, device=device)
 
 
 __all__ = ["PARAMS", "NP", "SCALARS", "HippoPairs", "PairDifference", "PairScatter", "pairs_forward", "pairs_backward",

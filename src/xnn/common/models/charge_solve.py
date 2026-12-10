@@ -281,7 +281,7 @@ def gaussian_coulomb_matrix(pos: Tensor, sigma: Tensor, cell: Optional[Tensor] =
 
 
 def solve_charges(chi: Tensor, hardness: Tensor, gamma: Tensor, target: Tensor,
-                  fragments: Optional[Tensor] = None) -> Tuple[Tensor, Tensor]:
+                  fragments: Optional[Tensor] = None, keep_dtype: bool = False) -> Tuple[Tensor, Tensor]:
     """The constrained minimum of ``chi.q + 1/2 sum J q^2 + 1/2 q^T gamma q``.
 
     Parameters
@@ -299,6 +299,12 @@ def solve_charges(chi: Tensor, hardness: Tensor, gamma: Tensor, target: Tensor,
     fragments : Tensor, optional
         Fragment index of every atom ``(n,)``, values ``0 .. F-1``: one
         constraint row per fragment instead of one for the structure.
+    keep_dtype : bool, optional
+        Form the residuals of the refined solve in the dtype of ``chi``
+        instead of float64 (a pure float32 model), by default ``False``. The
+        solve is direct (LU), so there is no convergence threshold: in float32
+        the charges then carry the round-off of the float32 factor, a relative
+        residual near 1.2e-7.
 
     Returns
     -------
@@ -324,8 +330,10 @@ def solve_charges(chi: Tensor, hardness: Tensor, gamma: Tensor, target: Tensor,
         sol = torch.linalg.solve(full, rhs)
     else:
         lu, pivots = torch.linalg.lu_factor(full.detach())
-        # one float64-residual refinement round in float32 (the plain factor in float64)
-        sol = lu_solve_implicit(lu, pivots, full, rhs, 1 if chi.dtype == torch.float32 else 0)
+        # one float64-residual refinement round in float32 (the plain factor in float64
+        # and with keep_dtype, where a round has no wider residual to gain from)
+        rounds = 1 if chi.dtype == torch.float32 and not keep_dtype else 0
+        sol = lu_solve_implicit(lu, pivots, full, rhs, rounds, keep_dtype)
     # the augmented system carries -mu in its last unknowns
     return sol[:n, 0], -sol[n:, 0]
 

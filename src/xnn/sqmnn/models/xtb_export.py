@@ -25,11 +25,14 @@ from .xtb import AUTOEV, BOHR, KB_AU, MAX_Z, _metal_pair_term, _origin_shift
 
 class GFNExport(TightBindingExport):
     """What the two methods share: ``node_features_energy_charges`` of one molecule (energies in eV, the
-    Mulliken charges), the interface of the exported potentials' charge-predicting cores."""
+    Mulliken charges), the interface of the exported potentials' charge-predicting cores. The tables are in the
+    dtype the model computes in at the export (float64, or float32 for a float32 model with ``pure_float32``:
+    ``single``)."""
 
     bohr: float
     autoev: float
     multipoles: bool
+    single: bool
     n_ops: int
     cutoff: float
     kt: float
@@ -49,7 +52,9 @@ class GFNExport(TightBindingExport):
 
     def __init__(self, model):
         super().__init__()
-        t = torch.float64
+        # the dtype the model computes in: float64, or float32 for a float32 model with pure_float32
+        t = model.work_dtype()
+        self.single = t == torch.float32
         device = model.table("LEV").device
         par, g = model.par, model.par.globals
         # the working precision the exported potential reads from the parameters (the tables are buffers)
@@ -60,6 +65,8 @@ class GFNExport(TightBindingExport):
         self.cutoff = float(model.cutoff)
         self.kt = KB_AU * model.electronic_temperature
         self.threshold = model.charge_convergence * model.accuracy
+        if self.single:
+            self.threshold = max(self.threshold, float(model.float32_scc_threshold))
         self.max_iter, self.mixing, self.history = int(model.max_iter), float(model.mixing), int(model.history)
         self.eeq_guess = model.guess == "eeq"
         self.self_consistent = True
@@ -112,7 +119,7 @@ class GFNExport(TightBindingExport):
                        "n_cart": torch.tensor([len(CARTESIAN[l]) for l in range(3)])})
         for name, value in tables.items():
             self.register_buffer(name, value.to(device))
-        self.eeq = copy.deepcopy(model._eeq)
+        self.eeq = copy.deepcopy(model._eeq).to(t)
 
     # what the methods define
 
@@ -290,7 +297,7 @@ class GFNExport(TightBindingExport):
         device = pos.device
         z = atomic_numbers.long()
         n = z.shape[0]
-        x = pos.to(torch.float64) / self.bohr
+        x = pos.to(torch.float32 if self.single else torch.float64) / self.bohr
         counts = self.nshell[z]
         if bool((counts == 0).any()):
             raise ValueError("the parameter set has no parameters for an element of the structure")
@@ -361,7 +368,7 @@ class GFN2Export(GFNExport):
 
     def __init__(self, model):
         super().__init__(model)
-        t = torch.float64
+        t = model.work_dtype()
         device = self.lev.device
         g = model.par.globals
         self.aesrmax, self.aesexp, self.aesshift = float(g["aesrmax"]), float(g["aesexp"]), float(g["aesshift"])
@@ -384,7 +391,7 @@ class GFN2Export(GFNExport):
                   "aes_nval": torch.tensor([GFN2_AES_RADII.get(z, (0.0, 0.0))[1] for z in range(MAX_Z + 1)], dtype=t)}
         for name, value in tables.items():
             self.register_buffer(name, value.to(device))
-        self.d4 = copy.deepcopy(model.d4)
+        self.d4 = copy.deepcopy(model.d4).to(t)
 
     def coordination(self, z: Tensor, x: Tensor) -> Tensor:
         i, j = self.pairs(z.shape[0], x.device)
@@ -509,7 +516,7 @@ class GFN1Export(GFNExport):
 
     def __init__(self, model):
         super().__init__(model)
-        t = torch.float64
+        t = model.work_dtype()
         device = self.lev.device
         par, g = model.par, model.par.globals
         self.cn_cutoff, self.kdiff = float(model.cn_cutoff), float(g["kdiff"])
@@ -538,7 +545,7 @@ class GFN1Export(GFNExport):
                   "acceptor": acceptor, "diffuse": diffuse, "pair": model._pair_table(t, torch.device("cpu"))}
         for name, value in tables.items():
             self.register_buffer(name, value.to(device))
-        self.d3 = copy.deepcopy(model.d3)
+        self.d3 = copy.deepcopy(model.d3).to(t)
 
     def coordination(self, z: Tensor, x: Tensor) -> Tensor:
         i, j = self.pairs(z.shape[0], x.device)
@@ -634,7 +641,7 @@ class GFN0Export(GFNExport):
 
     def __init__(self, model):
         super().__init__(model)
-        t = torch.float64
+        t = model.work_dtype()
         device = self.lev.device
         par, g = model.par, model.par.globals
         self.self_consistent = False
@@ -665,8 +672,8 @@ class GFN0Export(GFNExport):
                   "diffuse": diffuse, "srb": srb}
         for name, value in tables.items():
             self.register_buffer(name, value.to(device))
-        self.charge_model = copy.deepcopy(model.charge_model)
-        self.d4 = copy.deepcopy(model.d4)
+        self.charge_model = copy.deepcopy(model.charge_model).to(t)
+        self.d4 = copy.deepcopy(model.d4).to(t)
 
     def charge_cn(self, z: Tensor, x: Tensor) -> Tensor:
         """Coordination numbers of the charge model."""
@@ -680,7 +687,7 @@ class GFN0Export(GFNExport):
         """Charges, coordination numbers and electrostatic energy of the charge model, and the total charge."""
         model = self.charge_model
         cn = self.charge_cn(z, x)
-        charge = torch.tensor([total_charge], dtype=x.dtype, device=x.device)
+        charge = torch.full((1,), total_charge, dtype=x.dtype, device=x.device)
         q = model.eeq_charges(z, x, cn, charge[0], torch.zeros((3, 3), dtype=x.dtype, device=x.device), False)
         rhs = -model.eeq_chi[z] + model.eeq_kcnchi[z] * cn / torch.sqrt(cn + model.eeq_cn_reg)
         es = q @ (0.5 * model._coulomb_matrix_molecular(z, x) @ q - rhs)

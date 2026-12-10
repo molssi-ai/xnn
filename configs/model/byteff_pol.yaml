@@ -61,4 +61,5 @@ nonbonded:               # charges, effective volumes and pair parameters
   lambda_scale: 5.0      # scale of the repulsion exponents
   c6_scale: 1000.0       # storage scale of the free-atom C6 table
   activation: gelu
+pure_float32: false      # float32 models: every step in float32, energy sums included (false: float64 sums)
 # Paper values (Methods): s_rep = 1.5, s_disp = 120, Lorentz-Berthelot combination.

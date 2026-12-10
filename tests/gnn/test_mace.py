@@ -4,6 +4,7 @@ Covers exact equivariance of the symmetric contraction, model equivariance /
 force co-rotation, periodic stress, the flexible number of interaction layers
 (T = 0..N), and pair repulsion.
 """
+import copy
 import math
 
 import numpy as np
@@ -784,6 +785,31 @@ def test_from_mace_torch_fidelity(flavor):
     assert (out["forces"].detach() - f_u).abs().max() < 1e-11
 
 
+def _float32_scores_vs_upstream(model, up, up32, g, evaluate):
+    """The float32 scores of ``model`` against the upstream float32 copy ``up32`` of ``up`` on ``g``."""
+    from float32_fidelity import default_dtype, float32_scores, rounded_graphs
+
+    wide, narrow = rounded_graphs(g, float(up.r_max))
+    e64, f64 = evaluate(up, wide)
+    with default_dtype(torch.float32):  # the upstream data pipeline takes the default dtype
+        e32, f32 = evaluate(up32, narrow)
+    return float32_scores(ForceStressOutput(model)(narrow), {"energy": e32, "forces": f32},
+                          {"energy": e64, "forces": f64})
+
+
+@pytest.mark.parametrize("flavor", ["mp0", "off23", "0b", "0b2", "soft"])
+def test_from_mace_torch_fidelity_float32(flavor):
+    """Every foundation-generation flavor converts in float32 to float32 round-off of the upstream in float32."""
+    pytest.importorskip("mace")
+    pytest.importorskip("ase")
+    from xnn.gnn.models.mace_foundation import from_mace_torch
+
+    up = _upstream_scale_shift_mace(flavor)
+    scores = _float32_scores_vs_upstream(from_mace_torch(up, dtype=torch.float32), up,
+                                         copy.deepcopy(up).float(), _graph(cutoff=4.0), _upstream_eval)
+    assert max(scores.values()) <= 1.0, scores
+
+
 def test_from_mace_torch_multihead_slicing():
     """Multi-head checkpoints slice to each head exactly; head is required."""
     pytest.importorskip("mace")
@@ -807,8 +833,6 @@ def test_from_mace_torch_multihead_slicing():
 @pytest.mark.parametrize("as_buffer", [False, True])
 def test_interaction_transplant_reads_the_neighbor_count_as_number_or_buffer(as_buffer):
     """An upstream interaction block loads whether its avg_num_neighbors is a number or a buffer."""
-    import copy
-
     from xnn.gnn.models.mace_foundation import _load_interaction
 
     model = _build(T=1)
@@ -866,6 +890,25 @@ def test_from_foundation_cached_checkpoint():
     out = ForceStressOutput(model)(g)
     assert abs(float(out["energy"]) - e_u) < 1e-9
     assert (out["forces"].detach() - f_u).abs().max() < 1e-9
+
+
+def test_from_foundation_cached_checkpoint_float32():
+    """A real foundation checkpoint converts in float32 to float32 round-off of the upstream in float32."""
+    pytest.importorskip("mace")
+    pytest.importorskip("ase")
+    from pathlib import Path
+
+    from xnn.gnn.models.mace import MACE
+    from xnn.gnn.models.mace_foundation import load_foundation
+
+    cached = Path.home() / ".cache" / "mace" / "MACEOFF23_smallmodel"
+    if not cached.is_file():
+        pytest.skip("no cached MACE-OFF23 small checkpoint")
+    up = load_foundation(cached).double()
+    model = MACE.from_foundation(cached, dtype=torch.float32)
+    scores = _float32_scores_vs_upstream(model, up, load_foundation(cached).float(),
+                                         _graph(cutoff=float(up.r_max)), _upstream_eval_off)
+    assert max(scores.values()) <= 1.0, scores
 
 
 def _upstream_eval_off(up, g):

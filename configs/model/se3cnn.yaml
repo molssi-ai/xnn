@@ -11,6 +11,7 @@ n_interactions: 3       # gated blocks
 extra:
   species: [1, 6, 8]
   grid_size: 17
+  pure_float32: false # float32 models: every step in float32, energy sums included (false: float64 sums)
   # fields: [[8, 4, 2], [16, 8, 4], [32]]     # explicit multiplicities per block
   # strides: [1, 2, 1]
   # kernel_size: 5

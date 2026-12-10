@@ -28,12 +28,13 @@ import torch
 from torch import Tensor, nn
 
 from xnn.common.models import d3
+from xnn.common.models.constants import ExactFloat64Constants, register_constant
 
 #: hartree -> kcal/mol (bytedance/bamboo ``utils/constant.py``).
 HARTREE_KCAL_MOL = 627.5094740631
 
 
-class D3CSODispersion(nn.Module):
+class D3CSODispersion(ExactFloat64Constants, nn.Module):
     """Grimme D3(CSO) dispersion energy on a neighbour graph.
 
     Parameters
@@ -59,6 +60,8 @@ class D3CSODispersion(nn.Module):
         The damping parameters above.
     """
 
+    __jit_ignored_attributes__ = ["_exact_constants"]
+
     def __init__(self, s6: float = 1.0, a1: float = 0.86, rc_bohr: float = 7.75,
                  disp_cutoff: Optional[float] = 10.0, references: str = "2010"):
         super().__init__()
@@ -69,12 +72,10 @@ class D3CSODispersion(nn.Module):
         # unit constants as attributes: a TorchScript export reads no module globals
         self.autoang = float(d3.d3_autoang)
         self.hartree_kcal_mol = HARTREE_KCAL_MOL
-        dt = torch.get_default_dtype()
         # device-resident copies of the standard D3 reference tables
-        self.register_buffer("_c6ab", d3.legacy_c6_table(str(references)).to(dt),
-                             persistent=False)
-        self.register_buffer("_rcov", d3.d3_rcov.to(dt), persistent=False)
-        self.register_buffer("_r2r4", d3.d3_r2r4.to(dt), persistent=False)
+        register_constant(self, "_c6ab", d3.legacy_c6_table(str(references)), persistent=False)
+        register_constant(self, "_rcov", d3.d3_rcov, persistent=False)
+        register_constant(self, "_r2r4", d3.d3_r2r4, persistent=False)
 
     def forward(self, atomic_numbers: Tensor, edge_vec: Tensor,
                 edge_index: Tensor, n_atoms: int) -> Tensor:

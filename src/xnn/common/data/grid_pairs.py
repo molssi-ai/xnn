@@ -19,6 +19,8 @@ import triton.language as tl
 from torch import Tensor
 
 GRID_BLOCK, GRID_WARPS = 64, 2
+# the blocks of partners of one program of the search without a grid
+SMALL_CELL_GROUP = 4
 
 
 @triton.jit
@@ -75,60 +77,76 @@ def _grid_pairs(pos_ptr, box_ptr, cell_ptr, atoms_ptr, start_ptr, count_ptr, off
 
 
 @triton.jit
+def _small_cell_image(i, k, m, dx, dy, dz, ix, iy, iz, ax, ay, az, lx, ly, lz, cut2, base, count, cap, i_ptr, k_ptr,
+                      shift_ptr, bx: tl.constexpr, by: tl.constexpr, bz: tl.constexpr, WRITE: tl.constexpr,
+                      BLOCK: tl.constexpr):
+    """One image of the block ``k`` of :func:`_small_cell_pairs` (``bx, by, bz``: whether it lies on the far side
+    of each axis): its pairs within the cutoff, written after the ``count`` found before; the new count."""
+    ex = dx + ax * lx * bx
+    ey = dy + ay * ly * by
+    ez = dz + az * lz * bz
+    hit = m & (ex * ex + ey * ey + ez * ez <= cut2)
+    if WRITE:
+        at = base + count + tl.cumsum(hit.to(tl.int32), 0) - 1
+        put = hit & (at < cap)
+        tl.store(i_ptr + at, tl.zeros([BLOCK], dtype=tl.int64) + i, mask=put)
+        tl.store(k_ptr + at, k.to(tl.int64), mask=put)
+        tl.store(shift_ptr + 3 * at + 0, ax * bx - ix, mask=put)
+        tl.store(shift_ptr + 3 * at + 1, ay * by - iy, mask=put)
+        tl.store(shift_ptr + 3 * at + 2, az * bz - iz, mask=put)
+    return count + tl.sum(hit.to(tl.int32), 0)
+
+
+@triton.jit
 def _small_cell_pairs(pos_ptr, box_ptr, count_ptr, offset_ptr, i_ptr, k_ptr, shift_ptr, N, cap,
-                      WRITE: tl.constexpr, BLOCK: tl.constexpr):
+                      WRITE: tl.constexpr, BLOCK: tl.constexpr, GROUP: tl.constexpr):
     """:func:`_grid_pairs` for a cell with every edge over the cutoff and no room for a grid: atom ``i`` against
-    every atom of higher index, in the minimum image and, on each axis, the image on the far side (any other
-    image lies a whole edge away)."""
+    ``GROUP`` blocks of the atoms of higher index (program ``(i, b)``: blocks ``b GROUP`` on after ``i``, so every
+    program has about the same work), in the minimum image and, on each axis, the image on the far side (any
+    other image lies a whole edge away), which can lie within the cutoff only when an edge is at most twice the
+    cutoff. Each program counts and writes at its own slot ``i B + b`` of the prefix sum, so the pairs come out
+    sorted by ``i`` and, within ``i``, by block."""
     i = tl.program_id(0)
+    b = tl.program_id(1)
+    slot = i * tl.num_programs(1) + b
     lx = tl.load(box_ptr + 0)
     ly = tl.load(box_ptr + 1)
     lz = tl.load(box_ptr + 2)
     cut2 = tl.load(box_ptr + 3)
+    short = tl.minimum(tl.minimum(lx, ly), lz)
+    far = short * short <= 4.0 * cut2
     px = tl.load(pos_ptr + 3 * i + 0)
     py = tl.load(pos_ptr + 3 * i + 1)
     pz = tl.load(pos_ptr + 3 * i + 2)
-    offs = tl.arange(0, BLOCK)
-    base = tl.load(offset_ptr + i)
+    base = tl.load(offset_ptr + slot) if WRITE else 0
     count = tl.sum(tl.zeros([BLOCK], dtype=tl.int32), 0)
-    # a while loop: its bound depends on the program (Triton's interpreter runs no such range)
-    k0 = i + 1
-    while k0 < N:
-        k = k0 + offs
-        m = k < N
-        dx = tl.load(pos_ptr + 3 * k + 0, mask=m, other=0.0) - px
-        dy = tl.load(pos_ptr + 3 * k + 1, mask=m, other=0.0) - py
-        dz = tl.load(pos_ptr + 3 * k + 2, mask=m, other=0.0) - pz
-        ix = tl.floor(dx / lx + 0.5)
-        iy = tl.floor(dy / ly + 0.5)
-        iz = tl.floor(dz / lz + 0.5)
-        dx = dx - ix * lx
-        dy = dy - iy * ly
-        dz = dz - iz * lz
-        # the lattice step to the image on the far side of each axis
-        ax = tl.where(dx > 0, -1.0, 1.0)
-        ay = tl.where(dy > 0, -1.0, 1.0)
-        az = tl.where(dz > 0, -1.0, 1.0)
-        for c in tl.static_range(8):
-            bx = (c // 4) % 2
-            by = (c // 2) % 2
-            bz = c % 2
-            ex = dx + ax * lx * bx
-            ey = dy + ay * ly * by
-            ez = dz + az * lz * bz
-            hit = m & (ex * ex + ey * ey + ez * ez <= cut2)
-            if WRITE:
-                at = base + count + tl.cumsum(hit.to(tl.int32), 0) - 1
-                put = hit & (at < cap)
-                tl.store(i_ptr + at, tl.zeros([BLOCK], dtype=tl.int64) + i, mask=put)
-                tl.store(k_ptr + at, k.to(tl.int64), mask=put)
-                tl.store(shift_ptr + 3 * at + 0, ax * bx - ix, mask=put)
-                tl.store(shift_ptr + 3 * at + 1, ay * by - iy, mask=put)
-                tl.store(shift_ptr + 3 * at + 2, az * bz - iz, mask=put)
-            count += tl.sum(hit.to(tl.int32), 0)
-        k0 += BLOCK
+    for g in tl.static_range(GROUP):
+        k0 = i + 1 + (b * GROUP + g) * BLOCK
+        if k0 < N:
+            k = k0 + tl.arange(0, BLOCK)
+            m = k < N
+            dx = tl.load(pos_ptr + 3 * k + 0, mask=m, other=0.0) - px
+            dy = tl.load(pos_ptr + 3 * k + 1, mask=m, other=0.0) - py
+            dz = tl.load(pos_ptr + 3 * k + 2, mask=m, other=0.0) - pz
+            ix = tl.floor(dx / lx + 0.5)
+            iy = tl.floor(dy / ly + 0.5)
+            iz = tl.floor(dz / lz + 0.5)
+            dx = dx - ix * lx
+            dy = dy - iy * ly
+            dz = dz - iz * lz
+            # the lattice step to the image on the far side of each axis
+            ax = tl.where(dx > 0, -1.0, 1.0)
+            ay = tl.where(dy > 0, -1.0, 1.0)
+            az = tl.where(dz > 0, -1.0, 1.0)
+            count = _small_cell_image(i, k, m, dx, dy, dz, ix, iy, iz, ax, ay, az, lx, ly, lz, cut2, base, count, cap,
+                                      i_ptr, k_ptr, shift_ptr, 0, 0, 0, WRITE, BLOCK)
+            if far:
+                for c in tl.static_range(1, 8):
+                    count = _small_cell_image(i, k, m, dx, dy, dz, ix, iy, iz, ax, ay, az, lx, ly, lz, cut2, base,
+                                              count, cap, i_ptr, k_ptr, shift_ptr, (c // 4) % 2, (c // 2) % 2, c % 2,
+                                              WRITE, BLOCK)
     if not WRITE:
-        tl.store(count_ptr + i, count)
+        tl.store(count_ptr + slot, count)
 
 
 @triton.jit
@@ -452,10 +470,14 @@ def grid_pairs(pos: Tensor, cutoff: float, lengths: Tensor, shape: tuple, capaci
     box = torch.cat([lengths, torch.full((1,), float(cutoff) ** 2, dtype=pos.dtype, device=device)])
     counts = torch.empty(N, dtype=torch.int32, device=device)
     if shape is None:
+        # one program per atom and group of blocks of the atoms after it
+        groups = max(1, triton.cdiv(triton.cdiv(N - 1, GRID_BLOCK), SMALL_CELL_GROUP))
+        counts = torch.empty(N * groups, dtype=torch.int32, device=device)
         args, sizes, block = (pos, box), (N,), GRID_BLOCK
-        run = lambda *a, **k: _small_cell_pairs[(N,)](*a, **k)  # noqa: E731
+        run = lambda *a, **k: _small_cell_pairs[(N, groups)](*a, GROUP=SMALL_CELL_GROUP, **k)  # noqa: E731
         return _two_passes(run, args, sizes, block, counts, N, capacity, index_dtype, shift_dtype)
-    dims = torch.tensor(shape, device=device)
+    # the cells per axis filled in on the device (a copy from the host cannot be recorded in a CUDA graph)
+    dims = torch.stack([torch.full((), n, dtype=torch.int64, device=device) for n in shape])
     frac = pos / lengths
     cell = ((frac - torch.floor(frac)) * dims).to(torch.int64).clamp_max(dims - 1)
     flat = (cell[:, 0] * shape[1] + cell[:, 1]) * shape[2] + cell[:, 2]
@@ -477,12 +499,12 @@ def grid_pairs(pos: Tensor, cutoff: float, lengths: Tensor, shape: tuple, capaci
 
 def _two_passes(run, args: tuple, sizes: tuple, block: int, counts: Tensor, N: int, capacity: Optional[int],
                 index_dtype: torch.dtype, shift_dtype: torch.dtype) -> tuple:
-    """The two passes of a search kernel ``run`` (the counts per atom, then the pairs at their offsets) and the
-    outputs of :func:`grid_pairs`."""
+    """The two passes of a search kernel ``run`` (the counts per atom, or per atom and block, in ``counts``, then
+    the pairs at their offsets) and the outputs of :func:`grid_pairs`."""
     device = counts.device
     if N:
         run(*args, counts, counts, counts, counts, counts, *sizes, 0, WRITE=False, BLOCK=block, num_warps=GRID_WARPS)
-    offset = torch.zeros(N + 1, dtype=torch.int64, device=device)
+    offset = torch.zeros(counts.shape[0] + 1, dtype=torch.int64, device=device)
     offset[1:] = torch.cumsum(counts, 0)
     M = int(offset[-1]) if capacity is None else int(capacity)
     i = torch.zeros(M, dtype=index_dtype, device=device)

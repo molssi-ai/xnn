@@ -24,6 +24,7 @@ from xnn.common.data import structure_to_graph
 from xnn.hybnn.models.pm6ml import ATOM_TYPES, KJ_MOL_TO_EV, PM6ML, correction_from_checkpoint
 from xnn.sqmnn.common.constants import EV_TO_KCAL
 from xnn.sqmnn.models import PM6
+from xnn.sqmnn.models.nddo import TIGHT_TOL_DENSITY, TIGHT_TOL_ENERGY
 
 #: Molecules covering every element of the published correction, positions in Angstrom.
 STRUCTURES = {
@@ -98,8 +99,8 @@ def mopac_ml(executable, z, pos, charge, multiplicity, nomm=False):
 def compare_mopac_ml(executable, checkpoint, nomm=False):
     """Per molecule: MOPAC-ML's heat of formation and xnn's largest differences in it (kcal/mol) and in the
     gradients (kcal/mol/Angstrom). ``nomm`` leaves out MOPAC's peptide term (xnn: ``corrections=False``)."""
-    model = PM6ML(correction_from_checkpoint(checkpoint), PM6(reuse_density=False, corrections=not nomm),
-                  correction_scale=KJ_MOL_TO_EV).float().eval()
+    pm6 = PM6(reuse_density=False, corrections=not nomm, tol_density=TIGHT_TOL_DENSITY, tol_energy=TIGHT_TOL_ENERGY)
+    model = PM6ML(correction_from_checkpoint(checkpoint), pm6, correction_scale=KJ_MOL_TO_EV).float().eval()
     rows = {}
     for name, (z, pos, charge, multiplicity) in MOLECULES.items():
         pos = displaced(pos)

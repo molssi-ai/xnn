@@ -10,6 +10,7 @@ n_interactions: 3       # convolution blocks
 extra:
   species: [1, 6, 8]
   grid_size: 17
+  pure_float32: false # float32 models: every step in float32, energy sums included (false: float64 sums)
   # channels: [30, 60, 32]
   # strides: [1, 2, 1]
   # kernel_size: 5

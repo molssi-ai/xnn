@@ -76,7 +76,12 @@ class Conv3dBlock(nn.Module, FastPathModule):
     def forward(self, x: Tensor) -> Tensor:
         """Apply the block to ``(B, C_in, X, Y, Z)`` fields."""
         fast = self.fast_active and not torch.jit.is_scripting()
-        x = self._conv_fast(x) if fast else self.conv(x)
+        if fast:
+            x = self._conv_fast(x)
+        elif not torch.jit.is_scripting() and self._float32_reference(x):
+            x = self._conv_fast(x, searched=False)
+        else:
+            x = self.conv(x)
         if self.smooth_stride:
             x = low_pass_filter(x, self.stride, self.stride)
         if self.norm is not None:
@@ -86,11 +91,16 @@ class Conv3dBlock(nn.Module, FastPathModule):
         return x
 
     @torch.jit.unused
-    def _conv_fast(self, x: Tensor) -> Tensor:
+    def _float32_reference(self, x: Tensor) -> bool:
+        from xnn.cnn.fast import float32_reference
+        return float32_reference(x)
+
+    @torch.jit.unused
+    def _conv_fast(self, x: Tensor, searched: bool = True) -> Tensor:
         from xnn.cnn.fast import conv3d
         c = self.conv
         return conv3d(x, c.weight, c.bias, stride=c.stride[0], padding=c.padding[0], dilation=c.dilation[0],
-                      groups=c.groups)
+                      groups=c.groups, searched=searched)
 
 
 @register_model("cnn3d")

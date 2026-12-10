@@ -50,8 +50,9 @@ from xnn.common.models.dispersion import HARTREE
 from xnn.common.models.fast import resolve_use_fast
 
 from . import gfnfflib as lib
-from .gfnff_periodic import _plain_pages
+from .gfnff_periodic import _plain_pages, scale_weights
 
+_NUMPY = {torch.float64: np.float64, torch.float32: np.float32, torch.long: np.int64, torch.bool: np.bool_}
 #: Energy terms in the order of the model's ``e_<term>`` outputs.
 TERMS = ("bond", "angle", "torsion", "repulsion", "batm", "dispersion", "hb", "xb", "electrostat")
 #: Pair distance (Bohr) beyond which the reference program drops dispersion pairs.
@@ -156,6 +157,12 @@ class _FusedPeriodicGradient(torch.autograd.Function):
         w = torch.zeros_like(cell) if w is None else w
         hp, hc = ctx.plan.hvp(positions, cell, u, w)
         return hp.to(positions.dtype), hc.to(cell.dtype), None, None, None
+
+
+def _wide(model) -> torch.dtype:
+    """The precision of the fused kernels and of the direct outputs of ``model``: float64, or that of a model with
+    ``pure_float32``."""
+    return model.rcov.dtype if model.pure_float32 else torch.float64
 
 
 def _tangents(plan) -> bool:
@@ -289,7 +296,7 @@ class GFNFF(InteratomicPotential):
             return None
         if positions.device.type not in ("cpu", "cuda"):
             return None
-        if self._plan and self._plan.device != positions.device:
+        if self._plan and (self._plan.device != positions.device or self._plan.dtype != _wide(self)):
             self._plan = None
         if self._plan is None:
             from xnn.common.cpu_kernels import Unsupported
@@ -347,12 +354,18 @@ class GFNFF(InteratomicPotential):
         return torch.stack([terms[k].detach() for k in TERMS]), grad
 
     def _set(self, name: str, value, dtype=torch.float64, width: int = 0) -> Tensor:
-        t = torch.as_tensor(np.asarray(value), dtype=dtype) if not torch.is_tensor(value) else value.to(dtype)
-        t = t.reshape(-1, width) if width else t
         ref = getattr(self, "rcov", None)
-        if ref is not None:
+        if ref is not None and dtype.is_floating_point:
             # buffers regenerated after a cast or a move follow the model
-            t = t.to(device=ref.device, dtype=ref.dtype if t.is_floating_point() else t.dtype)
+            dtype = ref.dtype
+        if torch.is_tensor(value):
+            t = value.to(dtype)
+        else:
+            # cast on the host: an empty list is a float64 array
+            t = torch.as_tensor(np.asarray(value).astype(_NUMPY[dtype]))
+        t = t.reshape(-1, width) if width else t
+        if ref is not None:
+            t = t.to(ref.device)
         self.register_buffer(name, t, persistent=False)
         return t
 
@@ -500,7 +513,7 @@ class GFNFF(InteratomicPotential):
         if self.fixed_lists:
             return
         # numpy is cheaper than torch for this one reduction
-        x = positions.detach().cpu().double().numpy()
+        x = np.asarray(positions.detach().cpu().numpy(), dtype=float)
         d = x - self._ref
         if 4.0 * float((d * d).sum(1).max()) <= self.skin ** 2:
             return
@@ -730,7 +743,7 @@ class GFNFF(InteratomicPotential):
         ck = (rik ** 2 + rjk ** 2 - rij ** 2) / (2 * rik * rjk)
         out["batm"] = (self.m_c * (3.0 * ci * cj * ck + 1.0) / (rij * rik * rjk) ** 3).sum()
         g = torch.exp(-4.0 * (logcn[:, None] - self.d_ref) ** 2)
-        g = torch.where(self.d_valid, g, torch.zeros_like(g))
+        g = scale_weights(torch.where(self.d_valid, g, torch.zeros_like(g)))
         alpha = torch.einsum("nr,krn->nk", g / g.sum(1, keepdim=True), self.d_alpha)
         c6 = (3.0 / math.pi) * (alpha * self.d_w) @ alpha.T
         i, j = torch.nonzero(torch.triu(dist < DISPERSION_CUT, 1), as_tuple=True)

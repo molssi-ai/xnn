@@ -426,7 +426,9 @@ class OMx(ColdStartSCF, InteratomicPotential):
     max_iter : int, optional
         Largest number of SCF iterations, 300.
     tol_density, tol_energy : float, optional
-        SCF convergence on the density (RMS change) and the energy (eV), 1e-9 and 1e-10.
+        SCF convergence on the density (RMS change) and the energy (eV), 1e-9 and 1e-10. A float32 model with
+        ``pure_float32`` iterates in float32 with the thresholds raised to its round-off (see
+        :class:`~.nddo.NDDO`).
     scf_starts : sequence of (float, int), optional
         SCF runs of a cold start as (initial Fermi temperature in eV, annealing iterations); per structure the
         lowest solution is kept (see :class:`~.nddo.NDDO`).
@@ -435,6 +437,9 @@ class OMx(ColdStartSCF, InteratomicPotential):
         did not converge or is an open shell; 6.5.
     search_starts : int, optional
         Further SCF runs from perturbed initial densities, 0.
+    scf_stability : bool, optional
+        Follow the solution of each start of a cold start out of saddle points of the energy (see
+        :class:`~xnn.sqmnn.models.nddo.NDDO`), ``False``.
     dispersion : bool or dict, optional
         The D3(BJ) and three-body dispersion term: ``True`` for the method's own parameters (the default of
         ODM2 and ODM3), ``False`` for none (the default of OM2 and OM3), or a dict of ``s6, s8, a1, a2, s9``.
@@ -453,7 +458,7 @@ class OMx(ColdStartSCF, InteratomicPotential):
                  max_iter: int = 300, tol_density: float = 1e-9, tol_energy: float = 1e-10,
                  scf_starts: Sequence = ((0.0, 0), (1.0, 80), (2.0, 25)), restart_gap: float = 6.5,
                  search_starts: int = 0, dispersion: Union[bool, Dict[str, float], None] = None,
-                 use_fast="auto"):
+                 use_fast="auto", scf_stability: bool = False):
         super().__init__()
         self.cutoff = 0.1                      # all atom pairs are formed inside the model
         self.unrestricted = bool(unrestricted)
@@ -464,11 +469,14 @@ class OMx(ColdStartSCF, InteratomicPotential):
         self.scf_starts = tuple((float(kt), int(n)) for kt, n in scf_starts)
         self.restart_gap = float(restart_gap)
         self.search_starts = int(search_starts)
+        self.scf_stability = bool(scf_stability)
         self.last_scf = None
         self.supported = tables.ELEMENTS
         self._scf_graphs = SCFGraphCache(capacity=16)
         self._plans: Dict[tuple, _Plan] = {}
         self._element_sets: Dict[tuple, Tuple[Dict[str, Tensor], Dict[str, object]]] = {}
+        # the dtype of the kept plans, graphs and element quantities (dropped when ``pure_float32`` is switched)
+        self._state_dtype = torch.float64
         self.set_use_fast(use_fast)
 
         table = torch.zeros(len(ALL_KEYS), _MAX_Z + 1, dtype=torch.float64)
@@ -505,23 +513,30 @@ class OMx(ColdStartSCF, InteratomicPotential):
             unknown = set(given) - {"s6", "s8", "a1", "a2", "s9"}
             if unknown:
                 raise ValueError(f"unknown dispersion parameters {sorted(unknown)}")
-            # the pair, triple and coordination-number cutoffs of the original D3 program
-            self.d3 = DFTD3(damping="bj", s6=float(given.get("s6", 1.0)), s8=float(given["s8"]),
-                            a1=float(given["a1"]), a2=float(given["a2"]), s9=float(given.get("s9", 1.0)),
-                            references="2010", cutoff_pair=math.sqrt(9000.0) * BOHR, cutoff_triple=40.0 * BOHR,
-                            cutoff_cn=40.0 * BOHR)
+            # the pair, triple and coordination-number cutoffs of the original D3 program, with the
+            # tables in float64 whatever the default dtype, as the rest of the model computes
+            previous = torch.get_default_dtype()
+            torch.set_default_dtype(torch.float64)
+            try:
+                self.d3 = DFTD3(damping="bj", s6=float(given.get("s6", 1.0)), s8=float(given["s8"]),
+                                a1=float(given["a1"]), a2=float(given["a2"]), s9=float(given.get("s9", 1.0)),
+                                references="2010", cutoff_pair=math.sqrt(9000.0) * BOHR,
+                                cutoff_triple=40.0 * BOHR, cutoff_cn=40.0 * BOHR)
+            finally:
+                torch.set_default_dtype(previous)
 
     @classmethod
     def from_config(cls, cfg) -> "OMx":
         """Build from a :class:`~xnn.common.config.schema.ModelConfig`.
 
         Options in ``cfg.extra``: ``trainable``, ``unrestricted``, ``response``, ``max_iter``, ``tol_density``,
-        ``tol_energy``, ``scf_starts``, ``restart_gap``, ``search_starts``, ``dispersion``, ``use_fast``.
+        ``tol_energy``, ``scf_starts``, ``restart_gap``, ``search_starts``, ``scf_stability``, ``dispersion``,
+        ``use_fast``.
         """
         from xnn.common.config.options import model_options
         extra = model_options(cfg)
         keys = ("trainable", "unrestricted", "response", "max_iter", "tol_density", "tol_energy", "scf_starts",
-                "restart_gap", "search_starts", "dispersion", "use_fast")
+                "restart_gap", "search_starts", "scf_stability", "dispersion", "use_fast")
         return cls(**{key: extra[key] for key in keys if key in extra})
 
     def element_parameter(self, name: str) -> Tensor:
@@ -541,22 +556,24 @@ class OMx(ColdStartSCF, InteratomicPotential):
         device = self.element_table.device
         idx = torch.as_tensor(list(uz), device=device)
         q: Dict[str, Tensor] = {}
-        # in float64 whatever the dtype of the tables (the model computes in float64)
-        q["prim"], q["cs"], q["cp"] = (self.basis_table[j].index_select(0, idx).double() for j in range(3))
-        q["core_prim"] = torch.tensor(STO_NG[(1, 0, 3)][0], dtype=torch.float64, device=device)
-        q["core_coef"] = torch.tensor(STO_NG[(1, 0, 3)][1], dtype=torch.float64, device=device)
-        q["tore"] = torch.tensor([tables.CORE_CHARGE[v] for v in uz], dtype=torch.float64, device=device)
+        # in the dtype the model computes in, whatever that of the tables
+        dtype = self.work_dtype()
+        q["prim"], q["cs"], q["cp"] = (self.basis_table[j].index_select(0, idx).to(dtype) for j in range(3))
+        q["core_prim"] = torch.tensor(STO_NG[(1, 0, 3)][0], dtype=dtype, device=device)
+        q["core_coef"] = torch.tensor(STO_NG[(1, 0, 3)][1], dtype=dtype, device=device)
+        q["tore"] = torch.tensor([tables.CORE_CHARGE[v] for v in uz], dtype=dtype, device=device)
         q["is_h"] = idx == 1
         q["n_orb"] = torch.where(q["is_h"], 1, 4)
-        ios = torch.tensor([float(el.OCC_S[v]) for v in uz], dtype=torch.float64, device=device)
-        iop = torch.tensor([float(el.OCC_P[v]) for v in uz], dtype=torch.float64, device=device)
+        ios = torch.tensor([float(el.OCC_S[v]) for v in uz], dtype=dtype, device=device)
+        iop = torch.tensor([float(el.OCC_P[v]) for v in uz], dtype=dtype, device=device)
         return idx, q, (ios, iop)
 
     def _parameter_values(self, idx: Tensor, base: Dict[str, Tensor], occupations: Tuple[Tensor, Tensor],
                           names: Sequence[str]) -> Dict[str, Tensor]:
         """``base`` with the values of the parameters ``names`` at the elements ``idx`` (atomic units) and the
         energies of the isolated atoms."""
-        q = {name: self.element_parameter(name).index_select(0, idx).double()
+        dtype = self.work_dtype()
+        q = {name: self.element_parameter(name).index_select(0, idx).to(dtype)
              * (1.0 / HARTREE if name in _ENERGIES else 1.0) for name in names}
         q = {**base, **q} if len(names) < len(ALL_KEYS) else {**q, **base}
         # energy of the isolated atom (hartree): the one-center terms of its ground configuration
@@ -575,7 +592,7 @@ class OMx(ColdStartSCF, InteratomicPotential):
         moving = {id(self.params[name]) for name in trained}
         state = tuple((t.data_ptr(), t._version) for t in (*self.parameters(), *self.buffers())
                       if id(t) not in moving)
-        key = (tuple(uz), tuple(trained), state)
+        key = (tuple(uz), tuple(trained), state, self.work_dtype())
         entry = self._element_sets.get(key)
         if entry is None:
             if len(self._element_sets) >= 16:
@@ -706,7 +723,13 @@ class OMx(ColdStartSCF, InteratomicPotential):
 
     def forward(self, data: AtomicGraph) -> Dict[str, Tensor]:
         """Total energies, charges, dipoles and orbital energies of a batch of molecules."""
-        dtype = torch.float64
+        dtype = self.work_dtype()
+        if dtype != self._state_dtype:
+            # the plans, graphs and element quantities kept in the other dtype
+            self._scf_graphs.clear()
+            self._plans.clear()
+            self._element_sets.clear()
+            self._state_dtype = dtype
         pos = data.pos.to(dtype)
         z = data.atomic_numbers.long()
         batch = data.batch
@@ -737,7 +760,8 @@ class OMx(ColdStartSCF, InteratomicPotential):
             if omx_host.fits(pos, int(pa.shape[0]), need_grad):
                 # small molecules without gradients: the same build in NumPy, the pairs in their groups (NumPy
                 # pays for the padded arithmetic, not for more operations), or in C++ where the kernels are on
-                build = omx_cpp.pair_matrices if omx_cpp.available() else omx_host.pair_matrices
+                build = (omx_cpp.pair_matrices if self._kernels() and omx_cpp.available()
+                         else omx_host.pair_matrices)
                 H, W1, W2, e_core_pair = build(_terms(q, kept), layout, pos / BOHR, ea, has, valid, k, second, 0)
             else:
                 H, W1, W2, e_core_pair = omx_matrices(q, layout, pos / BOHR, ea, has, valid, k, second)
@@ -786,7 +810,7 @@ class OMx(ColdStartSCF, InteratomicPotential):
 
         def outputs(H, W1, W2, P, e_core_pair, homo_vec, homo_spin, d_sp, tore, mass, charge, pos):
             res = energy_outputs(layout, H, W1, W2, P, uhf, e_core_pair, pa, pb, batch, n_struct, zeros, zeros,
-                                 zeros, None, homo_vec, homo_spin)
+                                 zeros, None, homo_vec, homo_spin, self._kernels())
             charges, dipole = charges_and_dipole(layout, P, uhf, tore, k, *factors, d_sp, zeros, n_orb, mass, batch,
                                                  n_struct, charge, pos)
             return (res["node_energy"], res["total_energy"], res["electronic_energy"], res["core_core_energy"],

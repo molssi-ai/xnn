@@ -13,6 +13,7 @@ hbond: true               # include the explicit 12-10 hydrogen-bond term (eq 38
 hbond_cutoff: null        # donor-acceptor cutoff of the hydrogen-bond term (default: the nonbonded cutoff)
 hbond_angle: 90.0         # donor-hydrogen-acceptor angle cutoff in degrees (the paper's restriction)
 trainable: []             # generator groups to refit, e.g. [radius, vdw_d0, torsion_v, charge]; "all" for every group
+pure_float32: false       # float32 models: every step in float32, energy sums included (false: float64 sums)
 # DREIDING generates every valence term from per-atom generators by hybridization rules
 # (Mayo, Olafson & Goddard, J. Phys. Chem. 94, 8897, 1990), so what is trainable are the
 # generators themselves: radius, theta0, bond_k, bond_d, angle_k, torsion_v, oop_k,

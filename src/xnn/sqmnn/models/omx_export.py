@@ -24,7 +24,8 @@ from .scf import pack_one_center, pack_pairs, scf_with_starts
 
 class OMxExport(nn.Module):
     """The TorchScript core of an OMx model: ``node_features_energy_charges`` of one molecule (energies in eV,
-    the Mulliken charges), the interface of the exported potentials' charge-predicting cores."""
+    the Mulliken charges), the interface of the exported potentials' charge-predicting cores. Its tables are in
+    the dtype the model computes in (float64, or float32 for a float32 model with ``pure_float32``)."""
 
     second_order: bool
     one_group: int
@@ -35,10 +36,11 @@ class OMxExport(nn.Module):
     tol_energy: float
     restart_gap: float
     search: int
+    stability: bool
 
     def __init__(self, model):
         super().__init__()
-        dtype = torch.float64
+        dtype = model.work_dtype()
         device = model.element_table.device
         # the working precision the exported potential reads from the parameters (the tables are attributes)
         self.precision = nn.Parameter(torch.zeros(0, dtype=dtype, device=device), requires_grad=False)
@@ -70,6 +72,7 @@ class OMxExport(nn.Module):
         self.starts: List[Tuple[float, int]] = [(float(kt), int(n)) for kt, n in model.scf_starts]
         self.restart_gap = float(model.restart_gap)
         self.search = int(model.search_starts)
+        self.stability = bool(model.scf_stability)
         d3 = model.d3
         if d3 is not None:
             # the scriptable paths of the dispersion term, as the exported dispersion heads pin them
@@ -109,7 +112,8 @@ class OMxExport(nn.Module):
         with torch.no_grad():
             result = scf_with_starts(layout, H.detach(), pack_one_center(W1.detach()), pack_pairs(layout, W2.detach()),
                                      n_alpha, n_beta, uhf, guess, self.max_iter, self.tol_density, self.tol_energy,
-                                     self.starts, self.restart_gap, rotate, min_basis, self.search)
+                                     self.starts, self.restart_gap, rotate, min_basis, self.search, None, False,
+                                     self.stability)
         zeros = torch.zeros(n, dtype=dtype, device=device)
         out = energy_outputs(layout, H, W1, W2, result.densities, uhf, e_core_pair, pa, pb, batch, 1, zeros, zeros,
                              zeros)

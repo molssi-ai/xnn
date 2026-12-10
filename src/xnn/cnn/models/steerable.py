@@ -378,8 +378,21 @@ class SteerableConv3d(nn.Module, FastPathModule):
         """Convolve ``(B, in_channels, X, Y, Z)`` fields into ``(B, out_channels, X', Y', Z')``."""
         if self.fast_active and not torch.jit.is_scripting():
             return self._forward_fast(x)
+        if not torch.jit.is_scripting() and self._float32_reference(x):
+            return self._forward_float32(x)
         return F.conv3d(x, self.kernel(), stride=self.stride, padding=self.padding,
                         dilation=self.dilation)
+
+    @torch.jit.unused
+    def _float32_reference(self, x: Tensor) -> bool:
+        from xnn.cnn.fast import float32_reference
+        return float32_reference(x)
+
+    @torch.jit.unused
+    def _forward_float32(self, x: Tensor) -> Tensor:
+        from xnn.cnn.fast import conv3d
+        return conv3d(x, self.kernel(), stride=self.stride, padding=self.padding, dilation=self.dilation,
+                      searched=False)
 
     @torch.jit.unused
     def _forward_fast(self, x: Tensor) -> Tensor:

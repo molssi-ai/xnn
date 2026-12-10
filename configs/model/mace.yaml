@@ -45,6 +45,7 @@ shift: 0.0            # atomic_inter_shift (the upstream ScaleShiftMACE conventi
 foundation: null      # e.g. mace-mp-0-medium, mace-off23-small, a URL, or a .model path
 head: null            # head to keep for multi-head checkpoints (e.g. mace-mh-0)
 dtype: null           # cast the loaded foundation model (e.g. float32); null keeps the checkpoint's
+pure_float32: false   # float32 models: every step in float32, energy sums included (false: float64 sums)
 #
 # Remaining upstream MACE flags, for reference:
 #  - training/runtime flags (lr, batch_size, max_num_epochs, energy_weight,

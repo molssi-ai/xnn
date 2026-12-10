@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Tuple
 import torch
 from torch import Tensor
 
+from . import compiled_cpu
 from .bond_order import BondOrder, pair_energies, total_density
 from .bond_order import fock as bond_order_fock
 from .integrals import take0, take1
@@ -53,6 +54,10 @@ def table_key(ka: int, kb: int, general: bool) -> str:
 def _pair(qt: Dict[str, Tensor], tables: Dict[str, Dict[str, Tensor]], c: Dict[str, Tensor], ea: Tensor,
           eb: Tensor, vec: Tensor, ka: int, kb: int, need_general: bool, padded: bool) -> Dict[str, Tensor]:
     general = need_general and max(ka, kb) == 9
+    if not torch.jit.is_scripting():
+        if compiled_cpu.active():
+            return compiled_cpu.pair_kernel(ka, kb, general, padded)(qt, tables[table_key(ka, kb, general)], c, ea,
+                                                                     eb, vec)
     return pair_kernel(qt, tables[table_key(ka, kb, general)], c, ea, eb, vec, ka, kb, general, padded, None)
 
 
@@ -458,16 +463,17 @@ def initial_guess(occ_ref: Tensor, ea: Tensor, shells: Tensor, has: Tensor, batc
 def energy_outputs(layout: Layout, H: Tensor, W1: Tensor, W2: Tensor, P: Tensor, uhf: bool, e_core_pair: Tensor,
                    pa: Tensor, pb: Tensor, batch: Tensor, n_struct: int, eisol: Tensor, atom_heat: Tensor,
                    corr: Tensor, bond_order: Optional[BondOrder] = None, homo_vec: Optional[Tensor] = None,
-                   homo_spin: Optional[Tensor] = None) -> Dict[str, Tensor]:
+                   homo_spin: Optional[Tensor] = None, kernels: bool = True) -> Dict[str, Tensor]:
     """Heats of formation and energies from the converged densities ``P`` (differentiable in the integrals):
     the electronic energy partitioned over the atoms, the core-core terms, the isolated-atom energies
     ``eisol`` (eV), the atomic heats of formation ``atom_heat`` and the corrections ``corr`` (kcal/mol); the
     energy of a bond-order term (:mod:`~.bond_order`) is electronic, split equally over each pair's atoms.
     With the highest occupied orbitals ``homo_vec`` ``(B, n)`` and their spins ``homo_spin`` (see
     :func:`~.scf.homo_orbitals`), also their energies ``homo_energy`` (eV), ``c F c`` of the Fock matrix of
-    their spin: the orbital energy, differentiable through ``P`` and the integrals (the orbital is stationary)."""
+    their spin: the orbital energy, differentiable through ``P`` and the integrals (the orbital is stationary).
+    ``kernels`` as in :func:`~.scf.run_scf`."""
     dtype, device = H.dtype, H.device
-    F = fock_matrices(layout, H, W1, W2, P, uhf)
+    F = fock_matrices(layout, H, W1, W2, P, uhf, kernels)
     e_el = electronic_energy(H, F, P, uhf)
     if uhf:
         e_mat = 0.5 * ((P[0] + P[1]) * H + (P * F).sum(0))

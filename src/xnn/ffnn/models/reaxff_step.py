@@ -137,6 +137,11 @@ class ReaxFFStepper:
         self.stream = None
         self.hist = None
 
+    @property
+    def keep_dtype(self) -> bool:
+        """Whether the steps sum in the model's precision (its ``pure_float32`` option) instead of float64."""
+        return bool(self.model.pure_float32)
+
     def _candidates(self, struct: dict) -> dict:
         """The unpadded candidate lists at the positions of ``struct``."""
         m = self.model
@@ -144,7 +149,7 @@ class ReaxFFStepper:
         rc = float(m.cutoff) + self.skin
         if self.base is None:
             self.base = structure_to_graph(struct, rc, device=device)
-            if _shortest_width(self.base) <= rc:
+            if _shortest_width(self.base, self.keep_dtype) <= rc:
                 raise ValueError(f"the stepper's lists have no periodic images of an atom itself: the cell's width "
                                  f"must exceed cutoff + skin = {rc:.3f} A")
             self.s = m.z_to_index[self.base.atomic_numbers]
@@ -174,7 +179,7 @@ class ReaxFFStepper:
         offset = (lambda x: torch.zeros_like(x)) if cell is None else (lambda x: x @ cell.to(pos.dtype))
         from .reaxff_kernels import pair_geometry
         # the distances of the half list, the same in both directions, and the pairs' Cartesian offsets
-        r, off_pairs = pair_geometry(i, k, sh, pos, cell)
+        r, off_pairs = pair_geometry(i, k, sh, pos, cell, keep_dtype=self.keep_dtype)
         out = {"pairs": (i, k, sh, off_pairs)}
         E = int(i.numel())
 
@@ -367,7 +372,7 @@ class ReaxFFStepper:
         from .reaxff_kernels import eem_matrix
         E = self.lists["pairs"]
         eem_matrix(E["src"], E["dst"], E["off"], E["valid"], self.gm3, self.pos, self.g_pairs, LAMMPS_QEQ_KE,
-                   float(self.model.cutoff), SAFETY)
+                   float(self.model.cutoff), SAFETY, keep_dtype=self.keep_dtype)
 
     def _solve(self, iterations: Optional[int]) -> int:
         """Conjugate-gradient iterations of the charge system on the pairs within the cutoff (by rows) from
@@ -383,7 +388,7 @@ class ReaxFFStepper:
                     src = E["src"][:self.n_pairs]
                     ptr = torch.searchsorted(src, torch.arange(self.N + 1, dtype=src.dtype))
                     self.cg = CGSolver(ptr, E["dst"][:self.n_pairs].to(torch.int32), self.g_pairs, self.diag,
-                                       self.rhs)
+                                       self.rhs, keep_dtype=self.keep_dtype)
                 x, res, it = self.cg.solve(self.x, self.tol)
                 self.x.copy_(x)
                 self.res.copy_(res)
@@ -440,7 +445,8 @@ class ReaxFFStepper:
         delta = scatter_sum(bo0, b_dst, N)
         dv = delta - P["val"][s]
         dpi = scatter_sum(bopi + bopp, b_dst, N)
-        e_atoms, nlp = atom_terms(b_src, b_dst, bo0, bopi, bopp, delta, s, at, ap, gen, dtype)
+        e_atoms, nlp = atom_terms(b_src, b_dst, bo0, bopi, bopp, delta, s, at, ap, gen, dtype,
+                                  keep_dtype=self.keep_dtype)
         thb = LAMMPS_THB_CUT
         A = L["angles"]
         b1, b2 = bo0[A["e1"]], bo0[A["e2"]]
@@ -462,16 +468,18 @@ class ReaxFFStepper:
         e_self = LAMMPS_EV_TO_KCAL * KCAL_TO_EV * q * (P["chi"][s] + q * P["mu"][s])
         terms = [e_bond, e_atoms, e_ang, e_pen, e_tcon, e_tor, e_fcon, e_hb, e_self]
         shifts = None if self.cell is None else Q["shift"]
+        # the totals in float64, or in the model's precision (its pure_float32 option)
+        acc = dtype if self.keep_dtype else torch.float64
         if self.pos.device.type == "cpu":
             # on a CPU the pairs' energies and forces in one pass, outside the graph (the charges are constants)
             e_pairs, g_pairs = m._fast_pairs(self.pos.detach(), self.cell, self.base.batch, Q["src"], Q["dst"], shifts,
                                              s, q, dtype, vdw1=self.vdw1, forces=True)
-            total = sum(x.double().sum() for x in terms) - P["atomic"][s].double().sum()
+            total = sum(x.to(acc).sum() for x in terms) - P["atomic"][s].to(acc).sum()
             forces = -torch.autograd.grad(total, self.pos)[0] - g_pairs.to(self.pos.dtype)
             return total.detach() + e_pairs.sum(), forces, q
         e_vdw, e_coul = m._fast_pairs(self.pos, self.cell, self.base.batch, Q["src"], Q["dst"], shifts, s, q, dtype,
                                       vdw1=self.vdw1)
-        total = sum(x.double().sum() for x in terms + [e_vdw, e_coul]) - P["atomic"][s].double().sum()
+        total = sum(x.to(acc).sum() for x in terms + [e_vdw, e_coul]) - P["atomic"][s].to(acc).sum()
         forces = -torch.autograd.grad(total, self.pos)[0]
         return total, forces, q
 
@@ -534,8 +542,8 @@ class ReaxFFStepper:
             self.hist[0].copy_(self.x)
 
     def __call__(self, struct: dict) -> dict:
-        """The energy ``(1,)`` (float64), forces ``(N, 3)`` and charges ``(N,)`` at the positions of
-        ``struct``.
+        """The energy ``(1,)`` (float64; the model's precision with its ``pure_float32`` option), forces
+        ``(N, 3)`` and charges ``(N,)`` at the positions of ``struct``.
 
         Parameters
         ----------

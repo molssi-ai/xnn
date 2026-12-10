@@ -25,6 +25,8 @@ DENSE_FROM, SMALL_SOLVE = 256, 48
 SERIAL_UP_TO = 10
 #: Pairs per program of the pair kernels on a GPU.
 PAIR_BLOCK = 128
+#: NumPy types of the precisions of a plan.
+_NUMPY = {torch.float64: np.float64, torch.float32: np.float32}
 #: Slots of the term energies in the energy buffer, in the order of ``gfnff.TERMS``.
 BOND, ANGLE, TORSION, REPULSION, BATM, DISPERSION, HB, XB, ELECTROSTAT = range(9)
 
@@ -780,6 +782,21 @@ def _launches(runs: list, gpu: bool, n: int):
     return _Serial(runs) if n <= SERIAL_UP_TO else cpu_kernels.Sequence(runs)
 
 
+def _wide(model) -> torch.dtype:
+    """The precision of a plan's buffers: float64, or that of a model with ``pure_float32``."""
+    return model.rcov.dtype if model.pure_float32 else torch.float64
+
+
+def _host(values, dtype: torch.dtype, device=None) -> Tensor:
+    """A host array as a tensor of ``dtype``, cast on the host."""
+    return torch.as_tensor(np.asarray(values, dtype=_NUMPY[dtype]), device=device)
+
+
+def _in_order(runs: list, after: list):
+    """The launches ``runs`` then ``after`` as one sequence."""
+    return cpu_kernels.Sequence([*runs, *after])
+
+
 def _pointer(rows: Tensor, n: int) -> Tensor:
     """Compressed-row pointer ``(n + 1,)`` of sorted row numbers."""
     out = torch.zeros(n + 1, dtype=torch.int64, device=rows.device)
@@ -799,15 +816,17 @@ class Plan:
     """One energy-and-gradient evaluation of a bound GFN-FF model on the CPU.
 
     Calling it with positions ``(N, 3)`` in Angstrom returns the nine term energies (Hartree, in the order of
-    ``gfnff.TERMS``) and the gradient of their sum in Hartree per Angstrom.
+    ``gfnff.TERMS``) and the gradient of their sum in Hartree per Angstrom. The buffers and every step are float64,
+    or of the precision of a model with ``pure_float32``.
     """
 
     def __init__(self, model):
-        f64, i64 = torch.float64, torch.int64
+        wide, i64 = _wide(model), torch.int64
+        self.dtype = wide
         dev = self.device = model.rcov.device
         n = self.n = int(model.num_atoms)
-        col = lambda *ts: torch.stack([t.to(f64) for t in ts], 1).contiguous()  # noqa: E731
-        z = lambda *shape: torch.zeros(*shape, dtype=f64, device=dev)  # noqa: E731
+        col = lambda *ts: torch.stack([t.to(wide) for t in ts], 1).contiguous()  # noqa: E731
+        z = lambda *shape: torch.zeros(*shape, dtype=wide, device=dev)  # noqa: E731
         from . import gfnfflib as lib
         from .gfnff import DISPERSION_CUT
 
@@ -834,11 +853,11 @@ class Plan:
         self.dense = n > DENSE_FROM
         self.s, self.ds = z(n, nfreq), z(n, nfreq)
         self.c6, self.dc = (z(n, n), z(n, n)) if self.dense else (self.s, self.ds)
-        sw = torch.sqrt(3.0 / math.pi * model.d_w.to(f64)).contiguous()
+        sw = torch.sqrt(3.0 / math.pi * model.d_w.to(wide)).contiguous()
         pairs = model.r_ij.contiguous()
         npair = int(pairs.shape[0])
         rcov, gam = model.rcov.contiguous(), model.e_g.contiguous()
-        c = CONST.to(dev)
+        c = CONST.to(dev, wide)
         gpu = dev.type == "cuda"
         P = _recorded(_GpuLaunch if gpu else cpu_kernels.prepare)
         pb = PAIR_BLOCK if gpu else 1
@@ -846,7 +865,7 @@ class Plan:
         first = P(_pair_first, pgrid, self.x, pairs, rcov, gam, self.cnt, self.mat, c, n, self.dim, npair, BLOCK=pb)
         atoms = P(_atom_terms, (n,), self.cnt, self.lcn, self.dl, self.rhs, self.dxl, model.e_x0.contiguous(),
                   model.e_kappa.contiguous(), model.d_ref.contiguous(), model.d_valid.sum(1).to(i64).contiguous(),
-                  model.d_alpha.to(f64).contiguous(), sw, self.s, self.ds, c, n, NREF=nref, NFREQ=nfreq, BLOCK=1)
+                  model.d_alpha.to(wide).contiguous(), sw, self.s, self.ds, c, n, NREF=nref, NFREQ=nfreq, BLOCK=1)
         self.first = _Sequence([first, atoms])
         self.firsts = (first, atoms)
         runs = []
@@ -856,7 +875,7 @@ class Plan:
                       _pointer(acc[:, 0], int(model.b_ij.shape[0])), acc[:, 1:].contiguous(),
                       model.b_accd.contiguous(), self.g, self.glog, self.e, c, BLOCK=1))
         ai, rad = model.a_idx, model.arad
-        lin = ((model.a_t0 - math.pi).abs() < 1e-6).to(f64)
+        lin = ((model.a_t0 - math.pi).abs() < 1e-6).to(wide)
         runs.append(P(_angles, (int(ai.shape[0]),), self.x, ai.contiguous(),
                       col(torch.cos(model.a_t0), lin, model.a_k, rad[ai[:, 0]] + rad[ai[:, 1]],
                           rad[ai[:, 0]] + rad[ai[:, 2]]), self.g, self.e, c, BLOCK=1))
@@ -917,18 +936,19 @@ class Plan:
             self.checks, self.skin = not model.fixed_lists, float(model.skin)
             self.pos, self.flag = z(n, 3), z(1)
             self.flag_np = self.flag.numpy()
-            self.bohr_t = torch.tensor([self.bohr], dtype=f64)
-            self.ref = torch.as_tensor(model._ref, dtype=f64).contiguous()
-            self.lim = torch.tensor([float(model.skin) ** 2 if self.checks else math.inf], dtype=f64)
+            self.bohr_t = torch.tensor([self.bohr], dtype=wide)
+            self.ref = _host(model._ref, wide).contiguous()
+            self.lim = torch.tensor([float(model.skin) ** 2 if self.checks else math.inf], dtype=wide)
             nw = int(self.work.numel())
             self.prep = P(_prepare, (max(3 * n, nw),), self.pos, self.x, self.work, self.bohr_t, self.ref, self.lim,
                           self.flag, n, 3 * n, nw, BLOCK=1)
             self.seq = cpu_kernels.Sequence([self.prep, first, atoms, self.small, *runs, self.third])
         else:
             # one parallel region per stage on the CPU: the count gradient and the charge energy follow the pair
-            # sums
-            self.first = cpu_kernels.Deferred([first], [atoms])
-            self.second = cpu_kernels.Deferred(runs, [self.third, self.last])
+            # sums (deferred sums add into float64 buffers)
+            stage = cpu_kernels.Deferred if wide == torch.float64 else _in_order
+            self.first = stage([first], [atoms])
+            self.second = stage(runs, [self.third, self.last])
             self.tail = None
         self.keep = (pairs, rcov, gam, sw, c)
 
@@ -940,8 +960,8 @@ class Plan:
     def __call__(self, positions: Tensor) -> tuple:
         if self.seq is not None:
             pos = positions
-            if pos.dtype != torch.float64 or pos.device.type != "cpu" or not pos.is_contiguous():
-                pos = pos.detach().to(device="cpu", dtype=torch.float64).contiguous()
+            if pos.dtype != self.dtype or pos.device.type != "cpu" or not pos.is_contiguous():
+                pos = pos.detach().to(device="cpu", dtype=self.dtype).contiguous()
             self.prep.tp[0] = pos.data_ptr()
             self.flag_np[0] = 0.0
             s = self.seq
@@ -950,8 +970,8 @@ class Plan:
                                threads)
             return self.e.clone(), self.g / self.bohr
         pos = positions.detach()
-        if pos.dtype != torch.float64:
-            pos = pos.to(torch.float64)
+        if pos.dtype != self.dtype:
+            pos = pos.to(self.dtype)
         torch.div(pos, self.bohr, out=self.x)
         self.work.zero_()
         self.first()
@@ -998,9 +1018,9 @@ class Plan:
         ``(N, 3)`` (Angstrom), the Hessian times ``direction``: the tangent kernels run the evaluation again with
         the tangents of every buffer."""
         self.tangents()
-        f64 = torch.float64
-        torch.div(positions.detach().to(device=self.device, dtype=f64), self.bohr, out=self.x)
-        torch.div(direction.detach().to(device=self.device, dtype=f64), self.bohr, out=self.x_t)
+        wide = self.dtype
+        torch.div(positions.detach().to(device=self.device, dtype=wide), self.bohr, out=self.x)
+        torch.div(direction.detach().to(device=self.device, dtype=wide), self.bohr, out=self.x_t)
         self.work.zero_()
         self.twork.zero_()
         first, second = self.tangent
@@ -1644,22 +1664,24 @@ class PeriodicPlan:
     Calling it with positions ``(N, 3)`` and the cell ``(3, 3)`` in Angstrom returns the nine term energies (Hartree,
     in the order of ``gfnff.TERMS``), the gradient of their sum in the positions (Hartree per Angstrom) and in the
     cell at fixed positions (Hartree per Angstrom). The Ewald splitting parameter and the translation lists follow the
-    cell they were made for and are made again when it changes.
+    cell they were made for and are made again when it changes. The buffers and every step are float64, or of
+    the precision of a model with ``pure_float32``.
     """
 
     def __init__(self, model):
         from . import gfnff_periodic as per
         from . import gfnfflib as lib
 
-        f64, i64 = torch.float64, torch.int64
+        wide, i64 = _wide(model), torch.int64
+        self.dtype = wide
         dev = self.device = model.rcov.device
         self.model = model
-        hb = per.kernel_tables(model)
+        hb = per.kernel_tables(model, wide)
         n = self.n = int(model.num_atoms)
         base = model.x_base.contiguous()
         ne = self.ne = n + int(base.shape[0])
-        col = lambda *ts: torch.stack([t.to(f64) for t in ts], 1).contiguous()  # noqa: E731
-        z = lambda *shape: torch.zeros(*shape, dtype=f64, device=dev)  # noqa: E731
+        col = lambda *ts: torch.stack([t.to(wide) for t in ts], 1).contiguous()  # noqa: E731
+        z = lambda *shape: torch.zeros(*shape, dtype=wide, device=dev)  # noqa: E731
         self.bohr = float(lib.BOHR)
         # the accumulators zeroed by the first kernel, in one tensor
         sizes = (3 * ne, ne, 3 * n, n, n, 9, 9)
@@ -1672,7 +1694,7 @@ class PeriodicPlan:
         self.x, self.geo, self.lcn, self.lcne, self.dl, self.dxl = z(ne, 3), z(19), z(n), z(ne), z(n), z(n)
         self.out = z(3 * n + 9)
         self.eta = z(1)
-        con, tot = per._constraints(model, f64, dev)
+        con, tot = per._constraints(model, wide, dev)
         nc = int(tot.shape[0])
         self.dim = n + nc
         self.mat, self.rhs, self.sol = z(self.dim, self.dim), z(self.dim), z(self.dim)
@@ -1689,16 +1711,16 @@ class PeriodicPlan:
         if bool((model.d_w < 0).any()):
             raise cpu_kernels.Unsupported("negative integration weights")
         self.s, self.ds = z(n, nfreq), z(n, nfreq)
-        sw = torch.sqrt(3.0 / math.pi * model.d_w.to(f64)).contiguous()
+        sw = torch.sqrt(3.0 / math.pi * model.d_w.to(wide)).contiguous()
         iu = torch.triu_indices(n, n, device=dev)
         pairs = iu.T.contiguous()
         npair = int(pairs.shape[0])
-        c, pc = CONST.to(dev), PCONST.to(dev)
+        c, pc = CONST.to(dev, wide), PCONST.to(dev, wide)
         self.cell_ref = None
-        self.cntr = model.cn_shift.to(f64).contiguous()
+        self.cntr = model.cn_shift.to(wide).contiguous()
         self.dtr = z(1, 3)
-        cube = torch.tensor(list(itertools.product(range(-2, 3), repeat=3)), dtype=f64, device=dev)
-        cand = torch.tensor(list(itertools.product(range(-1, 2), repeat=3)), dtype=f64, device=dev)
+        cube = torch.tensor(list(itertools.product(range(-2, 3), repeat=3)), dtype=wide, device=dev)
+        cand = torch.tensor(list(itertools.product(range(-1, 2), repeat=3)), dtype=wide, device=dev)
         self.mill = cube[(cube != 0).any(1)].contiguous()
         ng = int(self.mill.shape[0])
         self.gv, self.gw, self.cs = z(ng, 3), z(ng, 2), z(n, ng, 2)
@@ -1706,19 +1728,19 @@ class PeriodicPlan:
         gpu = dev.type == "cuda"
         P = _recorded(_GpuLaunch if gpu else cpu_kernels.prepare)
         self.pos, self.cell = z(n, 3), z(3, 3)
-        self.bohr_t = torch.tensor([self.bohr], dtype=f64, device=dev)
+        self.bohr_t = torch.tensor([self.bohr], dtype=wide, device=dev)
         nw = int(self.work.numel())
-        self.prep = P(_p_prepare, (max(ne, nw),), self.pos, self.cell, model.x_wrap.to(f64).contiguous(), base,
-                      model.x_shift.to(f64).contiguous(), self.x, self.geo, self.work, self.bohr_t, n, ne, nw, BLOCK=1)
-        rcov = model.rcov.to(f64).contiguous()
+        self.prep = P(_p_prepare, (max(ne, nw),), self.pos, self.cell, model.x_wrap.to(wide).contiguous(), base,
+                      model.x_shift.to(wide).contiguous(), self.x, self.geo, self.work, self.bohr_t, n, ne, nw, BLOCK=1)
+        rcov = model.rcov.to(wide).contiguous()
         self.cg = z(npair, 9)
         counts = P(_p_counts, (npair,), self.x, pairs, self.cntr, self.geo, rcov, self.cnt, self.cg, c,
                    int(self.cntr.shape[0]), BLOCK=1)
         atoms = P(_atom_terms, (n,), self.cnt, self.lcn, self.dl, self.rhs, self.dxl, model.e_x0.contiguous(),
                   model.e_kappa.contiguous(), model.d_ref.contiguous(), model.d_valid.sum(1).to(i64).contiguous(),
-                  model.d_alpha.to(f64).contiguous(), sw, self.s, self.ds, c, n, NREF=nref, NFREQ=nfreq, BLOCK=1)
+                  model.d_alpha.to(wide).contiguous(), sw, self.s, self.ds, c, n, NREF=nref, NFREQ=nfreq, BLOCK=1)
         expand = P(_p_expand, (ne,), self.lcn, self.lcne, base, n, ne, BLOCK=1)
-        gam = model.e_g.to(f64).contiguous()
+        gam = model.e_g.to(wide).contiguous()
         phases = P(_p_phases, (n,), self.x, self.gv, self.cs, ng, BLOCK=1)
         ewald = P(_p_ewald, (npair,), self.x, pairs, self.geo, cand, cube, self.gv, self.gw, self.cs, gam,
                   model.e_diag.contiguous(), self.eta, self.mat, self.pg, pc, n, self.dim, ng, int(cand.shape[0]),
@@ -1735,7 +1757,7 @@ class PeriodicPlan:
                       _pointer(acc[:, 0], int(model.b_ij.shape[0])), acc[:, 1:].contiguous(),
                       model.b_accd.contiguous(), self.gb, self.glb, self.e, c, BLOCK=1))
         ai = model.a_idx
-        lin = ((model.a_t0 - math.pi).abs() < 1e-6).to(f64)
+        lin = ((model.a_t0 - math.pi).abs() < 1e-6).to(wide)
         runs.append(P(_angles, (int(ai.shape[0]),), self.x, ai.contiguous(),
                       col(torch.cos(model.a_t0), lin, model.a_k, rad[ai[:, 0]] + rad[ai[:, 1]],
                           rad[ai[:, 0]] + rad[ai[:, 2]]), self.gb, self.e, c, BLOCK=1))
@@ -1750,7 +1772,7 @@ class PeriodicPlan:
         runs.append(P(_triples, (int(model.m_idx.shape[0]),), self.x, model.m_idx.contiguous(),
                       model.m_c.contiguous(), self.gb, self.e, BLOCK=1))
         runs.append(P(_p_repulsion, (int(model.r_ij.shape[0]),), self.x, model.r_ij.contiguous(),
-                      model.r_sh.to(f64).contiguous(), col(model.r_c, model.r_m, model.r_cut), self.geo, self.g,
+                      model.r_sh.to(wide).contiguous(), col(model.r_c, model.r_m, model.r_cut), self.geo, self.g,
                       self.vir, self.e, BLOCK=1))
         cut, cut3, xcut = float(lib.HB_CUT), float(lib.HB_CUT3), float(lib.XB_CUT)
         runs.append(P(_hb_bonded, (int(hb["bb"].shape[0]),), self.x, hb["bb"], hb["bb_par"], hb["nbp"], hb["nbs"],
@@ -1760,8 +1782,8 @@ class PeriodicPlan:
         runs.append(P(_halogen_bonds, (int(hb["xb"].shape[0]),), self.x, hb["xb"], hb["xb_par"], self.gb, self.e,
                       xcut, BLOCK=1))
         self.disp = P(_p_dispersion, (npair,), self.x, pairs, self.dtr, self.geo, self.s, self.ds,
-                      model.d_zz.to(f64).contiguous(), model.d_q.to(f64).contiguous(),
-                      model.d_r06.to(f64).contiguous(), model.d_r08.to(f64).contiguous(), self.g, self.vir, self.glog,
+                      model.d_zz.to(wide).contiguous(), model.d_q.to(wide).contiguous(),
+                      model.d_r06.to(wide).contiguous(), model.d_r08.to(wide).contiguous(), self.g, self.vir, self.glog,
                       self.e, pc, n, 0, float(per.DISP_CUT) ** 2, NFREQ=nfreq, BLOCK=1)
         ewg = P(_p_pair_gradient, (npair,), pairs, self.pg, self.sol, self.w, self.g, self.vir, BLOCK=1)
         fold = P(_p_fold, (ne,), self.x, self.gb, self.glb, base, self.g, self.glog, self.vir, n, BLOCK=1)
@@ -1780,33 +1802,35 @@ class PeriodicPlan:
         from . import gfnff_periodic as per
         from . import gfnfflib as lib
 
-        c = cell.detach().to(device="cpu", dtype=torch.float64)
+        wide = self.dtype
+        c = cell.detach().to(device="cpu", dtype=wide)
         if self.cell_ref is not None and torch.equal(c, self.cell_ref):
             return
         self.cell_ref = c.clone()
-        cn = c.numpy()
+        # the splitting parameter and the translations are chosen on the host
+        cn = np.asarray(c.numpy(), dtype=float)
         cellb = cn / lib.BOHR
-        self.eta.fill_(per.ewald_eta(cellb, per.mean_gamma(self.model)))
-        rec = 2.0 * math.pi * torch.linalg.inv(torch.as_tensor(cellb)).T
+        self.eta.fill_(per.ewald_eta(cellb, per.mean_gamma(self.model, wide != torch.float64)))
+        cb = c / lib.BOHR
+        rec = 2.0 * math.pi * torch.linalg.inv(cb).T
         gv = self.mill.cpu() @ rec
         k2 = (gv ** 2).sum(1)
         eta = float(self.eta[0])
-        vol = abs(float(np.linalg.det(cellb)))
+        vol = abs(float(np.linalg.det(cellb) if wide == torch.float64 else torch.linalg.det(cb)))
         # each reciprocal vector's weight and the factor of the strain derivative of that weight
         gw = torch.stack([4.0 * math.pi / vol * torch.exp(-k2 / (4.0 * eta ** 2)) / k2,
                           2.0 * (1.0 / (4.0 * eta ** 2) + 1.0 / k2)], 1)
         self.gv.copy_(gv.to(self.gv.device))
         self.gw.copy_(gw.to(self.gw.device))
         # every translation of the capped list; the cutoff applies to the pair distances only
-        sh = np.asarray(lib.translation_list(cn, per.DISP_LIST2, cap=True), dtype=float)
-        self.dtr = torch.as_tensor(sh, dtype=torch.float64, device=self.device).contiguous()
+        self.dtr = _host(lib.translation_list(cn, per.DISP_LIST2, cap=True), wide, self.device).contiguous()
         counts, atoms, expand, phases, ewald, solve, runs, ewg, fold, third, finish = self.parts
         P = self.P
         m = self.model
         self.disp = P(_p_dispersion, (self.npair,), self.x, self.pairs, self.dtr, self.geo, self.s, self.ds,
-                      m.d_zz.to(torch.float64).contiguous(), m.d_q.to(torch.float64).contiguous(),
-                      m.d_r06.to(torch.float64).contiguous(), m.d_r08.to(torch.float64).contiguous(), self.g, self.vir,
-                      self.glog, self.e, PCONST.to(self.device), self.n, int(self.dtr.shape[0]),
+                      m.d_zz.to(wide).contiguous(), m.d_q.to(wide).contiguous(),
+                      m.d_r06.to(wide).contiguous(), m.d_r08.to(wide).contiguous(), self.g, self.vir,
+                      self.glog, self.e, PCONST.to(self.device, wide), self.n, int(self.dtr.shape[0]),
                       float(per.DISP_CUT) ** 2, NFREQ=self.nfreq, BLOCK=1)
         self._keep_d = (m.d_zz, m.d_q, m.d_r06, m.d_r08)
         second = [*runs, self.disp, ewg]
@@ -1878,9 +1902,8 @@ class PeriodicPlan:
         splitting parameter fixed, as in the gradient)."""
         from . import gfnfflib as lib
 
-        f64 = torch.float64
-        cb = cell.detach().to(device="cpu", dtype=f64) / lib.BOHR
-        db = direction.detach().to(device="cpu", dtype=f64) / lib.BOHR
+        cb = cell.detach().to(device="cpu", dtype=self.dtype) / lib.BOHR
+        db = direction.detach().to(device="cpu", dtype=self.dtype) / lib.BOHR
         inv = torch.linalg.inv(cb)
         rec = 2.0 * math.pi * inv.T
         rec_t = -2.0 * math.pi * (inv @ db @ inv).T

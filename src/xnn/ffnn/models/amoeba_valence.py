@@ -4,7 +4,8 @@ Urey-Bradley terms, out-of-plane bends and torsions of a step plan, from its bon
 One launch forms every term's energy and adds it to the per-atom rows of its term; one launch forms the
 gradient of a weighted sum of those rows with respect to every bonded vector. Each vector belongs to one
 term, so the gradient is stored, not added. The arithmetic is float64 in either precision of the model,
-with the inexact constants from a float64 table (a Triton float literal is float32). The forms are those of
+with the inexact constants from a float64 table (a Triton float literal is float32); a table in float32
+(a pure float32 model) keeps the arithmetic in float32 instead. The forms are those of
 :meth:`~xnn.ffnn.models.amoeba.Amoeba._valence`; the kernels serve evaluations with first derivatives.
 """
 from typing import Optional
@@ -18,7 +19,7 @@ from triton.language.extra import libdevice
 
 #: The rows of the output, in the order of the valence terms of the model.
 TERMS = ("e_bond", "e_angle", "e_strbnd", "e_urey", "e_opbend", "e_torsion", "e_pitors", "e_tortor")
-#: The entries of the float64 table of constants.
+#: The entries of the table of constants (float64; its type is the type of the kernels' arithmetic).
 SCALARS = ("tiny", "deg", "bond_cubic", "bond_quartic", "angle_cubic", "angle_quartic", "angle_pentic",
            "angle_sextic", "opbend_cubic", "opbend_quartic", "opbend_pentic", "opbend_sextic", "angle_bound",
            "opbend_bound")
@@ -26,10 +27,12 @@ BLOCK = 128
 
 
 @triton.jit
-def _ld(ptr, row, m):
-    x = tl.load(ptr + row * 3, mask=m, other=0.0).to(tl.float64)
-    y = tl.load(ptr + row * 3 + 1, mask=m, other=0.0).to(tl.float64)
-    z = tl.load(ptr + row * 3 + 2, mask=m, other=0.0).to(tl.float64)
+def _ld(ptr, row, m, scal_ptr):
+    """The vector of a row in the type of the constants (the type of the arithmetic)."""
+    wide = scal_ptr.dtype.element_ty
+    x = tl.load(ptr + row * 3, mask=m, other=0.0).to(wide)
+    y = tl.load(ptr + row * 3 + 1, mask=m, other=0.0).to(wide)
+    z = tl.load(ptr + row * 3 + 2, mask=m, other=0.0).to(wide)
     return x, y, z
 
 
@@ -63,8 +66,8 @@ def _cross(ax, ay, az, bx, by, bz):
 
 
 @triton.jit
-def _f64(ptr, t, m):
-    return tl.load(ptr + t, mask=m, other=0.0).to(tl.float64)
+def _wide(ptr, t, m, scal_ptr):
+    return tl.load(ptr + t, mask=m, other=0.0).to(scal_ptr.dtype.element_ty)
 
 
 @triton.jit
@@ -73,8 +76,8 @@ def _add(out_ptr, row, n_atoms, atom, m, e):
 
 
 @triton.jit
-def _weight(g_ptr, row, n_atoms, atom, m):
-    return tl.load(g_ptr + row * n_atoms + atom, mask=m, other=0.0).to(tl.float64)
+def _weight(g_ptr, row, n_atoms, atom, m, scal_ptr):
+    return tl.load(g_ptr + row * n_atoms + atom, mask=m, other=0.0).to(scal_ptr.dtype.element_ty)
 
 
 @triton.jit
@@ -116,14 +119,14 @@ def _bond(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, t, m, n_atoms, b
     c3 = tl.load(scal_ptr + 2)
     c4 = tl.load(scal_ptr + 3)
     row = base + t
-    bx, by, bz = _ld(vec_ptr, row, m)
+    bx, by, bz = _ld(vec_ptr, row, m, scal_ptr)
     a0 = tl.load(a0_ptr + t, mask=m, other=0)
     a1 = tl.load(a1_ptr + t, mask=m, other=0)
-    k = _f64(k_ptr, t, m)
+    k = _wide(k_ptr, t, m, scal_ptr)
     r = tl.sqrt(_dot(bx, by, bz, bx, by, bz) + tiny)
-    dr = r - _f64(r0_ptr, t, m)
+    dr = r - _wide(r0_ptr, t, m, scal_ptr)
     if GRAD:
-        w = 0.5 * (_weight(g_ptr, 0, n_atoms, a0, m) + _weight(g_ptr, 0, n_atoms, a1, m))
+        w = 0.5 * (_weight(g_ptr, 0, n_atoms, a0, m, scal_ptr) + _weight(g_ptr, 0, n_atoms, a1, m, scal_ptr))
         s = w * k * (2.0 * dr + 3.0 * c3 * dr * dr + 4.0 * c4 * dr * dr * dr) / r
         _st(gvec_ptr, vir_ptr, row, m, s * bx, s * by, s * bz, bx, by, bz, VIRIAL)
     else:
@@ -138,15 +141,15 @@ def _angles(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, t, m, n_atoms,
     tiny = tl.load(scal_ptr + 0)
     deg = tl.load(scal_ptr + 1)
     bound = tl.load(scal_ptr + 12)
-    ux, uy, uz = _ld(vec_ptr, bu + t, m)
-    vx, vy, vz = _ld(vec_ptr, bv + t, m)
+    ux, uy, uz = _ld(vec_ptr, bu + t, m, scal_ptr)
+    vx, vy, vz = _ld(vec_ptr, bv + t, m, scal_ptr)
     atom = tl.load(c_ptr + t, mask=m, other=0)
-    k = _f64(k_ptr, t, m)
-    t0 = _f64(t0_ptr, t, m)
+    k = _wide(k_ptr, t, m, scal_ptr)
+    t0 = _wide(t0_ptr, t, m, scal_ptr)
     th, c, cc, uu, vv, uv, d = _angle(ux, uy, uz, vx, vy, vz, tiny, bound)
     if INPLANE:
         ip = tl.load(ip_ptr + t, mask=m, other=0) != 0
-        wx, wy, wz = _ld(vec_ptr, bw + t, m)
+        wx, wy, wz = _ld(vec_ptr, bw + t, m, scal_ptr)
         adx, ady, adz = ux - wx, uy - wy, uz - wz
         cdx, cdy, cdz = vx - wx, vy - wy, vz - wz
         nx, ny, nz = _cross(adx, ady, adz, cdx, cdy, cdz)
@@ -161,7 +164,7 @@ def _angles(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, t, m, n_atoms,
     x = dt / deg
     p, dp = _poly4(x, tl.load(scal_ptr + 4), tl.load(scal_ptr + 5), tl.load(scal_ptr + 6), tl.load(scal_ptr + 7))
     if GRAD:
-        gth = _weight(g_ptr, 1, n_atoms, atom, m) * k * (2.0 * dt * p + dt * dt * dp / deg)
+        gth = _weight(g_ptr, 1, n_atoms, atom, m, scal_ptr) * k * (2.0 * dt * p + dt * dt * dp / deg)
         if INPLANE:
             g_plain = tl.where(ip, 0.0, gth)
             g_proj = tl.where(ip, gth, 0.0)
@@ -200,18 +203,18 @@ def _strbnds(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, t, m, n_atoms
              r01_ptr, r02_ptr, t0_ptr, VIRIAL: tl.constexpr, GRAD: tl.constexpr):
     tiny = tl.load(scal_ptr + 0)
     bound = tl.load(scal_ptr + 12)
-    ux, uy, uz = _ld(vec_ptr, b1 + t, m)
-    vx, vy, vz = _ld(vec_ptr, b2 + t, m)
+    ux, uy, uz = _ld(vec_ptr, b1 + t, m, scal_ptr)
+    vx, vy, vz = _ld(vec_ptr, b2 + t, m, scal_ptr)
     atom = tl.load(c_ptr + t, mask=m, other=0)
-    k1 = _f64(k1_ptr, t, m)
-    k2 = _f64(k2_ptr, t, m)
+    k1 = _wide(k1_ptr, t, m, scal_ptr)
+    k2 = _wide(k2_ptr, t, m, scal_ptr)
     r1 = tl.sqrt(_dot(ux, uy, uz, ux, uy, uz) + tiny)
     r2 = tl.sqrt(_dot(vx, vy, vz, vx, vy, vz) + tiny)
     th, c, cc, uu, vv, uv, d = _angle(ux, uy, uz, vx, vy, vz, tiny, bound)
-    stretch = k1 * (r1 - _f64(r01_ptr, t, m)) + k2 * (r2 - _f64(r02_ptr, t, m))
-    bend = th - _f64(t0_ptr, t, m)
+    stretch = k1 * (r1 - _wide(r01_ptr, t, m, scal_ptr)) + k2 * (r2 - _wide(r02_ptr, t, m, scal_ptr))
+    bend = th - _wide(t0_ptr, t, m, scal_ptr)
     if GRAD:
-        w = _weight(g_ptr, 2, n_atoms, atom, m)
+        w = _weight(g_ptr, 2, n_atoms, atom, m, scal_ptr)
         gux, guy, guz, gvx, gvy, gvz = _angle_grad(ux, uy, uz, vx, vy, vz, w * stretch, c, cc, uu, vv, uv, d, bound)
         s1 = w * bend * k1 / r1
         s2 = w * bend * k2 / r2
@@ -227,13 +230,13 @@ def _strbnds(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, t, m, n_atoms
 def _ureys(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, t, m, n_atoms, base, c_ptr, k_ptr, r0_ptr,
            VIRIAL: tl.constexpr, GRAD: tl.constexpr):
     tiny = tl.load(scal_ptr + 0)
-    x, y, z = _ld(vec_ptr, base + t, m)
+    x, y, z = _ld(vec_ptr, base + t, m, scal_ptr)
     atom = tl.load(c_ptr + t, mask=m, other=0)
-    k = _f64(k_ptr, t, m)
+    k = _wide(k_ptr, t, m, scal_ptr)
     r = tl.sqrt(_dot(x, y, z, x, y, z) + tiny)
-    dr = r - _f64(r0_ptr, t, m)
+    dr = r - _wide(r0_ptr, t, m, scal_ptr)
     if GRAD:
-        s = _weight(g_ptr, 3, n_atoms, atom, m) * 2.0 * k * dr / r
+        s = _weight(g_ptr, 3, n_atoms, atom, m, scal_ptr) * 2.0 * k * dr / r
         _st(gvec_ptr, vir_ptr, base + t, m, s * x, s * y, s * z, x, y, z, VIRIAL)
     else:
         _add(out_ptr, 3, n_atoms, atom, m, k * dr * dr)
@@ -245,11 +248,11 @@ def _opbends(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, t, m, n_atoms
     tiny = tl.load(scal_ptr + 0)
     deg = tl.load(scal_ptr + 1)
     upper = tl.load(scal_ptr + 13)
-    ax, ay, az = _ld(vec_ptr, bab + t, m)
-    cx, cy, cz = _ld(vec_ptr, bcb + t, m)
-    dx, dy, dz = _ld(vec_ptr, bdb + t, m)
+    ax, ay, az = _ld(vec_ptr, bab + t, m, scal_ptr)
+    cx, cy, cz = _ld(vec_ptr, bcb + t, m, scal_ptr)
+    dx, dy, dz = _ld(vec_ptr, bdb + t, m, scal_ptr)
     atom = tl.load(c_ptr + t, mask=m, other=0)
-    k = _f64(k_ptr, t, m)
+    k = _wide(k_ptr, t, m, scal_ptr)
     xx, xy, xz = _cross(ax, ay, az, cx, cy, cz)
     ee = _dot(dx, dy, dz, xx, xy, xz)
     if ALLINGER:
@@ -268,7 +271,7 @@ def _opbends(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, t, m, n_atoms
     x = chi / deg
     p, dp = _poly4(x, tl.load(scal_ptr + 8), tl.load(scal_ptr + 9), tl.load(scal_ptr + 10), tl.load(scal_ptr + 11))
     if GRAD:
-        gchi = _weight(g_ptr, 4, n_atoms, atom, m) * k * (2.0 * chi * p + chi * chi * dp / deg)
+        gchi = _weight(g_ptr, 4, n_atoms, atom, m, scal_ptr) * k * (2.0 * chi * p + chi * chi * dp / deg)
         inside = (sin2 >= 0.0) & (sin2 <= upper) & (sn > 0.0)
         gs2 = tl.where(inside, gchi / tl.sqrt(1.0 - sn * sn) * 0.5 / tl.where(sn > 0.0, sn, 1.0), 0.0)
         gee = gs2 * 2.0 * ee / den
@@ -317,9 +320,9 @@ def _torsions(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, t, m, n_atom
               cos_ptr, sin_ptr, NMAX: tl.constexpr, NS: tl.constexpr, VIRIAL: tl.constexpr,
               GRAD: tl.constexpr):
     tiny = tl.load(scal_ptr + 0)
-    ax, ay, az = _ld(vec_ptr, b1 + t, m)
-    bx, by, bz = _ld(vec_ptr, b2 + t, m)
-    cx, cy, cz = _ld(vec_ptr, b3 + t, m)
+    ax, ay, az = _ld(vec_ptr, b1 + t, m, scal_ptr)
+    bx, by, bz = _ld(vec_ptr, b2 + t, m, scal_ptr)
+    cx, cy, cz = _ld(vec_ptr, b3 + t, m, scal_ptr)
     atom = tl.load(c_ptr + t, mask=m, other=0)
     n1x, n1y, n1z = _cross(ax, ay, az, bx, by, bz)
     n2x, n2y, n2z = _cross(bx, by, bz, cx, cy, cz)
@@ -349,10 +352,10 @@ def _torsions(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, t, m, n_atom
     gc1, gc2, gc3, gc4, gc5, gc6 = zero, zero, zero, zero, zero, zero
     gs1, gs2, gs3, gs4, gs5, gs6 = zero, zero, zero, zero, zero, zero
     for j in tl.static_range(NS):
-        kj = _f64(k_ptr, t * NS + j, m)
+        kj = _wide(k_ptr, t * NS + j, m, scal_ptr)
         nj = tl.load(n_ptr + t * NS + j, mask=m, other=1)
-        cj = _f64(cos_ptr, t * NS + j, m)
-        sj = _f64(sin_ptr, t * NS + j, m)
+        cj = _wide(cos_ptr, t * NS + j, m, scal_ptr)
+        sj = _wide(sin_ptr, t * NS + j, m, scal_ptr)
         if GRAD:
             gc1, gc2, gc3, gc4, gc5, gc6 = _pick(nj, kj * cj, gc1, gc2, gc3, gc4, gc5, gc6)
             gs1, gs2, gs3, gs4, gs5, gs6 = _pick(nj, kj * sj, gs1, gs2, gs3, gs4, gs5, gs6)
@@ -363,7 +366,7 @@ def _torsions(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, t, m, n_atom
                 nj == 4, s4, tl.where(nj == 5, s5, s6)))))
             e = e + kj * (1.0 + cj * cn + sj * sn)
     if GRAD:
-        w = _weight(g_ptr, 5, n_atoms, atom, m)
+        w = _weight(g_ptr, 5, n_atoms, atom, m, scal_ptr)
         mc, ms = zero, zero
         if NMAX >= 6:
             gc5, gs5, mc, ms = _back_step(gc5, gs5, gc6, gs6, c5, s5, c1, s1, mc, ms)
@@ -452,7 +455,7 @@ def _valence(vec_ptr, out_ptr, g_ptr, gvec_ptr, vir_ptr, scal_ptr, n_atoms,
 class ValenceTable:
     """What the valence kernels read for the terms of a step plan: per kind, the count, the first row of
     every vector the kind uses in the plan's stacked bonded vectors, the atom (or atoms) its energy goes
-    to and its parameters, plus the float64 constants and the switches of the forms.
+    to and its parameters, plus the constants and the switches of the forms.
 
     Parameters
     ----------
@@ -462,7 +465,8 @@ class ValenceTable:
         Per kind (``"bond"``, ``"angle"``, ``"strbnd"``, ``"urey"``, ``"opbend"``, ``"torsion"``) a tuple of
         its count, its first rows and its tensors, in the order of the kernel's arguments.
     scalars : Tensor
-        The float64 constants, in the order of :data:`SCALARS`.
+        The constants, in the order of :data:`SCALARS`: float64, or float32 for the kernels to compute
+        in float32 throughout (a pure float32 model).
     inplane, allinger : bool
         Whether in-plane angles occur and whether the out-of-plane bends take Allinger's angle.
     nmax, slots : int
@@ -504,13 +508,13 @@ def _launch(vec: Tensor, out: Tensor, g: Tensor, gvec: Tensor, table: ValenceTab
 def energies_and_gradient(vec: Tensor, table: ValenceTable) -> tuple:
     """The per-atom rows ``(8, N)`` of the valence terms, the gradient of their sum with respect to the
     stacked bonded vectors ``vec`` ``(M, 3)`` and the sum of every vector times its gradient ``(3, 3)``
-    in float64 (no autograd)."""
+    in the dtype of the table's constants, float64 unless they are float32 (no autograd)."""
     vec = vec.contiguous()
     out = torch.zeros(len(TERMS), table.n_atoms, dtype=vec.dtype, device=vec.device)
     _launch(vec, out, out, vec, table, False)
     unit = table.unit(vec)
     gvec = torch.zeros_like(vec)
-    virial = torch.zeros(3, 3, dtype=torch.float64, device=vec.device)
+    virial = torch.zeros(3, 3, dtype=table.scalars.dtype, device=vec.device)
     _launch(vec, unit, unit, gvec, table, True, virial)
     return out, gvec, virial
 

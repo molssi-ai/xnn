@@ -449,17 +449,21 @@ def test_direct_forces_of_a_molecule(fitted, data):
 
 
 def test_float32_matches_float64(fitted, data):
-    """A float32 model keeps float64 coefficients and arithmetic; only its inputs are rounded."""
-    out = {}
-    for dtype in (torch.float64, torch.float32):
-        m = SGDML(data["z"].tolist(), sigma=fitted.sigma)
-        m.load_state_dict(fitted.state_dict())
-        m.set_kernel(fitted.sigma)
-        m = m.to(dtype)
-        out[dtype] = ForceStressOutput(m)(collate(_graphs(data, [70, 71], dtype=dtype, labels=False)))
+    """The model computes in float64 only: a cast to float32 warns and leaves it float64, and float32
+    positions are converted (only they are rounded)."""
+    from xnn.krnn.models import Float64OnlyWarning
+
+    m = SGDML(data["z"].tolist(), sigma=fitted.sigma)
+    m.load_state_dict(fitted.state_dict())
+    m.set_kernel(fitted.sigma)
+    with pytest.warns(Float64OnlyWarning, match="float64 only"):
+        assert m.to(torch.float32) is m
+    assert all(b.dtype == torch.float64 for b in m.buffers() if b.is_floating_point())
+    out = {dtype: ForceStressOutput(m)(collate(_graphs(data, [70, 71], dtype=dtype, labels=False)))
+           for dtype in (torch.float64, torch.float32)}
     e64, e32 = out[torch.float64], out[torch.float32]
-    assert m.train_weights.dtype == torch.float64 and e32["forces"].dtype == torch.float32
-    assert (e32["energy"].double() - e64["energy"]).abs().max() < 1e-6 * e64["energy"].abs().max()
+    assert e32["energy"].dtype == torch.float64 and e32["forces"].dtype == torch.float32
+    assert (e32["energy"] - e64["energy"]).abs().max() < 1e-6 * e64["energy"].abs().max()
     assert (e32["forces"].double() - e64["forces"]).abs().max() < 1e-4 * e64["forces"].abs().max()
 
 

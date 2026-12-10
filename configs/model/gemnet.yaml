@@ -25,5 +25,6 @@ extra:
   p: 5
   quadruplets: true               # false: GemNet-T (one-hop message passing only)
   direct_forces: false            # true: GemNet-dQ / -dT
+  pure_float32: false             # float32 models: every step in float32, energy sums included (false: float64 sums)
   # species: [1, 6, 8]
   # atomic_energies: average      # per-element reference energies from the training set

@@ -39,17 +39,18 @@ def _devices():
 
 
 @pytest.mark.parametrize("device", _devices())
+@pytest.mark.parametrize("searched", [True, False])
 @pytest.mark.parametrize("stride, padding, groups", [(1, 1, 1), (2, 2, 1), (1, 1, 2)])
-def test_searched_conv_value_and_derivatives(device, stride, padding, groups):
+def test_searched_conv_value_and_derivatives(device, searched, stride, padding, groups):
     g = torch.Generator().manual_seed(0)
     x = torch.randn(2, 4, 6, 6, 6, generator=g, dtype=torch.float64).to(device).requires_grad_()
     w = torch.randn(3 * groups, 4 // groups, 3, 3, 3, generator=g, dtype=torch.float64).to(device).requires_grad_()
     ref = F.conv3d(x, w, stride=stride, padding=padding, groups=groups)
-    out = conv3d(x, w, stride=stride, padding=padding, groups=groups)
+    out = conv3d(x, w, stride=stride, padding=padding, groups=groups, searched=searched)
     assert torch.allclose(out, ref, rtol=1e-12, atol=1e-12)
 
     def fn(a, b):
-        return conv3d(a, b, stride=stride, padding=padding, groups=groups)
+        return conv3d(a, b, stride=stride, padding=padding, groups=groups, searched=searched)
     assert torch.autograd.gradcheck(fn, (x, w))
     assert torch.autograd.gradgradcheck(fn, (x, w))
 
@@ -96,6 +97,14 @@ def _steerable(**kw):
 def _cnn3d(**kw):
     torch.manual_seed(0)
     m = CNN3D(species=SPECIES, cutoff=4.0, grid_size=9, channels=(6, 8, 8), kernel_size=3, **kw)
+    torch.nn.init.normal_(m.readout[-1].weight)
+    torch.nn.init.normal_(m.readout[-1].bias)
+    return m
+
+
+def _cnn3d_wide():
+    torch.manual_seed(0)
+    m = CNN3D(species=SPECIES, cutoff=4.0, grid_size=17, channels=(32, 64, 64), kernel_size=3)
     torch.nn.init.normal_(m.readout[-1].weight)
     torch.nn.init.normal_(m.readout[-1].bias)
     return m
@@ -157,3 +166,35 @@ def test_fast_path_falls_back_on_cpu(name):
     e_f, f_f, _ = _outputs(fast, g, False)
     assert not any(m.fast_active for m in fast.__dict__["_fast_blocks"])
     assert torch.equal(e_f, e_r) and torch.equal(f_f, f_r)
+
+
+@pytest.mark.skipif(not CUDA, reason="cuDNN takes TF32 on the GPU only")
+@pytest.mark.parametrize("name", ["se3cnn", "cnn3d_wide"])
+def test_float32_reference_ignores_tf32(name):
+    """With TF32 allowed, the float32 reference keeps its energies, forces and gradients at float32 round-off."""
+    torch.backends.cudnn.allow_tf32 = True
+    ref = _steerable() if name == "se3cnn" else _cnn3d_wide()
+    ref = ref.to("cuda", torch.float64).set_use_fast(False)
+    model = copy.deepcopy(ref).float()
+    e_r, f_r, g_r = _outputs(ref, _batch("cuda", torch.float64), True)
+    e, f, g = _outputs(model, _batch("cuda", torch.float32), True)
+    assert float((e.double() - e_r).abs().max()) / max(float(e_r.abs().max()), 1.0) < 1e-6
+    assert float((f.double() - f_r).abs().max()) / float(f_r.abs().max()) < 1e-5
+    scale = max(float(t.abs().max()) for t in g_r.values())
+    for k in g_r:
+        assert float((g[k].double() - g_r[k]).abs().max()) / scale < 1e-5, k
+
+
+@pytest.mark.parametrize("name", ["se3cnn", "cnn3d"])
+def test_float32_reference_block_matches_the_plain_convolution(name, monkeypatch):
+    """The default-format block taken by a float32 GPU reference gives the plain convolution's outputs (CPU)."""
+    import xnn.cnn.fast as fast
+    ref = MODELS[name]().float().set_use_fast(False)
+    model = copy.deepcopy(ref)
+    e_r, f_r, g_r = _outputs(ref, _batch("cpu", torch.float32), True)
+    calls = []
+    monkeypatch.setattr(fast, "float32_reference", lambda x: calls.append(x.dtype) or x.dtype == torch.float32)
+    e, f, g = _outputs(model, _batch("cpu", torch.float32), True)
+    assert calls and torch.allclose(e, e_r, rtol=1e-5, atol=1e-5) and torch.allclose(f, f_r, rtol=1e-4, atol=1e-5)
+    for k in g_r:
+        assert torch.allclose(g[k], g_r[k], rtol=1e-4, atol=1e-5), k

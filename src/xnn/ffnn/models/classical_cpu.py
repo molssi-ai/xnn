@@ -1,6 +1,7 @@
 """The classical kernels on the CPU: :func:`xnn.common.cpu_kernels.launch` runs them as C++ loops, with the
 lane-wise twins of the helpers that reduce over a block, and :class:`Plan` holds the launches of one
 molecular-dynamics step."""
+import math
 from typing import Optional
 
 import torch
@@ -19,7 +20,7 @@ cpu_kernels.override(K._cell_grad, '''
 def _cell_grad(gcell_ptr, bat_ptr, s_ptr, a, e, m, gx, gy, gz):
     c = tl.load(bat_ptr + a, mask=m, other=0).to(tl.int64) * 9
     for i in tl.static_range(3):
-        si = tl.load(s_ptr + e * 3 + i, mask=m, other=0.0).to(tl.float64)
+        si = tl.load(s_ptr + e * 3 + i, mask=m, other=0.0).to(gcell_ptr.dtype.element_ty)
         tl.atomic_add(gcell_ptr + c + 3 * i, si * gx, mask=m, sem="relaxed")
         tl.atomic_add(gcell_ptr + c + 3 * i + 1, si * gy, mask=m, sem="relaxed")
         tl.atomic_add(gcell_ptr + c + 3 * i + 2, si * gz, mask=m, sem="relaxed")
@@ -33,10 +34,10 @@ ROW_LANES = 1
 @triton.jit
 def _moved(new_ptr, pos_ptr, ref_ptr, sc_ptr, out_ptr, n, BLOCK: tl.constexpr):
     """Copy the new positions ``(n, 3)`` into ``pos`` and count the atoms more than ``sc[0]`` (half the skin)
-    from ``ref`` into ``out``."""
+    from ``ref`` into ``out``; the squared distances in the precision of ``sc``."""
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
     m = e < n
-    d2 = tl.zeros([BLOCK], dtype=tl.float64)
+    d2 = tl.zeros([BLOCK], dtype=sc_ptr.dtype.element_ty)
     for c in tl.static_range(3):
         x = tl.load(new_ptr + e * 3 + c, mask=m, other=0.0)
         tl.store(pos_ptr + e * 3 + c, x, mask=m)
@@ -52,7 +53,7 @@ def _forces(g_ptr, f_ptr, n, BLOCK: tl.constexpr):
     e = (tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)).to(tl.int64)
     m = e < n
     tl.store(f_ptr + e, -tl.load(g_ptr + e, mask=m, other=0.0), mask=m)
-    tl.store(g_ptr + e, tl.zeros([BLOCK], dtype=tl.float64), mask=m)
+    tl.store(g_ptr + e, tl.zeros([BLOCK], dtype=g_ptr.dtype.element_ty), mask=m)
 
 
 @triton.jit
@@ -150,7 +151,7 @@ def stepper_pairs(pos: Tensor, cutoff: float, grid: tuple, rows: Optional[tuple]
     from xnn.common.data.grid_pairs import all_pairs_staged, grid_pairs_staged
     lengths = grid[0] if isinstance(grid, tuple) else grid
     n = int(pos.shape[0])
-    volume = float(torch.prod(lengths.double()))
+    volume = math.prod(lengths.tolist())
     # room for every partner of the atom with the most (an atom's partners k > i are at most all its neighbors)
     cap = min(int(1.3 * n / volume * 4.0 / 3.0 * 3.141592653589793 * cutoff ** 3) + 32, n)
     out = _slots(work, "slots", n * (cap + 1))
@@ -171,7 +172,9 @@ def stepper_pairs(pos: Tensor, cutoff: float, grid: tuple, rows: Optional[tuple]
             far = torch.zeros(n, dtype=pos.dtype)
             L = lengths.to(pos.dtype).contiguous()
             cpu_kernels.launch(_excl_reach, (n,), rows[0], rows[1], pos, 1.0 / L, L, far, BLOCK=1)
-            reach = float(far.max()) * (1.0 + 1.0e-9) + 1.0e-12 if n else 0.0
+            # the kept test forms its distances from the image offsets: the reach padded by their round-off
+            pad = 8.0 * torch.finfo(pos.dtype).eps * (float(pos.abs().max()) + float(L.max())) if n else 0.0
+            reach = (math.sqrt(float(far.max())) + pad) ** 2 * (1.0 + 1.0e-9) + 1.0e-12 if n else 0.0
         sc = torch.tensor([reach, float("inf") if inner is None else float(inner) ** 2], dtype=pos.dtype)
         scratch = _slots(work, "scratch", int(k.numel()))
         xp, xk = (rows[0], rows[1]) if rows is not None else (counts, counts)
@@ -212,7 +215,7 @@ def small_cell(pos: Tensor, cutoff: float, cell: Optional[Tensor], pbc: Optional
         return None
     if int(pos.shape[0]) > ALL_PAIRS_ATOMS or not cpu_kernels.available():
         return None
-    rows = cell.detach().reshape(3, 3).double()
+    rows = cell.detach().reshape(3, 3)
     if bool((rows - torch.diag(torch.diagonal(rows))).abs().max() > 0):
         return None
     lengths = torch.diagonal(cell.detach().reshape(3, 3)).abs()
@@ -306,9 +309,9 @@ def _hb_emit(pos_ptr, hyd_ptr, sc_ptr, idx_ptr, sh_ptr, d, a, c, w, sign, H, R: 
             tl.store(idx_ptr + w, d)
             tl.store(idx_ptr + H + w, h)
             tl.store(idx_ptr + 2 * H + w, a)
-            tl.store(sh_ptr + 3 * w + 0, sign * (c // 9 - 1).to(tl.float64))
-            tl.store(sh_ptr + 3 * w + 1, sign * ((c // 3) % 3 - 1).to(tl.float64))
-            tl.store(sh_ptr + 3 * w + 2, sign * (c % 3 - 1).to(tl.float64))
+            tl.store(sh_ptr + 3 * w + 0, sign * (c // 9 - 1).to(sh_ptr.dtype.element_ty))
+            tl.store(sh_ptr + 3 * w + 1, sign * ((c // 3) % 3 - 1).to(sh_ptr.dtype.element_ty))
+            tl.store(sh_ptr + 3 * w + 2, sign * (c % 3 - 1).to(sh_ptr.dtype.element_ty))
             for q in tl.static_range(3):
                 v = tl.load(pos_ptr + 3 * d + q) - tl.load(pos_ptr + 3 * h + q)
                 tl.store(sh_ptr + 3 * H + 3 * w + q, -libdevice.rint(v * tl.load(sc_ptr + 1 + q)))
@@ -338,19 +341,21 @@ def _hb_write(beg_ptr, end_ptr, dst_ptr, code_ptr, pos_ptr, off_ptr, hyd_ptr, ac
 
 
 def hbond_triplets(rows: tuple, dst: Tensor, img: Tensor, pos: Tensor, lengths: Tensor, hyd: Tensor,
-                   acceptor: Tensor, cutoff: float, out: Optional[tuple] = None) -> tuple:
+                   acceptor: Tensor, cutoff: float, out: Optional[tuple] = None, keep_dtype: bool = False) -> tuple:
     """The hydrogen-bond triplets ``(donor, H, acceptor)`` ``(3, H)`` of a stepper's list (atom ``i``'s partners
     ``dst[beg[i]:end[i]]`` for ``rows`` ``(beg, end)`` of :func:`stepper_pairs`, one orthorhombic cell of edges
     ``lengths``) within ``cutoff``, once per hydrogen of the
     donor (``hyd`` ``(N, R)``, -1 padded), the pairs with the donor first then those with the acceptor first, and
     the image shifts ``(2, H, 3)`` of their donor-acceptor and hydrogen-donor vectors, and ``H``; written into the
     first ``H`` columns of the buffers ``out`` ``(3, C)``, ``(2, C, 3)`` where they fit (``idx`` and the shifts
-    are then those buffers)."""
+    are then those buffers); ``keep_dtype`` the cutoff test and the hydrogen-donor shifts in the precision of
+    ``pos`` instead of float64."""
     n = int(pos.shape[0])
     R = int(hyd.shape[1])
     one = torch.arange(-1, 2, dtype=pos.dtype)
     off = (torch.cartesian_prod(one, one, one) * lengths.to(pos.dtype)).contiguous()
-    sc = torch.cat([torch.tensor([float(cutoff) ** 2], dtype=torch.float64), 1.0 / lengths.double()])
+    wide = pos.dtype if keep_dtype else torch.float64
+    sc = torch.cat([torch.tensor([float(cutoff) ** 2], dtype=wide), 1.0 / lengths.to(wide)])
     hyd = hyd.to(torch.int64).contiguous()
     acc = acceptor.to(torch.int8).contiguous()
     nf, nb = torch.empty(n, dtype=torch.int64), torch.empty(n, dtype=torch.int64)
@@ -398,11 +403,12 @@ class BondedImages:
 
 class Moves:
     """The positions of a step copied into a stepper's buffer and its list's test (whether an atom moved by
-    more than half the skin) in one launch."""
+    more than half the skin) in one launch; ``keep_dtype`` the distances in the positions' precision instead of
+    float64."""
 
-    def __init__(self, new: Tensor, pos: Tensor, ref: Tensor, half_skin: float):
+    def __init__(self, new: Tensor, pos: Tensor, ref: Tensor, half_skin: float, keep_dtype: bool = False):
         self.count = torch.zeros(1, dtype=torch.int32)
-        sc = torch.tensor([float(half_skin)], dtype=torch.float64)
+        sc = torch.tensor([float(half_skin)], dtype=pos.dtype if keep_dtype else torch.float64)
         n = int(pos.shape[0])
         self.run = cpu_kernels.prepare(_moved, (triton.cdiv(n, 1024),), new, pos, ref, sc, self.count, n, BLOCK=1024)
 
@@ -441,15 +447,18 @@ class Plan:
     """The energy and the forces of one structure at the positions in ``pos`` (the tensor a stepper writes
     them into) from launches prepared once per list: each class of bonded terms and the pairs by one pass
     (:func:`~xnn.ffnn.models.classical_kernels._bonded_energy_forces`,
-    :func:`~xnn.ffnn.models.classical_kernels._pairs_energy_forces`)."""
+    :func:`~xnn.ffnn.models.classical_kernels._pairs_energy_forces`); ``keep_dtype`` the energies and the
+    forces accumulated in ``dtype`` instead of float64."""
 
-    def __init__(self, pos: Tensor, cell: Optional[Tensor], batch: Tensor, dtype: torch.dtype):
+    def __init__(self, pos: Tensor, cell: Optional[Tensor], batch: Tensor, dtype: torch.dtype,
+                 keep_dtype: bool = False):
         self.pos, self.cell, self.batch = pos, cell, batch
         self.dtype = dtype
+        self.acc = K._acc(dtype, keep_dtype)
         self.dt = tl.float64 if dtype == torch.float64 else tl.float32
         n = int(pos.shape[0])
-        self.gpos = torch.zeros(n, 3, dtype=torch.float64)
-        self.forces = torch.zeros(n, 3, dtype=torch.float64)
+        self.gpos = torch.zeros(n, 3, dtype=self.acc)
+        self.forces = torch.zeros(n, 3, dtype=self.acc)
         self.flip = cpu_kernels.prepare(_forces, (triton.cdiv(3 * n, 4096),), self.gpos, self.forces, 3 * n,
                                         BLOCK=4096)
         self.outs, self.specs = [], []
@@ -465,10 +474,10 @@ class Plan:
             return
         cell_t, bat_t, s_t, has = K._cell_args(self.pos, self.cell, self.batch, shifts)
         has = 2 if has and self.single else has
-        sc = K._scalars((float(tiny), float(bound)) + tuple(float(x) for x in extra), self.pos.device)
+        sc = K._scalars((float(tiny), float(bound)) + tuple(float(x) for x in extra), self.pos.device, self.acc)
         params = tuple(p.detach().contiguous() for p in params)
         params = params + (self.pos,) * (6 - len(params))
-        out = torch.zeros(1, dtype=torch.float64)
+        out = torch.zeros(1, dtype=self.acc)
         opts = dict(FORM=0, S=1, NMAX=1)
         if kind == "torsion":
             opts.update(options or {})
@@ -497,7 +506,7 @@ class Plan:
         if not E:
             return
         sc = K._scalars((float(ke), float(tiny), float(cutoff) ** 2, float(cutoff - width),
-                         1.0 / width if width > 0 else 0.0), self.pos.device)
+                         1.0 / width if width > 0 else 0.0), self.pos.device, self.acc)
         # the list as 32-bit atoms and 8-bit image shifts: a pair kernel on a CPU streams its list from memory
         if int(self.pos.shape[0]) < 2 ** 31:
             src = None if src is None else src.to(torch.int32)
@@ -512,7 +521,7 @@ class Plan:
             small = not live and (shifts.dtype == torch.int8 or float(shifts.abs().max()) <= 127)
             s_t = shifts.to(torch.int8 if small else self.pos.dtype).contiguous()
             has = 2 if self.single else True
-        out = torch.zeros(2, dtype=torch.float64)
+        out = torch.zeros(2, dtype=self.acc)
         q_t, tab_t = q.detach().contiguous().to(self.dtype), table.detach().contiguous().to(self.dtype)
         if by_rows and (images or not has or self.single):
             n = int(self.pos.shape[0])
@@ -550,19 +559,24 @@ class Plan:
         self.outs.append(out)
 
     def __call__(self, energy: bool = True) -> tuple:
-        """The energy (float64, a 0-d tensor; ``None`` without ``energy``, the kernels then sum no energy) and the
-        forces ``(N, 3)`` in the positions' precision."""
+        """The energy (float64, or the plan's precision with ``keep_dtype``; a 0-d tensor; ``None`` without
+        ``energy``, the kernels then sum no energy) and the forces ``(N, 3)`` in the positions' precision."""
         if energy not in self.sequences:
             # the launches in one parallel region, the forces from the gradient last
             runs = [cpu_kernels.prepare(kernel, grid, *args, **meta, **({"ENERGY": energy} if flag else {}))
                     for kernel, grid, args, meta, flag in self.specs]
             # the term kernels add into shared buffers with no barrier between them, the gradient summed once, the
-            # forces from it after
-            self.sequences[energy] = cpu_kernels.Deferred(runs, [self.flip])
+            # forces from it after (float64 buffers; in another precision each kernel sums its own adds in turn)
+            if self.acc == torch.float64:
+                self.sequences[energy] = cpu_kernels.Deferred(runs, [self.flip])
+            else:
+                self.sequences[energy] = cpu_kernels.Sequence(runs + [self.flip])
         for out in self.outs:
             out.zero_()
         self.sequences[energy]()
         forces = self.forces.to(self.pos.dtype, copy=True)
         if not energy:
             return None, forces
+        if self.acc != torch.float64:
+            return torch.cat(self.outs).sum(), forces
         return torch.tensor(sum(float(out.sum()) for out in self.outs), dtype=torch.float64), forces

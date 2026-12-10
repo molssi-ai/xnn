@@ -513,6 +513,10 @@ class DimeNet(InteratomicPotential):
     layers in the output blocks. Works for molecules and periodic systems
     (periodicity enters through the edge vectors).
 
+    The 2D basis is computed in float64 whatever the model dtype; with
+    ``pure_float32`` (see :func:`~xnn.common.models.base.set_pure_float32`) a
+    float32 model computes it in float32 as well.
+
     Parameters
     ----------
     n_features : int, optional

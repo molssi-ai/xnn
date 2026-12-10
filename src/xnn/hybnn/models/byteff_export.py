@@ -17,7 +17,7 @@ from torch import Tensor, nn
 
 from xnn.common.models.ops import cell_volume
 from xnn.common.models.pme import spline_moduli
-from xnn.ffnn.models.amoeba import _mutual_field_real
+from xnn.ffnn.models.amoeba import PURE_FLOAT32_POLAR_EPS, _mutual_field_real
 from xnn.ffnn.models.amoeba_ewald import (
     _first_stencils,
     _stencil_coefficients,
@@ -158,6 +158,7 @@ class ByteFFPolCellExport(nn.Module):
     wall: float
     damping: float
     alpha_e: float
+    self_field: float
     tolerance: float
     order: int
     polar_eps: float
@@ -187,8 +188,13 @@ class ByteFFPolCellExport(nn.Module):
         self.damping = float(model.dispersion_damping)
         self.alpha_e = float(model.ewald_alpha) if model.ewald_alpha is not None else \
             math.sqrt(-math.log(2.0 * tol)) / rc
+        # the self-field coefficient of the induced dipoles, a constant of the Ewald coefficient
+        self.self_field = float(self_field_coefficient(torch.tensor(self.alpha_e, dtype=torch.float64)))
         self.tolerance, self.order = tol, int(model.pme_order)
         self.polar_eps, self.max_iter, self.debye = float(model.polar_eps), int(model.max_iter), _DEBYE
+        if bool(getattr(model, "pure_float32", False)) and dtype == torch.float32:
+            # a pure float32 model solves no tighter than the float32 level (see ByteFFPol.polar_eps)
+            self.polar_eps = max(self.polar_eps, PURE_FLOAT32_POLAR_EPS)
         self.grid = [] if model.pme_grid is None else [int(k) for k in model.pme_grid]
         self.sizes = [int(k) for k in plan["sizes"]]
         b, a, p = plan["bonds"], plan["angles"], plan["pairs"]
@@ -296,7 +302,7 @@ class ByteFFPolCellExport(nn.Module):
         # energy -C/2 mu.E with the gradient of its variational form C (-mu.E + mu.A mu / 2) at those dipoles
         alpha = self.alpha
         polar = alpha > 0
-        coef = float(self_field_coefficient(torch.tensor(self.alpha_e, dtype=torch.float64)))
+        coef = self.self_field
         ik, ki = torch.cat([src, dst]), torch.cat([dst, src])
         with torch.no_grad():
             mu = self._solve(field.detach(), alpha, polar, vn.detach(), D1u.detach(), D2u.detach(), ik, ki,

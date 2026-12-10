@@ -17,6 +17,7 @@ extra:
   readout: mlp                  # mlp | gated (gated MLP on the feature projection)
   readout_hidden: null          # hidden widths; null: [F/2] for mlp, [F, F, F] for gated
   self_pairs: true              # every atom is its own neighbor
+  pure_float32: false           # float32 models: every step in float32, energy sums included (false: float64 sums)
   # species: [1, 6, 8]
   # atomic_energies: average    # per-element reference energies from the training set
 # The MatGL MatPES models (TensorNet.from_foundation) use:

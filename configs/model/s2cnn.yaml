@@ -11,6 +11,7 @@ extra:
   species: [1, 6, 7, 8, 16]
   radius: 0.48
   bandwidth: 10
+  pure_float32: false # float32 models: every step in float32, energy sums included (false: float64 sums)
   # features: [20, 40, 60, 80, 160]
   # bandwidths: [10, 8, 6, 4, 2]
   # exponent: 1                   # the reference data script uses 2

@@ -4,8 +4,9 @@ Covers the Cartesian angular basis, the symmetrized B-feature counts, model
 equivariance / force co-rotation, flexible message-passing depth, periodic
 stress, upstream constructor-key translation, and -- when the original
 ``cace`` package is installed -- machine-precision weight-transplant fidelity
-against it.
+against it (float32 round-off in float32).
 """
+import copy
 import os
 
 import numpy as np
@@ -167,8 +168,26 @@ def test_upstream_cace_key_translation():
     assert m.atom_ref.weight[8].item() == -2.5
 
 
-def test_fidelity_vs_original_cace():
-    """Weight transplant from the original cace gives identical E and F."""
+def _cace_energy_forces(up, readout, g):
+    """Energy and forces of an upstream cace model on ``g``, with the default dtype that of ``g.pos``."""
+    from float32_fidelity import default_dtype
+
+    dtype = g.pos.dtype
+    cell = g.cell[0] if g.cell is not None else torch.zeros(3, 3, dtype=dtype)
+    data = {"positions": g.pos.detach().clone().requires_grad_(True),
+            "atomic_numbers": g.atomic_numbers,
+            "edge_index": g.edge_index,
+            "shifts": g.cell_shifts.to(dtype) @ cell,
+            "batch": g.batch, "cell": cell.unsqueeze(0)}
+    with default_dtype(dtype):  # the upstream one-hot encoding takes the default dtype
+        energy = readout(up(data))["energy"].sum()
+        forces = -torch.autograd.grad(energy, data["positions"])[0]
+    return {"energy": energy.detach(), "forces": forces}
+
+
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+def test_fidelity_vs_original_cace(dtype):
+    """Weight transplant from the original cace gives identical E and F, in float32 to float32 round-off."""
     pytest.importorskip("cace")
     from cace.modules import BesselRBF as UpBessel
     from cace.modules import PolynomialCutoff as UpPoly
@@ -218,6 +237,17 @@ def test_fidelity_vs_original_cace():
                 x.readout_mlp[2 * j].bias.copy_(dense.linear.bias)
             x.readout_linear.weight.copy_(readout.linear_nn.linear.weight)
             x.readout_linear.bias.copy_(readout.linear_nn.linear.bias)
+
+        if dtype == "float32":
+            from float32_fidelity import float32_scores, rounded_graphs
+
+            wide, narrow = rounded_graphs(g, CUT)
+            up32, readout32 = copy.deepcopy(up).float(), copy.deepcopy(readout).float()
+            scores = float32_scores(ForceStressOutput(copy.deepcopy(x).float())(narrow),
+                                    _cace_energy_forces(up32, readout32, narrow),
+                                    _cace_energy_forces(up, readout, wide))
+            assert max(scores.values()) <= 1.0, (periodic, scores)
+            continue
 
         e_up = out["energy"].sum()
         f_up = -torch.autograd.grad(e_up, data["positions"])[0]

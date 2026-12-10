@@ -255,6 +255,20 @@ Currently, the following datasets are available:
     ``energy`` (``adsorption`` or ``total``), ``n_train``, ``n_val``,
     ``seed``, ``return_info`` (system ids, atom tags, reference energies).
 
+- ``omol``: OMol25, molecular wB97M-V/def2-TZVPD energies and forces with total
+  charges and spin multiplicities for biomolecules, metal complexes and
+  electrolytes (`Levine et al., arXiv:2505.08762
+  <https://doi.org/10.48550/arXiv.2505.08762>`_). xnn does not ship this data.
+  It is downloaded on first use under the CC BY 4.0 license of OMol25, and the
+  first download warns that using the data means accepting that license.
+  Reading the archives needs the ``hub`` extra (``lmdb``).
+
+  - Available arguments: ``subset`` (``val_neutral`` by default, 119 MB; then
+    ``test``, ``val``, ``train_4M``, ``train_neutral`` and ``train``, up to
+    456 GB), ``max_structures`` to read only the first structures of a large
+    archive, ``split`` (``train`` / ``val``, or ``all``), ``units`` (``eV`` or
+    ``kcal/mol``), ``n_train``, ``n_val``, ``seed``, ``return_info``.
+
 - ``argon_md``: periodic argon with energies, forces and stress, bundled
   with the repository. This dataset is used by several example notebooks.
 - ``lode_dimers``: the LODE non-bonded sets (biomolecular dimers, monomers,
@@ -308,7 +322,7 @@ Currently, the following datasets are available:
 
 Files are cached and MD5-verified under ``datasets/<name>/``. The directory can
 also be set by ``cache_dir`` argument or by setting the environment variables
-``XNN_DATASETS`` or ``XNN_CACHE``. The ANI sets need the ``hub`` extra
+``XNN_DATASETS`` or ``XNN_CACHE``. The ANI sets and OMol25 need the ``hub`` extra
 dependency installed. The :ref:`howto-load-datasets` has examples per dataset
 and the :ref:`developer-guide-extending` guide shows how to register a new
 dataset in the data hub.

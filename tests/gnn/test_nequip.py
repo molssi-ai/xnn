@@ -3,8 +3,11 @@
 Covers the exact e3nn-Gate stand-in, model equivariance / force co-rotation,
 periodic stress, the flexible number of layers, TorchScript/LAMMPS export,
 upstream yaml key translation, and -- when the original ``nequip`` package is
-installed -- machine-precision weight-transplant fidelity to it.
+installed -- machine-precision weight-transplant fidelity to it (float32
+round-off in float32).
 """
+import copy
+
 import numpy as np
 import pytest
 import torch
@@ -188,8 +191,9 @@ def test_upstream_nequip_key_translation():
     assert both.model.cutoff == 4.0
 
 
-def test_fidelity_vs_original_nequip():
-    """Weight transplant from the original nequip gives identical E and F."""
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+def test_fidelity_vs_original_nequip(dtype):
+    """Weight transplant from the original nequip gives identical E and F, in float32 to float32 round-off."""
     pytest.importorskip("nequip")
     from nequip.data import AtomicData, AtomicDataDict
     from nequip.data.transforms import TypeMapper
@@ -221,6 +225,18 @@ def test_fidelity_vs_original_nequip():
             seq.conv_to_output_hidden.linear.state_dict())
         x.output_hidden_to_scalar.load_state_dict(
             seq.output_hidden_to_scalar.linear.state_dict())
+
+    if dtype == "float32":
+        from float32_fidelity import float32_scores, nequip_energy_forces, rounded_graphs
+
+        wide, narrow = rounded_graphs(structure_to_graph({"pos": pos, "atomic_numbers": Z}, CUTOFF), CUTOFF)
+        gm32 = copy.deepcopy(gm).float()
+        gm32.model_dtype = torch.float32  # the upstream casts its inputs to this dtype
+        scores = float32_scores(ForceStressOutput(copy.deepcopy(x).float())(narrow),
+                                nequip_energy_forces(gm32, narrow, CUTOFF, ["H", "C", "O"]),
+                                nequip_energy_forces(gm, wide, CUTOFF, ["H", "C", "O"]))
+        assert max(scores.values()) <= 1.0, scores
+        return
 
     tm = TypeMapper(chemical_symbols=["H", "C", "O"])
     dd = AtomicData.to_AtomicDataDict(tm(AtomicData.from_points(

@@ -16,7 +16,8 @@ same operator another way:
   every column, and ``B^H (g S)`` back onto the atoms) and no trigonometry.
   ``G`` and ``-G`` contribute equally, so only half of the set is kept, with
   twice the weight. The tables are formed in float64 from float64 phases, so
-  in float32 they are more accurate than the reference's float32 phases.
+  in float32 they are more accurate than the reference's float32 phases
+  (``keep_dtype`` forms them, and the preconditioner, in the system's dtype).
 * **Real space.** The screened kernel of the neighbor list becomes a sparse
   CSR matrix (images of the same pair merged), applied with one sparse
   matrix product.
@@ -91,9 +92,9 @@ class FastEEQSystem(EEQSystem):
                  alpha: float = 0.0, gvec: Optional[Tensor] = None,
                  gfac: Optional[Tensor] = None, grid: Optional[Tensor] = None,
                  solver: str = "auto", reuse=None, signature: Optional[tuple] = None,
-                 cell: Optional[Tensor] = None):
+                 cell: Optional[Tensor] = None, keep_dtype: bool = False):
         super().__init__(diag, rad, pos, edge_index, edge_vec, alpha, gvec, gfac, grid,
-                         solver, reuse, signature)
+                         solver, reuse, signature, keep_dtype)
         if solver == "auto":
             self.solver = "lu" if self.n <= FAST_LU_MAX_ATOMS else "cg"
         self._main_norm: Optional[float] = None
@@ -137,7 +138,7 @@ class FastEEQSystem(EEQSystem):
         """The low-rank + diagonal preconditioner (periodic), or ``None`` (Jacobi)."""
         if not self.periodic or LOW_K_VECTORS <= 0 or self._grid_half.shape[0] == 0:
             return None
-        f64 = torch.float64
+        f64 = self.pos.dtype if self.keep_dtype else torch.float64
         weights = self._w_half.to(f64)
         n_low = min(LOW_K_VECTORS, int(weights.shape[0]))
         low = torch.topk(weights, n_low).indices
@@ -167,7 +168,7 @@ class FastEEQSystem(EEQSystem):
         if self._preconditioner is None:
             return r / self.diag[:, None]
         u, d_inv, chol = self._preconditioner
-        y = d_inv[:, None] * r.to(torch.float64)
+        y = d_inv[:, None] * r.to(d_inv.dtype)
         s = torch.cholesky_solve(u.t() @ y, chol)
         return (y - d_inv[:, None] * (u @ s)).to(r.dtype)
 
@@ -178,8 +179,8 @@ class FastEEQSystem(EEQSystem):
         self._columns = PhaseColumns(self._grid_half)
         self._w_half = 2.0 * gfac[half]
         self._weight = self._columns.scatter(self._w_half)
-        # float64 phases theta_k = b_k . r of the detached geometry
-        theta = PhaseColumns.phases(self.pos, self._cell)
+        # float64 phases theta_k = b_k . r of the detached geometry (the system's dtype with keep_dtype)
+        theta = PhaseColumns.phases(self.pos, self._cell, self.keep_dtype)
         self._theta = theta
         self._p3 = self._columns.axis_table(theta, self._cdtype)           # (N, n_m3)
         self._p3_conj = self._p3.conj().resolve_conj()
@@ -322,7 +323,7 @@ class FastEEQSystem(EEQSystem):
     def _reciprocal_live(self, pos: Tensor, q: Tensor, cell: Tensor, weights: Tensor,
                          c0: int, c1: int) -> Tensor:
         """Columns ``c0:c1`` of ``A_rec(r, cell) q`` from live tensors (differentiable)."""
-        theta = PhaseColumns.phases(pos, cell)
+        theta = PhaseColumns.phases(pos, cell, self.keep_dtype)
         table = self._columns.column_table(theta, c0, c1, self._cdtype)   # (c, N)
         p3 = self._columns.axis_table(theta, self._cdtype)                 # (N, n_m3)
         s = structure_factors(self._columns, table, p3, q[:, None])[:, 0]  # (c, n_m3)

@@ -22,6 +22,31 @@ from ..data import AtomicGraph
 from .ops import cell_volume
 
 
+def dtype_source(model: nn.Module) -> Optional[tuple]:
+    """The tensor that gives a model's floating dtype, as ``(owner, name, tensor)``.
+
+    It is the first floating parameter (``owner`` and ``name`` are ``None``),
+    or without one the first floating buffer of ``owner`` under ``name``.
+    Submodules that compute in float64 whatever the model's dtype (a
+    ``computes_in_float64`` attribute, such as PM6 inside PM6-ML) are passed
+    over while another module holds a floating tensor. Returns ``None`` for a
+    model without floating tensors.
+    """
+    fixed = tuple(name + "." for name, m in model.named_modules()
+                  if name and getattr(m, "computes_in_float64", False))
+    for skip in ((fixed, ()) if fixed else ((),)):
+        for path, t in model.named_parameters():
+            if t.is_floating_point() and not path.startswith(skip):
+                return None, None, t
+        for path, owner in model.named_modules():
+            if (path + ".").startswith(skip):
+                continue
+            for name, t in owner._buffers.items():
+                if t is not None and t.is_floating_point():
+                    return owner, name, t
+    return None
+
+
 class ForceStressOutput(nn.Module):
     """Wrap a model to add conservative forces and the stress tensor.
 
@@ -73,25 +98,19 @@ class ForceStressOutput(nn.Module):
         self.cutoff = getattr(model, "cutoff", None)
 
     def _model_dtype(self):
-        """The floating dtype of the wrapped model: its first floating parameter, or without
-        one its first floating buffer, found once (a parameter keeps its identity under
-        ``.to()``, a buffer is checked against its module; walking the modules every call costs
-        a fraction of a millisecond)."""
+        """The floating dtype of the wrapped model (see :func:`dtype_source`), found once (a
+        parameter keeps its identity under ``.to()``, a buffer is checked against its module;
+        walking the modules every call costs a fraction of a millisecond)."""
         cached = self.__dict__.get("_dtype_source")
         if cached is not None and cached[0] is self.model:
             owner, name, t = cached[1], cached[2], cached[3]
             if owner is None or owner._buffers.get(name) is t:
                 return t.dtype
-        for t in self.model.parameters():
-            if t.is_floating_point():
-                self.__dict__["_dtype_source"] = (self.model, None, None, t)
-                return t.dtype
-        for owner in self.model.modules():
-            for name, t in owner._buffers.items():
-                if t is not None and t.is_floating_point():
-                    self.__dict__["_dtype_source"] = (self.model, owner, name, t)
-                    return t.dtype
-        return None
+        found = dtype_source(self.model)
+        if found is None:
+            return None
+        self.__dict__["_dtype_source"] = (self.model, *found)
+        return found[2].dtype
 
     def forward(self, data: AtomicGraph, plan: Optional[Any] = None) -> dict[str, Tensor]:
         """Run the wrapped model and add forces and stress via autograd.
@@ -129,6 +148,14 @@ class ForceStressOutput(nn.Module):
         corresponding gradient is unused and the associated forces/stress default
         to zeros instead of raising.
         """
+        scope = getattr(self.model, "evaluation_scope", None)
+        if callable(scope):
+            # the model's context for the whole evaluation, autograd's force pass included
+            with scope(data):
+                return self._outputs(data, plan)
+        return self._outputs(data, plan)
+
+    def _outputs(self, data: AtomicGraph, plan: Optional[Any] = None) -> dict[str, Tensor]:
         create_graph = self.training  # needed for force-loss backprop
 
         # a model that forms its forces and strain derivative itself in evaluation (a standalone

@@ -15,7 +15,8 @@ factors tabulated, ``B (C, N)`` over the columns and ``P (N, 2 M_3 + 1)`` over
 ``m_3``: the structure factors of every column are one complex matrix product
 ``B (v P)``, and the trigonometry drops from ``N N_G`` to ``N (C + 2 M_3 + 1)``
 values. The phases are formed in float64, so float32 runs keep accurate
-phases even at large ``|G . r|``.
+phases even at large ``|G . r|`` (a pure float32 model forms them in float32:
+``keep_dtype`` of :meth:`PhaseColumns.phases`).
 
 :class:`PhaseColumns` holds the grouping; the callers keep their own vector
 sets and weights, so the sums are the reference sums term by term.
@@ -74,24 +75,27 @@ class PhaseColumns:
         self.n_m3 = 2 * self.m3_max + 1
 
     @staticmethod
-    def phases(pos: Tensor, cell: Tensor) -> Tensor:
+    def phases(pos: Tensor, cell: Tensor, keep_dtype: bool = False) -> Tensor:
         """Phases ``theta (N, 3)`` with ``theta_ik = b_k dot r_i``, in float64 (differentiable).
 
         ``cell`` rows are the lattice vectors; ``b_k`` satisfy ``b_k . a_l =
-        2 pi delta_kl``.
+        2 pi delta_kl``. With ``keep_dtype`` the phases, and the tables
+        :meth:`column_table` and :meth:`axis_table` build from them, are
+        formed in the dtype of ``pos`` instead.
         """
-        recip = _TWO_PI * torch.linalg.inv(cell.to(torch.float64)).t()
-        return pos.to(torch.float64) @ recip.t()
+        dtype = pos.dtype if keep_dtype else torch.float64
+        recip = _TWO_PI * torch.linalg.inv(cell.to(dtype)).t()
+        return pos.to(dtype) @ recip.t()
 
     def column_table(self, theta: Tensor, c0: int, c1: int, cdtype: torch.dtype) -> Tensor:
         """``B[c, i] = exp(i (m_1 theta_1 + m_2 theta_2))`` for columns ``c0:c1``, ``(c, N)``."""
-        cols = self.cols[c0:c1].to(torch.float64)
+        cols = self.cols[c0:c1].to(theta.dtype)
         phase = cols[:, 0:1] * theta[:, 0][None, :] + cols[:, 1:2] * theta[:, 1][None, :]
         return unit(phase).to(cdtype)
 
     def axis_table(self, theta: Tensor, cdtype: torch.dtype) -> Tensor:
         """``P[i, m] = exp(i m theta_3)`` for ``m`` from ``-M_3`` to ``M_3``, shape ``(N, 2 M_3 + 1)``."""
-        m3 = torch.arange(-self.m3_max, self.m3_max + 1, device=theta.device, dtype=torch.float64)
+        m3 = torch.arange(-self.m3_max, self.m3_max + 1, device=theta.device, dtype=theta.dtype)
         return unit(theta[:, 2:3] * m3[None, :]).to(cdtype)
 
     def scatter(self, values: Tensor, c0: int = 0, c1: int = -1) -> Tensor:

@@ -5,9 +5,9 @@
 Labelled geometries of an ethanol-like molecule come from a Morse pair potential
 (built in code). For every case the sGDML package trains a model, which is loaded
 into xnn (:func:`xnn.krnn.common.sgdml_io.load_sgdml_model`) and compared on test
-geometries in float64 and float32. The package computes in float64 only (its torch
-backend rounds positions to float32 first), so a float32 model is compared with the
-package on float32-rounded positions. The fit is checked by refitting with
+geometries in float64 and float32. The package and xnn compute in float64 only (the
+package's torch backend rounds positions to float32 first), so the model is compared
+with the package on float32-rounded positions as well. The fit is checked by refitting with
 :func:`xnn.krnn.common.sgdml_fit.fit_sgdml` on the same training geometries and
 permutations, in float64 and from float32-rounded labelled geometries, and the
 symmetry search by comparing the recovered permutations. ``use_fast`` runs every
@@ -123,7 +123,7 @@ def _graphs(r, z, cutoff, dtype=torch.float64, energies=None, forces=None):
 
 
 def xnn_predict(model, r, z, dtype=torch.float64, use_fast=False):
-    model = model.to(dtype)
+    """Energies and forces of the model (which computes in float64) on positions given in ``dtype``."""
     model.set_use_fast(use_fast)
     out = ForceStressOutput(model)(collate(_graphs(r, z, model.cutoff, dtype)))
     return out["energy"].detach().double().numpy(), out["forces"].detach().double().numpy().reshape(r.shape)

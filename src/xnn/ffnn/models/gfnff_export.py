@@ -19,9 +19,11 @@ import torch
 from torch import Tensor, nn
 
 from xnn.common.models.dispersion import HARTREE
+from xnn.common.models.ops import cell_volume
 
 from . import gfnfflib as lib
 
+_NUMPY = {torch.float64: np.float64, torch.float32: np.float32}
 #: the buffers of the bound model that the export keeps, in this order (the first floating one sets its dtype)
 _KEPT = ("rcov", "numbers", "b_ij", "b_sh", "b_fp", "b_al", "b_k", "b_ra", "b_ci", "b_cj", "a_idx", "a_t0", "a_k",
          "arad", "t_idx", "t_n", "t_p0", "t_k", "i_idx", "i_neg", "i_c0", "i_k", "r_ij", "r_c", "r_m", "r_cut",
@@ -54,6 +56,12 @@ class _Terms(nn.Module):
 
     def _td(self, x: Tensor, dist: Tensor, rad: Tensor, p: Tensor, q: Tensor) -> Tensor:
         return 1.0 / (1.0 + self.tors_damp * (self._d(x, dist, p, q) / (rad[p] + rad[q])) ** 4)
+
+    def _scaled(self, g: Tensor) -> Tensor:
+        """The reference weights ``g`` times an exact power of two that brings each row's sum near one
+        (:func:`~xnn.ffnn.models.gfnff_periodic.scale_weights`)."""
+        norm = g.detach().sum(1, keepdim=True)
+        return g * (torch.frexp(norm)[0] / norm)
 
     def _hb_damp(self, rr: Tensor, rab: Tensor) -> Tensor:
         return 1.0 / (1.0 + (22.0 * rr / rab ** 2) ** 6) / (1.0 + (rab ** 2 / 85.0) ** 6)
@@ -122,6 +130,7 @@ class GFNFFExport(_Terms):
     hb_cut3: float
     xb_cut: float
     loose_fixed: bool
+    pure_float32: bool
 
     def __init__(self, model: nn.Module):
         super().__init__()
@@ -130,6 +139,8 @@ class GFNFFExport(_Terms):
         from .gfnff import DISPERSION_CUT
 
         dtype, device = model.rcov.dtype, model.rcov.device
+        # the option of the model at export: every table and step in its precision
+        self.pure_float32 = bool(model.pure_float32)
         self.cutoff = float(model.cutoff)
         self.n_atoms = int(model.num_atoms)
         self.bohr, self.hartree = float(lib.BOHR), float(HARTREE)
@@ -174,9 +185,10 @@ class GFNFFExport(_Terms):
         self.register_buffer("x_p", flt([lib.XB_C[z[xa]] / ((1.0 + 0.03 * math.exp(-15.0 * q[xa]))
                                                             * (1.0 + 0.03 * math.exp(15.0 * q[y])))
                                          for d, y, xa in xb]))
-        # the loose hydrogen bonds: per-atom tables (float64, cast per row as the model casts its rows), the
-        # fixed rows or the candidate pairs and H atoms of hb_rows
-        f64 = lambda v: torch.as_tensor(np.asarray(v, dtype=float)).to(device)  # noqa: E731
+        # the loose hydrogen bonds: per-atom tables (float64, cast per row as the model casts its rows; of the
+        # model's precision with pure_float32), the fixed rows or the candidate pairs and H atoms of hb_rows
+        wide = dtype if self.pure_float32 else torch.float64
+        f64 = lambda v: torch.as_tensor(np.asarray(v, dtype=float)).to(device, wide)  # noqa: E731
         self.register_buffer("l_rad", f64(at["rad"]))
         self.register_buffer("l_ac", f64(at["ac"]))
         self.register_buffer("l_bs", f64(at["bs"] * at["sq"]))
@@ -312,7 +324,7 @@ class GFNFFExport(_Terms):
         ck = (rik ** 2 + rjk ** 2 - rij ** 2) / (2 * rik * rjk)
         out.append((self.m_c * (3.0 * ci * cj * ck + 1.0) / (rij * rik * rjk) ** 3).sum())
         g = torch.exp(-4.0 * (logcn.unsqueeze(1) - self.d_ref) ** 2)
-        g = torch.where(self.d_valid, g, torch.zeros_like(g))
+        g = self._scaled(torch.where(self.d_valid, g, torch.zeros_like(g)))
         alpha = torch.einsum("nr,krn->nk", [g / g.sum(1, keepdim=True), self.d_alpha])
         c6 = (3.0 / math.pi) * (alpha * self.d_w) @ alpha.t()
         ij = torch.nonzero(torch.triu(dist < self.disp_cut, 1))
@@ -366,7 +378,7 @@ _KEPT_CELL = ("rcov", "numbers", "b_ij", "b_sh", "b_fp", "b_al", "b_k", "b_ra", 
               "r_m", "r_cut", "m_idx", "m_c", "d_zz", "d_ref", "d_valid", "d_alpha", "d_w", "d_q", "d_r06", "d_r08",
               "e_diag", "e_g", "e_x0", "e_kappa", "x_base", "x_shift", "x_wrap", "cn_shift", "b_acc", "b_accd")
 #: the hydrogen- and halogen-bond rows of a periodic model (kept in float64 and cast per evaluation, as the model
-#: casts them)
+#: casts them; of the model's precision with ``pure_float32``)
 _ROWS_CELL = ("bb_idx", "bb_sh", "bb_rr", "bb_p", "bb_cnb", "bb_nb", "bb_nbsh", "bb_nbm", "o1_rows", "o1_x",
               "o1_xsh", "o1_y", "o1_ysh", "o1_ym", "n2_rows", "n2_nb", "n2_nbsh", "bl_idx", "bl_sh", "bl_rr", "bl_ca",
               "bl_cb", "bl_ba", "bl_bb", "bl_qh", "xb_idx", "xb_sh", "xb_rad", "xb_p")
@@ -408,6 +420,7 @@ class GFNFFCellExport(_Terms):
     near_image: float
     gamma: float
     skin2: float
+    pure_float32: bool
 
     def __init__(self, model: nn.Module):
         super().__init__()
@@ -416,6 +429,9 @@ class GFNFFCellExport(_Terms):
         from . import gfnff_periodic as per
 
         dtype, device = model.rcov.dtype, model.rcov.device
+        # the option of the model at export: every table and step in its precision
+        self.pure_float32 = bool(model.pure_float32)
+        wide = dtype if self.pure_float32 else torch.float64
         self.cutoff = float(model.cutoff)
         self.n_atoms = int(model.num_atoms)
         self.bohr, self.hartree = float(lib.BOHR), float(HARTREE)
@@ -424,7 +440,7 @@ class GFNFFCellExport(_Terms):
         self.switch_cut = float(lib.HB_SWITCH_CUT)
         self.hb_cut, self.hb_cut3, self.xb_cut = float(lib.HB_CUT), float(lib.HB_CUT3), float(lib.XB_CUT)
         self.disp_cut, self.disp_list2, self.near_image = float(per.DISP_CUT), float(per.DISP_LIST2), per.NEAR_IMAGE
-        self.gamma = per.mean_gamma(model)
+        self.gamma = per.mean_gamma(model, self.pure_float32)
         # the rows stay valid while every atom is within half the skin of the positions they were chosen at
         self.skin2 = math.inf if model.fixed_lists else float(model.skin) ** 2
         for name in _KEPT_CELL:
@@ -434,15 +450,15 @@ class GFNFFCellExport(_Terms):
         for name in _ROWS_CELL:
             value = torch.as_tensor(np.asarray(rows[name]))
             if value.is_floating_point():
-                value = value.double()
+                value = value.to(wide)
             elif value.dtype != torch.bool:
                 value = value.long()
             self.register_buffer(name, value.to(device))
         con, tot = per._constraints(model, dtype, device)
         self.register_buffer("q_con", con)
         self.register_buffer("q_tot", tot)
-        self.register_buffer("ref", torch.as_tensor(np.asarray(model._ref, dtype=float)).to(device))
-        f64 = lambda v: torch.as_tensor(np.asarray(v, dtype=float)).to(device)  # noqa: E731
+        self.register_buffer("ref", torch.as_tensor(np.asarray(model._ref, dtype=float)).to(device, wide))
+        f64 = lambda v: torch.as_tensor(np.asarray(v, dtype=float)).to(device, wide)  # noqa: E731
         self.register_buffer("short", f64(per._SHORT))
         self.register_buffer("cube1", f64(per._CUBE1))
         self.register_buffer("cube2", f64(per._CUBE2))
@@ -454,7 +470,10 @@ class GFNFFCellExport(_Terms):
     def _translations(self, cellb: Tensor) -> Tensor:
         """The lattice shifts of the capped translation list of the dispersion
         (:func:`~xnn.ffnn.models.gfnfflib.translation_list`) for the cell ``cellb`` (Bohr)."""
-        cell = cellb.detach().double() * self.bohr / self.bohr
+        cell = cellb.detach()
+        if not self.pure_float32:
+            cell = cell.double()
+        cell = cell * self.bohr / self.bohr
         r = math.sqrt(self.disp_list2)
         h = 1.0 / torch.linalg.norm(torch.linalg.inv(cell), dim=0)
         k = [max(1, int(math.ceil(r / float(h[0])))), max(1, int(math.ceil(r / float(h[1])))),
@@ -465,7 +484,8 @@ class GFNFFCellExport(_Terms):
                                   torch.arange(-k[0], k[0] + 1, device=dev)], indexing="ij")
         p = torch.stack([a.reshape(-1), b.reshape(-1), c.reshape(-1)], 1)
         shell = p.abs().max(1)[0]
-        far = torch.linalg.norm(p.double() @ cell, dim=1) * (shell - 1).double() / shell.clamp_min(1).double()
+        far = torch.linalg.norm(p.to(cell.dtype) @ cell, dim=1) * (shell - 1).to(cell.dtype) \
+            / shell.clamp_min(1).to(cell.dtype)
         keep = (shell <= top) & ((shell < 2) | (far < r))
         p, shell = p[keep], shell[keep]
         order = torch.sort(shell, stable=True)[1]
@@ -474,7 +494,9 @@ class GFNFFCellExport(_Terms):
     def _eta(self, cellb: Tensor) -> float:
         """The Ewald splitting parameter (:func:`~xnn.ffnn.models.gfnff_periodic.ewald_eta`) of the cell ``cellb``
         (Bohr)."""
-        c = cellb.detach().double()
+        c = cellb.detach()
+        if not self.pure_float32:
+            c = c.double()
         vol = abs(float(torch.det(c)))
         rmin = float(torch.linalg.norm(self.short @ c, dim=1).min())
         gmin = float(torch.linalg.norm(self.short @ (2.0 * math.pi * torch.linalg.inv(c).t()), dim=1).min())
@@ -499,7 +521,7 @@ class GFNFFCellExport(_Terms):
         (:func:`~xnn.ffnn.models.gfnff_periodic._ewald_matrix`)."""
         n = x.shape[0]
         dt = x.dtype
-        vol = torch.abs(torch.det(cellb))
+        vol = cell_volume(cellb)
         f = (x.unsqueeze(0) - x.unsqueeze(1)) @ torch.linalg.inv(cellb)
         v = (f.unsqueeze(2) + self.cube1.to(dt).unsqueeze(0).unsqueeze(0)) @ cellb
         ln = torch.sqrt((v.detach() ** 2).sum(-1))
@@ -634,7 +656,7 @@ class GFNFFCellExport(_Terms):
         out.append((self.m_c * (3.0 * ci * cj * ck + 1.0) / (rij * rik * rjk) ** 3).sum())
         # dispersion over the capped translation list
         g = torch.exp(-4.0 * (logcn.unsqueeze(1) - self.d_ref) ** 2)
-        g = torch.where(self.d_valid, g, torch.zeros_like(g))
+        g = self._scaled(torch.where(self.d_valid, g, torch.zeros_like(g)))
         alpha = torch.einsum("nr,krn->nk", [g / g.sum(1, keepdim=True), self.d_alpha])
         c6 = (3.0 / math.pi) * (alpha * self.d_w) @ alpha.t()
         trd = self._translations(cellb).to(dtype) @ cellb
@@ -670,9 +692,10 @@ class GFNFFCellExport(_Terms):
         RuntimeError
             If an atom is then farther than half the model's skin from that position.
         """
-        jumps = torch.round((pos.detach().double() - self.ref) @ torch.linalg.inv(cell.detach().double()))
+        wide = self.ref.dtype
+        jumps = torch.round((pos.detach().to(wide) - self.ref) @ torch.linalg.inv(cell.detach().to(wide)))
         pos = pos - jumps.to(pos.dtype) @ cell
-        d = pos.detach().double() - self.ref
+        d = pos.detach().to(wide) - self.ref
         if 4.0 * float((d * d).sum(1).max()) > self.skin2:
             raise RuntimeError("an atom moved by more than half the skin from the positions of the exported "
                                "hydrogen- and halogen-bond rows: export the model with a larger skin")
@@ -704,31 +727,32 @@ class GFNFFCellExport(_Terms):
 
 def direct_outputs(model: nn.Module, data) -> Dict[str, Tensor]:
     """The outputs of :meth:`~xnn.ffnn.models.gfnff.GFNFF.forward` with the forces and the strain derivative
-    ``"virial"`` (eV) of every structure, from :meth:`~xnn.ffnn.models.gfnff.GFNFF.energy_and_gradient`. The
+    ``"virial"`` (eV) of every structure, from :meth:`~xnn.ffnn.models.gfnff.GFNFF.energy_and_gradient`, formed in
+    float64 or, for a model with ``pure_float32``, in its own precision. The
     positions of a periodic structure are first unwrapped against the positions of the model's hydrogen-bond
     lists (an atom a driver wraps back into the cell keeps its bonds). The outputs carry no autograd graph."""
-    from .gfnff import TERMS
+    from .gfnff import TERMS, _wide
 
     n, nb = model.num_atoms, int(data.num_graphs)
     if data.pos.shape[0] != n * nb or not bool((data.atomic_numbers.reshape(nb, n) == model.numbers).all()):
         raise ValueError("every structure must be a conformation of the molecule the GFN-FF model was built for")
-    out_dtype = data.pos.dtype
+    out_dtype, wide = data.pos.dtype, _wide(model)
     energies, forces, virials, parts = [], [], [], []
     with torch.no_grad():
         for g in range(nb):
-            pos = data.pos[g * n:(g + 1) * n].detach().double()
+            pos = data.pos[g * n:(g + 1) * n].detach().to(wide)
             cell = None
             if model.cell is not None:
                 if data.cell is None:
                     raise ValueError("a periodic GFN-FF model needs the cell of every structure")
-                cell = data.cell[g].detach().double()
-                ref = torch.as_tensor(model._ref, dtype=torch.float64, device=pos.device)
+                cell = data.cell[g].detach().to(wide)
+                ref = torch.as_tensor(np.asarray(model._ref, dtype=_NUMPY[wide]), device=pos.device)
                 pos = pos - torch.round((pos - ref) @ torch.linalg.inv(cell)) @ cell
             res = model.energy_and_gradient(pos, cell)
-            grad = res[1].double() * HARTREE
+            grad = res[1].to(wide) * HARTREE
             virial = pos.T @ grad
             if cell is not None:
-                virial = virial + cell.T @ (res[2].double() * HARTREE)
+                virial = virial + cell.T @ (res[2].to(wide) * HARTREE)
             term = res[0] * HARTREE
             energy = term[0]
             for k in range(1, len(TERMS)):

@@ -115,7 +115,7 @@ def reciprocal_weights(grid: Tensor, cell: Tensor, alpha: float) -> tuple[Tensor
 
 
 def lu_solve_refined(lu: Tensor, pivots: Tensor, full: Tensor, rhs: Tensor,
-                     rounds: int) -> Tensor:
+                     rounds: int, keep_dtype: bool = False) -> Tensor:
     """``full^-1 @ rhs`` from the LU factor of ``full``, with ``rounds`` rounds
     of iterative refinement.
 
@@ -127,20 +127,24 @@ def lu_solve_refined(lu: Tensor, pivots: Tensor, full: Tensor, rhs: Tensor,
     matrix itself. ``rounds=0`` is the plain LAPACK solution.
     Scriptable; when ``full`` and ``rhs`` carry gradients, autograd runs
     through the factor as well, which costs O(N^3) in the backward (see
-    :func:`lu_solve_implicit` for the O(N^2) form).
+    :func:`lu_solve_implicit` for the O(N^2) form). With ``keep_dtype`` the
+    residual is formed in the dtype of the inputs (a pure float32 model): the
+    rounds then keep the solution at the accuracy of the float32 factor, a
+    relative residual near the float32 machine epsilon (1.2e-7).
     """
     sol = torch.linalg.lu_solve(lu, pivots, rhs)
     if rounds > 0:
-        full64 = full.double()
-        rhs64 = rhs.double()
+        dtype = sol.dtype if keep_dtype else torch.float64
+        full_r = full.to(dtype)
+        rhs_r = rhs.to(dtype)
         for _ in range(rounds):
-            resid = (rhs64 - full64 @ sol.double()).to(sol.dtype)
+            resid = (rhs_r - full_r @ sol.to(dtype)).to(sol.dtype)
             sol = sol + torch.linalg.lu_solve(lu, pivots, resid)
     return sol
 
 
 def lu_solve_implicit(lu: Tensor, pivots: Tensor, full: Tensor, rhs: Tensor,
-                      rounds: int) -> Tensor:
+                      rounds: int, keep_dtype: bool = False) -> Tensor:
     """``full^-1 @ rhs`` with a fixed (detached) LU factor, refined, and
     differentiable through the residual instead of through the factor.
 
@@ -156,14 +160,17 @@ def lu_solve_implicit(lu: Tensor, pivots: Tensor, full: Tensor, rhs: Tensor,
     the error of the factor, the value and both derivatives are accurate to
     ``O(e^2)``. The backward costs two adjoint solves per correction,
     O(N^2), where autograd through ``lu_factor`` costs O(N^3). Scriptable.
+    The residuals are formed in float64, or with ``keep_dtype`` in the dtype
+    of the inputs (see :func:`lu_solve_refined`).
     """
     full_d = full.detach()
-    x = lu_solve_refined(lu, pivots, full_d, rhs.detach(), rounds)
-    full64 = full.double()
-    rhs64 = rhs.double()
+    x = lu_solve_refined(lu, pivots, full_d, rhs.detach(), rounds, keep_dtype)
+    dtype = rhs.dtype if keep_dtype else torch.float64
+    full_r = full.to(dtype)
+    rhs_r = rhs.to(dtype)
     for _ in range(2):
-        resid = (rhs64 - full64 @ x.double()).to(rhs.dtype)
-        x = x + lu_solve_refined(lu, pivots, full_d, resid, rounds)
+        resid = (rhs_r - full_r @ x.to(dtype)).to(rhs.dtype)
+        x = x + lu_solve_refined(lu, pivots, full_d, resid, rounds, keep_dtype)
     return x
 
 
@@ -198,6 +205,12 @@ class EEQSystem:
     signature : tuple or None
         Hashable identity of the system (atom count and elements) that
         :class:`EEQReuse` compares before reusing its state.
+    keep_dtype : bool
+        Refine the LU solution with residuals in the dtype of the system
+        instead of float64 (a pure float32 model), by default ``False``. The
+        conjugate-gradient tolerances are already at the float32 level in
+        float32 (relative residual ``max(1e-12, 100 eps) = 1.2e-5``; with
+        :class:`EEQReuse` 1e-6).
     """
 
     #: keep the ``(N, N_G)`` cos / sin tables when they fit in :data:`SF_BUDGET`
@@ -209,8 +222,9 @@ class EEQSystem:
                  alpha: float = 0.0, gvec: Optional[Tensor] = None,
                  gfac: Optional[Tensor] = None, grid: Optional[Tensor] = None,
                  solver: str = "auto", reuse: Optional["EEQReuse"] = None,
-                 signature: Optional[tuple] = None):
+                 signature: Optional[tuple] = None, keep_dtype: bool = False):
         self.n = pos.shape[0]
+        self.keep_dtype = bool(keep_dtype)
         self.diag = diag.detach()
         self.rad = rad.detach()
         self.pos = pos.detach()
@@ -319,7 +333,7 @@ class EEQSystem:
                                     torch.cat([ones.t(), zero], dim=1)], dim=0)
             self._lu = torch.linalg.lu_factor(self._full)
         rhs = torch.cat([b_top, b_bot.reshape(1)]).unsqueeze(1)
-        sol = lu_solve_refined(self._lu[0], self._lu[1], self._full, rhs, 1).squeeze(1)
+        sol = lu_solve_refined(self._lu[0], self._lu[1], self._full, rhs, 1, self.keep_dtype).squeeze(1)
         return sol[:n], sol[n]
 
     def _solve_cg(self, b_top: Tensor, b_bot: Tensor) -> tuple[Tensor, Tensor]:

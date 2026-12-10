@@ -65,13 +65,13 @@ _NP_HB_SCALE = np.where(np.arange(el.MAX_Z + 1) == 7, -0.171271 * 0.529177210903
 
 
 def _host(pos) -> np.ndarray:
-    """The positions as a float64 host array."""
-    return pos if isinstance(pos, np.ndarray) else pos.detach().to("cpu", torch.float64).numpy()
+    """The positions as a host array (in their dtype)."""
+    return pos if isinstance(pos, np.ndarray) else pos.detach().cpu().numpy()
 
 
 def _distances(pos) -> np.ndarray:
     """The distance matrix of the detached positions (tensor or host array), each entry ``sqrt(dx^2 + dy^2 +
-    dz^2)`` in float64 (the order of operations of a sum over the three components)."""
+    dz^2)`` in their dtype (the order of operations of a sum over the three components)."""
     xyz = _host(pos)
     d = xyz[:, None, :] - xyz[None, :, :]
     return np.sqrt(d[..., 0] * d[..., 0] + d[..., 1] * d[..., 1] + d[..., 2] * d[..., 2])
@@ -94,10 +94,10 @@ def _np_bond_topology(z: Sequence[int], pos: Tensor) -> List[List[int]]:
     if n < 2:
         return bonds
     zz = np.asarray(z)
-    xyz = pos.detach().to("cpu", torch.float64).numpy()
-    radius = np.array([(-1.0 if v in el.METALS else (el.COVALENT_RADIUS[v] or 999.0)) for v in z])
+    xyz = _host(pos)
+    radius = np.array([(-1.0 if v in el.METALS else (el.COVALENT_RADIUS[v] or 999.0)) for v in z], dtype=xyz.dtype)
     lo, hi = np.minimum.outer(zz, zz), np.maximum.outer(zz, zz)
-    f = np.full((n, n), 1.1)
+    f = np.full((n, n), 1.1, dtype=xyz.dtype)
     f[(lo == 1) & (hi == 6)] = 1.25
     f[(lo == 5) & (hi == 7)] = 1.0
     f[(lo == 6) & (hi < 8)] = 1.2
@@ -197,7 +197,7 @@ def _np_pm7_hbond_tables(z: Sequence[int], x: np.ndarray, smooth: bool = False):
     if len(t) == 0:
         return None
     zz = np.asarray(z)
-    rz = _NP_HB_RADIUS[zz]
+    rz = _NP_HB_RADIUS[zz].astype(x.dtype, copy=False)
     full, _, nbr, count = _np_bonded_lists(D, rz, 4)
     A, H, B = t[:, 0], t[:, 1], t[:, 2]
     na, nb = nbr[A], nbr[B]
@@ -227,7 +227,8 @@ def _np_pm7_hbond_tables(z: Sequence[int], x: np.ndarray, smooth: bool = False):
     if smooth:
         arrays = (zz, t, D, rz, L, k, full, keep, np.stack([r1, r2, r3], -1), dhc > D[Hc, r1])
         out = _hb_smooth_tables(list(z), *[torch.from_numpy(np.ascontiguousarray(v)) for v in arrays],
-                                correction_tables(torch.device("cpu")))
+                                correction_tables(torch.device("cpu"),
+                                                  torch.float32 if x.dtype == np.float32 else torch.float64))
         return None if out is None else {key: v.numpy() for key, v in out.items()}
     if not keep.any():
         return None
@@ -238,17 +239,18 @@ def _np_pm7_hbond_tables(z: Sequence[int], x: np.ndarray, smooth: bool = False):
     atoms = np.stack([C, r1, r2, r3], -1)
     flags = np.stack([kind == 4, tcs2, (dhc > D[Hc, r1]) & tcs2, (r2 == r3) | (Hc == r3)], -1)
     A, B = A[keep], B[keep]
-    scale = _NP_HB_SCALE[zz]
-    return dict(ahb=t[keep], atoms=atoms[keep], flags=flags[keep], shifts=_NP_HB_SHIFTS[kind[keep]],
+    scale = _NP_HB_SCALE[zz].astype(x.dtype, copy=False)
+    return dict(ahb=t[keep], atoms=atoms[keep], flags=flags[keep],
+                shifts=_NP_HB_SHIFTS[kind[keep]].astype(x.dtype, copy=False),
                 s_c=0.5 * (scale[A] + scale[B]), oo=(zz[A] == 8) & (zz[B] == 8),
-                n_n=(zz[A] == 7).astype(np.float64) + (zz[B] == 7))
+                n_n=(zz[A] == 7).astype(x.dtype) + (zz[B] == 7))
 
 
-def correction_tables(device: torch.device) -> Dict[str, Tensor]:
+def correction_tables(device: torch.device, dtype: torch.dtype = torch.float64) -> Dict[str, Tensor]:
     """The element data of the corrections by atomic number (``MAX_Z + 1`` entries): bond radii (metals -1,
     none 999), covalent radii (none 0), hydrogen-bond radii (scaled by 4/3) and the PM7 dispersion data
-    (``disp_has``, ``disp_c6``, ``disp_r``, ``disp_n``)."""
-    key = str(device)
+    (``disp_has``, ``disp_c6``, ``disp_r``, ``disp_n``), in ``dtype``."""
+    key = (str(device), dtype)
     out = _TABLES.get(key)
     if out is None:
         n = el.MAX_Z + 1
@@ -256,31 +258,31 @@ def correction_tables(device: torch.device) -> Dict[str, Tensor]:
         cov = [el.COVALENT_RADIUS[v] or 0.0 for v in range(n)]
         hb = [4.0 / 3.0 * r for r in _HB_RADII] + [0.0] * (n - len(_HB_RADII))
         out = {
-            "bond_radius": torch.tensor(bond, dtype=torch.float64, device=device),
-            "covalent": torch.tensor(cov, dtype=torch.float64, device=device),
-            "hb_radius": torch.tensor(hb, dtype=torch.float64, device=device),
-            "hb_angles": torch.tensor(_NP_HB_SHIFTS, dtype=torch.float64, device=device),
-            "hb_scale": torch.tensor(_NP_HB_SCALE, dtype=torch.float64, device=device),
+            "bond_radius": torch.tensor(bond, dtype=dtype, device=device),
+            "covalent": torch.tensor(cov, dtype=dtype, device=device),
+            "hb_radius": torch.tensor(hb, dtype=dtype, device=device),
+            "hb_angles": torch.tensor(_NP_HB_SHIFTS, dtype=dtype, device=device),
+            "hb_scale": torch.tensor(_NP_HB_SCALE, dtype=dtype, device=device),
             "disp_has": torch.tensor([v in _DISP_C6 for v in range(n)], device=device),
-            "disp_c6": torch.tensor([_DISP_C6.get(v, 0.0) for v in range(n)], dtype=torch.float64, device=device),
-            "disp_r": torch.tensor([_DISP_R.get(v, 0.0) for v in range(n)], dtype=torch.float64, device=device),
-            "disp_n": torch.tensor([_DISP_N.get(v, 0.0) for v in range(n)], dtype=torch.float64, device=device),
+            "disp_c6": torch.tensor([_DISP_C6.get(v, 0.0) for v in range(n)], dtype=dtype, device=device),
+            "disp_r": torch.tensor([_DISP_R.get(v, 0.0) for v in range(n)], dtype=dtype, device=device),
+            "disp_n": torch.tensor([_DISP_N.get(v, 0.0) for v in range(n)], dtype=dtype, device=device),
         }
         _TABLES[key] = out
     return out
 
 
-_TABLES: Dict[str, Dict[str, Tensor]] = {}
+_TABLES: Dict[tuple, Dict[str, Tensor]] = {}
 
 
-def _exact(values: List[float], device: torch.device) -> Tensor:
-    """``values`` as a float64 tensor (in TorchScript ``torch.tensor`` of floats and the assignment of a float
-    to an element round through float32; ``torch.full`` keeps the value)."""
-    return torch.stack([torch.full((), v, dtype=torch.float64, device=device) for v in values])
+def _exact(values: List[float], device: torch.device, dtype: torch.dtype = torch.float64) -> Tensor:
+    """``values`` as a tensor of ``dtype`` (in TorchScript ``torch.tensor`` of floats and the assignment of a
+    float to an element round through float32; ``torch.full`` keeps the value)."""
+    return torch.stack([torch.full((), v, dtype=dtype, device=device) for v in values])
 
 
 def distances(x: Tensor) -> Tensor:
-    """The distance matrix of detached positions, each entry ``sqrt(dx^2 + dy^2 + dz^2)`` in float64 (the
+    """The distance matrix of detached positions, each entry ``sqrt(dx^2 + dy^2 + dz^2)`` in their dtype (the
     order of operations of a sum over the three components)."""
     d = x[:, None, :] - x[None, :, :]
     return torch.sqrt(d[..., 0] * d[..., 0] + d[..., 1] * d[..., 1] + d[..., 2] * d[..., 2])
@@ -319,11 +321,11 @@ def _bond_topology(z: List[int], pos: Tensor, tables: Dict[str, Tensor]) -> List
     bonds = _empty_lists(n)
     if n < 2:
         return bonds
-    xyz = pos.detach().to(torch.float64)
+    xyz = pos.detach()
     zz = torch.tensor(z, dtype=torch.long, device=xyz.device)
     radius = tables["bond_radius"].to(xyz.device)[zz]
     lo, hi = torch.minimum(zz[:, None], zz[None, :]), torch.maximum(zz[:, None], zz[None, :])
-    f = torch.full((n, n), 1.1, dtype=torch.float64, device=xyz.device)
+    f = torch.full((n, n), 1.1, dtype=xyz.dtype, device=xyz.device)
     f = torch.where((lo == 1) & (hi == 6), 1.25, f)
     f = torch.where((lo == 5) & (hi == 7), 1.0, f)
     f = torch.where((lo == 6) & (hi < 8), 1.2, f)
@@ -460,7 +462,7 @@ def yne_correction(z: List[int], pos: Tensor, bonds: List[List[int]], yne: Optio
     (default :data:`YNE`). With ``smooth`` the switch is ``1 / (1 + exp(1 / (1 - x) - 1 / x))`` of the fraction
     ``x`` of the range, whose derivatives of every order are continuous and vanish at both ends."""
     out = pos.new_zeros(len(z))
-    c = _exact([12.0, 1.21, 1.33], pos.device) if yne is None else yne       # YNE (no globals in TorchScript)
+    c = _exact([12.0, 1.21, 1.33], pos.device, pos.dtype) if yne is None else yne      # YNE (no globals in TorchScript)
     c = c.to(pos.dtype)
     height, rmin, rmax = c[0], c[1], c[2]
     lo, hi = float(rmin.detach()), float(rmax.detach())
@@ -527,8 +529,8 @@ def si_o_h_correction(z: List[int], pos: Tensor, bonds: List[List[int]]) -> Tens
     return out
 
 
-def _dispersion_tables(z: List[int], bonds: List[List[int]], tables: Dict[str, Tensor],
-                       device: torch.device) -> Optional[Tuple[Tensor, Tensor, Tensor, Tensor]]:
+def _dispersion_tables(z: List[int], bonds: List[List[int]], tables: Dict[str, Tensor], device: torch.device,
+                       dtype: torch.dtype = torch.float64) -> Optional[Tuple[Tensor, Tensor, Tensor, Tensor]]:
     """The atom pairs ``(ia, ib)`` of the elements with dispersion data, their C6 and R0 constants."""
     has = torch.jit.annotate(List[bool], tables["disp_has"].tolist())
     have: List[int] = []
@@ -539,7 +541,7 @@ def _dispersion_tables(z: List[int], bonds: List[List[int]], tables: Dict[str, T
         return None
     zh = torch.tensor([z[i] for i in have], dtype=torch.long, device=device)
     four = torch.tensor([len(bonds[i]) == 4 for i in have], dtype=torch.bool, device=device)
-    carbon = _exact([0.95, 1.65], device)
+    carbon = _exact([0.95, 1.65], device, dtype)
     c6 = torch.where(zh == 6, torch.where(four, carbon[0], carbon[1]), tables["disp_c6"].to(device)[zh])
     nn_ = tables["disp_n"].to(device)[zh]
     rr = tables["disp_r"].to(device)[zh]
@@ -580,8 +582,8 @@ def pm7_dispersion(z: List[int], pos: Tensor, bonds: List[List[int]], tables: Di
         if not torch.jit.is_scripting() and constants.requires_grad:
             return _trained_dispersion(z, pos, bonds, constants)
         scale, alpha, s = float(constants[0]), float(constants[1]), float(constants[2])
-    t = _dispersion_tables(z, bonds, tables, pos.device) if torch.jit.is_scripting() else _host_dispersion(z, bonds,
-                                                                                                         pos)
+    t = (_dispersion_tables(z, bonds, tables, pos.device, pos.dtype) if torch.jit.is_scripting()
+         else _host_dispersion(z, bonds, pos))
     if t is None:
         return pos.new_zeros(len(z))
     ia, ib, r0, c6ab = t
@@ -609,9 +611,10 @@ def _host_dispersion(z: List[int], bonds: List[List[int]], pos: Tensor
     have = [i for i, v in enumerate(z) if v in _DISP_C6]
     if len(have) < 2:
         return None
-    c6 = np.array([(0.95 if len(bonds[i]) == 4 else 1.65) if z[i] == 6 else _DISP_C6[z[i]] for i in have])
-    nn_ = np.array([_DISP_N[z[i]] for i in have])
-    rr = np.array([_DISP_R[z[i]] for i in have])
+    dt = np.float32 if pos.dtype == torch.float32 else np.float64
+    c6 = np.array([(0.95 if len(bonds[i]) == 4 else 1.65) if z[i] == 6 else _DISP_C6[z[i]] for i in have], dtype=dt)
+    nn_ = np.array([_DISP_N[z[i]] for i in have], dtype=dt)
+    rr = np.array([_DISP_R[z[i]] for i in have], dtype=dt)
     a, b = np.triu_indices(len(have), 1)
     c6ab = (2.0 * (c6[a] ** 2 * c6[b] ** 2 * nn_[a] * nn_[b]) ** (1.0 / 3.0)
             / ((c6[a] * nn_[b] ** 2) ** (1.0 / 3.0) + (c6[b] * nn_[a] ** 2) ** (1.0 / 3.0)))
@@ -801,7 +804,7 @@ def _hb_assemble(zz: Tensor, t: Tensor, rows: Tensor, r: Tensor, k: Tensor, zero
         "flags": torch.stack([kind == 4, tcs2, zero_t & tcs2, (r2 == r3) | (Hc == r3)], -1),
         "shifts": tables["hb_angles"].to(device)[kind],
         "s_c": 0.5 * (scale[A] + scale[B]), "oo": (zz[A] == 8) & (zz[B] == 8),
-        "n_n": (zz[A] == 7).to(torch.float64) + (zz[B] == 7).to(torch.float64)}
+        "n_n": (zz[A] == 7).to(scale.dtype) + (zz[B] == 7).to(scale.dtype)}
     return out
 
 
@@ -1425,7 +1428,7 @@ def _h4_tables(z: List[int], x: Tensor, tables: Dict[str, Tensor]) -> Optional[D
     carbox = (zz[tab[:, 4]] == 8) & (tab[:, 5] >= 0) & (tab[:, 6] >= 0)
     out: Dict[str, Tensor] = {
         "tab": tab,
-        "c": _exact([0.0, 2.32, 3.10, 1.07, 2.01], device)[
+        "c": _exact([0.0, 2.32, 3.10, 1.07, 2.01], device, x.dtype)[
             torch.tensor([_h4_code(z[r[3]], z[r[4]]) for r in rows], dtype=torch.long, device=device)],
         "water": (zz[tab[:, 3]] == 8) & (zz[tab[:, 4]] == 8), "ammonium": zz[tab[:, 3]] == 7, "carbox": carbox,
         "cc_safe": torch.where(carbox, tab[:, 5], tab[:, 4]), "o2_safe": torch.where(carbox, tab[:, 6], tab[:, 4]),
@@ -1439,7 +1442,7 @@ def _np_h4_tables(z: Sequence[int], x: np.ndarray):
     triples = _np_hbond_triples(z, x, D, 1.15, 5.5, heavy=(7, 8, 16)).tolist()
     if not triples:
         return None
-    cov = np.array([el.COVALENT_RADIUS[v] or 0.0 for v in z])
+    cov = np.array([el.COVALENT_RADIUS[v] or 0.0 for v in z], dtype=x.dtype)
     r0 = cov[:, None] + cov[None, :]
     some = (D > 0.0) & (D < 1.6 * r0)
     np.fill_diagonal(some, False)
@@ -1460,7 +1463,7 @@ def _np_h4_tables(z: Sequence[int], x: np.ndarray):
     tab = np.array(rows, dtype=np.int64)
     zz = np.asarray(z)
     carbox = (zz[tab[:, 4]] == 8) & (tab[:, 5] >= 0) & (tab[:, 6] >= 0)
-    return dict(tab=tab, c=np.array([_h4_scale(z[r[3]], z[r[4]]) for r in rows], dtype=np.float64),
+    return dict(tab=tab, c=np.array([_h4_scale(z[r[3]], z[r[4]]) for r in rows], dtype=x.dtype),
                 water=(zz[tab[:, 3]] == 8) & (zz[tab[:, 4]] == 8), ammonium=zz[tab[:, 3]] == 7, carbox=carbox,
                 cc_safe=np.where(carbox, tab[:, 5], tab[:, 4]), o2_safe=np.where(carbox, tab[:, 6], tab[:, 4]),
                 pa=a, pb=b, lo=r0[a, b], inner=D[a, b] <= r0[a, b], b_h=zz[b] == 1)
@@ -1473,7 +1476,7 @@ def _host_tables(kind: int, z: List[int], x: Tensor, numpy_out: bool,
     eager model: NumPy arrays for the tape (``numpy_out``), else tensors on the device of ``x``. The tape's
     search is handed, by atoms and exact positions, to the PyTorch form of the same evaluation's second
     derivatives (taken once). ``smooth`` selects the smooth PM7 tables."""
-    xn = x.detach().to("cpu", torch.float64).numpy()
+    xn = _host(x)
     key = (kind, smooth, tuple(z), xn.tobytes())
     t = None if numpy_out else _TABLE_CACHE.pop(key, None)
     if t is None:

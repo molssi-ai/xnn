@@ -45,8 +45,9 @@ dependencies = [
 
 [project.optional-dependencies]
 ase = ["ase>=3.22"]
-# HDF5 reader for the ANI-1 dataset hub builder (pyanitools .h5 files).
-hub = ["h5py>=3.0"]
+# Readers of the dataset hub: HDF5 for the ANI sets (pyanitools .h5 files),
+# LMDB for the ASE-db archives of OMol25.
+hub = ["h5py>=3.0", "lmdb>=1.4"]
 # NOTE: relaxed from >=0.5 -- the example notebooks compare against ACEsuit/mace
 # (mace-torch), which pins e3nn==0.4.4. xnn runs fine on 0.4.4 (all tests pass).
 gnn = ["e3nn>=0.4.4"]          # for NequIP / MACE / Allegro

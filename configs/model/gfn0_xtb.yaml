@@ -9,3 +9,4 @@ history: 8                    # no effect: the method has no self-consistent cyc
 use_fast: auto                # fast path: auto, true or false (false = the reference)
 guess: eeq                    # no effect: the method has no self-consistent cycle
 trainable: false              # element parameters to train: false, true (the list), all (also EXP, GLOBAL, XI, KAPPA, GAM, ALPG) or a list (LEV, KCN, KQ, KQAT2, POLY, REPA, REPB)
+pure_float32: false           # float32 models: every step in float32, energy sums included (false: float64 sums)

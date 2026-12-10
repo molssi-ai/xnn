@@ -14,3 +14,4 @@ num_polynomial_cutoff: 6  # polynomial cutoff degree p
 trainable_rbf: true       # learnable Bessel frequencies
 readout_hidden: [32, 16]  # readout MLP hidden widths (plus a parallel linear)
 atomic_energies: null     # per-species E0 shifts (folded into atom_ref)
+pure_float32: false       # float32 models: every step in float32, energy sums included (false: float64 sums)

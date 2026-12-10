@@ -14,6 +14,7 @@ extra:
   radial_basis: expnorm         # gaussian (QM9, OC20) / bessel
   attention: mlp                # dot_product: the ablation of appendix C.3
   nonlinear_message: true
+  pure_float32: false # float32 models: every step in float32, energy sums included (false: float64 sums)
   # smooth_cutoff: true         # continuous energy at the cutoff (MD); not in the paper
   # avg_degree: 15.58           # set from the training data
   # avg_num_nodes: 18.03

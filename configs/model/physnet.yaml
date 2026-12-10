@@ -16,3 +16,4 @@ a2: null
 species: null             # only to map atomic_energies/atomic_scales
 atomic_energies: null     # per-species E0 loaded into the Eshift table
 atomic_scales: null       # per-species initial Escale values
+pure_float32: false       # float32 models: every step in float32, energy sums included (false: float64 sums)

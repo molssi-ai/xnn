@@ -109,6 +109,13 @@ def test_resolved_options_record_the_defaults():
     assert sorted(rebuilt.state_dict()) == sorted(model.state_dict())
 
 
+def test_resolved_options_record_the_defaults_of_an_empty_config():
+    """A model built with no options at all records the defaults it used."""
+    from xnn.common.models.registry import prepare_model
+    _, cfg = prepare_model(from_dict({"model": {"name": "painn"}}).model)
+    assert cfg.extra["radial_basis"] == "gaussian"
+
+
 def test_old_checkpoint_load_names_the_old_defaults():
     """A checkpoint saved under the old PaiNN defaults fails with the options that rebuild it."""
     from xnn.common.models import ForceStressOutput

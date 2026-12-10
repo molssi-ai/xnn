@@ -131,7 +131,7 @@ def eeq_hardness(species: Sequence[int]) -> List[float]:
 
 def chai_head_gordon_dispersion(atomic_numbers: Tensor, pos: Tensor, batch: Tensor, c6: Tensor,
                                 r0: Tensor, s6: float, damping: float, num_graphs: int = 0,
-                                dense: bool = False) -> Tensor:
+                                dense: bool = False, keep_dtype: bool = False) -> Tensor:
     """Per-atom share of the wB97X-D dispersion energy of molecular structures.
 
     ``E = -s6 sum_{i<j} C6_ij / r^6 / (1 + a (r / R0_ij)^-12)`` over the atom
@@ -161,12 +161,17 @@ def chai_head_gordon_dispersion(atomic_numbers: Tensor, pos: Tensor, batch: Tens
     dense : bool, optional
         Sum several structures over a masked pair matrix as well (a captured
         evaluation), by default ``False``.
+    keep_dtype : bool, optional
+        Sum the pairs in the dtype of the positions instead of float64, by
+        default ``False``.
 
     Returns
     -------
     Tensor
-        Per-atom energies ``(N,)`` in eV, float64.
+        Per-atom energies ``(N,)`` in eV, float64 (the dtype of the positions
+        with ``keep_dtype``).
     """
+    sum_dtype = pos.dtype if keep_dtype else torch.float64
     if num_graphs == 1 or dense:
         # the diagonal at unit distance: a finite term, masked out with the pairs across structures
         r2, keep = dense_pairs(pos, batch)
@@ -174,7 +179,7 @@ def chai_head_gordon_dispersion(atomic_numbers: Tensor, pos: Tensor, batch: Tens
         r0ij = rz.unsqueeze(1) + rz.unsqueeze(0)
         damp = 1.0 / (1.0 + damping * (r0ij * r0ij / r2) ** 6)
         pair = (-0.5 * s6) * torch.sqrt(cz.unsqueeze(1) * cz.unsqueeze(0)) * damp / (r2 * r2 * r2)
-        return torch.where(keep, pair, torch.zeros_like(pair)).to(torch.float64).sum(1)
+        return torch.where(keep, pair, torch.zeros_like(pair)).to(sum_dtype).sum(1)
     row, col = all_pairs(batch)
     zr, zc = atomic_numbers[row], atomic_numbers[col]
     d = gather_rows(pos, row) - gather_rows(pos, col)
@@ -183,7 +188,7 @@ def chai_head_gordon_dispersion(atomic_numbers: Tensor, pos: Tensor, batch: Tens
     r0ij = r0[zr] + r0[zc]
     damp = 1.0 / (1.0 + damping * (r0ij * r0ij / r2) ** 6)
     pair = (-0.5 * s6) * c6ij * damp / (r2 * r2 * r2)
-    return scatter_sum(pair.to(torch.float64), row, atomic_numbers.shape[0])
+    return scatter_sum(pair.to(sum_dtype), row, atomic_numbers.shape[0])
 
 
 @register_model("qrnn")
@@ -271,6 +276,8 @@ class QRNN(ExactFloat64Constants, DescriptorPotential):
         super().__init__(aev, species, hidden, activation=activation, atomic_energies=atomic_energies,
                          extra_inputs=1 + n_charge)
         self.n_charge_features = n_charge
+        # an instance attribute: the exported (scripted) evaluation reads it
+        self.pure_float32 = False
         self.charge_model = charge_model
         self.n_iterations = int(n_iterations)
         self.initial_charges = initial_charges
@@ -329,7 +336,11 @@ class QRNN(ExactFloat64Constants, DescriptorPotential):
 
     def _qeq_charges(self, chi: Tensor, sigma: Tensor, pos: Tensor, batch: Tensor, num_graphs: int,
                      total: Tensor, cell: Optional[Tensor], periodic: Tensor) -> Tensor:
-        """QeqNN charges: the charge equilibration of every structure (eq 4-5)."""
+        """QeqNN charges: the charge equilibration of every structure (eq 4-5).
+
+        A direct LU solve (no convergence threshold): a float32 model refines it once with
+        float64 residuals, or not at all with ``pure_float32`` (relative residual near 1.2e-7).
+        """
         q = torch.zeros_like(chi)
         for b in range(num_graphs):
             idx = torch.nonzero(batch == b).squeeze(-1)
@@ -338,7 +349,8 @@ class QRNN(ExactFloat64Constants, DescriptorPotential):
                 box = cell[b].to(chi.dtype)
             amat = self.coulomb_constant * gaussian_coulomb_matrix(
                 pos[idx].to(chi.dtype), sigma[idx], box, self.ewald_accuracy, True)
-            qb = solve_charges(chi[idx], torch.zeros_like(idx, dtype=chi.dtype), amat, total[b].reshape(1))[0]
+            qb = solve_charges(chi[idx], torch.zeros_like(idx, dtype=chi.dtype), amat, total[b].reshape(1),
+                               None, self.pure_float32)[0]
             q = q.index_copy(0, idx, qb)
         return q
 
@@ -432,8 +444,10 @@ class QRNN(ExactFloat64Constants, DescriptorPotential):
         else:
             short = self.element_nets(desc, z, inputs, plan)
         short = short + self._self_energies_by_z.to(dtype)[z]
-        elec = torch.zeros(n, dtype=torch.float64, device=z.device)
-        disp = torch.zeros(n, dtype=torch.float64, device=z.device)
+        keep_dtype = self.pure_float32
+        sum_dtype = dtype if keep_dtype else torch.float64
+        elec = torch.zeros(n, dtype=sum_dtype, device=z.device)
+        disp = torch.zeros(n, dtype=sum_dtype, device=z.device)
         if self.coulomb or self.dispersion:
             # a captured step's planner refuses periodic structures instead (no host read here)
             if not captured and bool(periodic.any()):
@@ -442,11 +456,11 @@ class QRNN(ExactFloat64Constants, DescriptorPotential):
             p = pos.to(dtype)
             if self.coulomb:
                 elec = coulomb_direct(q, p, batch, self.coulomb_constant, num_graphs,
-                                      self.coulomb_midpoint, self.coulomb_steepness, captured)
+                                      self.coulomb_midpoint, self.coulomb_steepness, captured, keep_dtype)
             if self.dispersion:
                 disp = chai_head_gordon_dispersion(z, p, batch, self._c6_by_z.to(dtype),
                                                    self._r0_by_z.to(dtype), self.dispersion_s6,
-                                                   self.dispersion_damping, num_graphs, captured)
+                                                   self.dispersion_damping, num_graphs, captured, keep_dtype)
         node_energy = short + elec + disp if (self.coulomb or self.dispersion) else short
         return {"node_energy": node_energy, "charges": q, "electronegativities": chi,
                 "node_energy_short": short, "node_energy_elec": elec, "node_energy_dispersion": disp,

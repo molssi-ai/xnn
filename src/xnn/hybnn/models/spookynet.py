@@ -1098,7 +1098,8 @@ class SpookyNet(InteratomicPotential):
         option), by default ``False``.
     ewald : bool, optional
         Ewald-sum the electrostatics of periodic structures (needs
-        ``lr_cutoff``, the real-space cutoff), by default ``False``.
+        ``lr_cutoff``, the real-space cutoff), by default ``False``. The sum
+        is accumulated in float64, or in the model dtype with ``pure_float32``.
     ewald_accuracy : float, optional
         Relative accuracy of the Ewald sum, by default 1e-6.
     seed : int or None, optional
@@ -1158,6 +1159,8 @@ class SpookyNet(InteratomicPotential):
         self.use_p_orbitals = True
         self.use_d_orbitals = True
         self.use_nonlocal = True
+        # an instance attribute: the exported (scripted) evaluation reads it
+        self.pure_float32 = False
         self.ewald = bool(ewald)
         self.ewald_alpha, self.ewald_k_cutoff = 0.0, 0.0
         if self.ewald:
@@ -1418,7 +1421,8 @@ class SpookyNet(InteratomicPotential):
             remap = torch.cumsum(mask.to(torch.long), 0) - 1
             local_index = torch.stack([remap[src[on_edge]], remap[dst[on_edge]]])
             part = coulomb_ewald(q[idx], pos[idx], cell[i], local_index, r[on_edge],
-                                 self.ewald_alpha, lr, self.ewald_k_cutoff, electrostatics.k_e)
+                                 self.ewald_alpha, lr, self.ewald_k_cutoff, electrostatics.k_e,
+                                 self.pure_float32)
             node = node.index_add(0, idx, part.to(node.dtype))
         return node
 
@@ -1505,9 +1509,10 @@ class SpookyNet(InteratomicPotential):
                              data.pos.to(dtype), data.cell, data.pbc, data.batch, b, q_tot,
                              n_unpaired, plan, n_max_planned)
         charges = out["charges"]
-        # the three per-structure terms in one float64 reduction
+        # the three per-structure terms in one float64 reduction (in the model dtype when pure)
+        sum_dtype = dtype if self.pure_float32 else torch.float64
         terms = scatter_sum(torch.stack([out["node_repulsion"], out["node_electrostatics"],
-                                         out["node_dispersion"]], dim=-1).to(torch.float64), data.batch, b)
+                                         out["node_dispersion"]], dim=-1).to(sum_dtype), data.batch, b)
         return {
             "node_energy": out["node_energy"],
             "energy": self.aggregate_energy(out["node_energy"], data),

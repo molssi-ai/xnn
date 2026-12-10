@@ -1,5 +1,8 @@
 """Steps on a step plan (xnn.common.deploy.StepGraph): a fixed solve length that does not converge, the
 checks that lower the lengths, and steps whose cell changes."""
+import contextlib
+import os
+
 import numpy as np
 import pytest
 import torch
@@ -7,6 +10,7 @@ import torch
 from test_amoeba_periodic import BOX, CELL, SKEW, Z, _box
 from xnn.common import cpu_kernels
 from xnn.common.data import structure_to_graph
+from xnn.common.deploy import step_graph
 from xnn.common.deploy.step_graph import StepGraph
 from xnn.common.models import ForceStressOutput
 from xnn.ffnn.models import Amoeba, Hippo
@@ -226,6 +230,122 @@ def test_late_checks_count_failed_steps_and_recover(cls):
         for key in ("energy", "forces", "stress"):
             assert torch.allclose(got[key], want[key].detach(), rtol=1e-9, atol=1e-7), (key, step)
     assert stepper.replays > 0 and stepper.settle()
+
+
+def test_small_cells_find_their_pairs_on_the_device_without_late_checks():
+    """Without late checks too, a cell too small for a grid finds its pair lists on the device: a rebuild step
+    stages them during its replay, takes them behind it, and the steps equal fresh evaluations. The search is
+    recorded as a CUDA graph at its second rebuild and replayed at the third."""
+    if not torch.cuda.is_available():
+        pytest.skip("replays on a GPU")
+    ref, model = (ForceStressOutput(_box(Amoeba), compute_stress=True).to("cuda").eval() for _ in range(2))
+    stepper = StepGraph(model, 6.3, skin=0.5, warmup=2)
+    velocity = np.random.default_rng(9).normal(scale=0.008, size=BOX.shape)
+    overlapped = None
+    for step in range(16):
+        if step in (8, 10, 12):
+            assert stepper.gridded and stepper.cuda_graph is not None
+            stepper.pending = True
+            overlapped = stepper.overlapped if overlapped is None else overlapped
+        s = _struct(BOX + step * velocity, "cuda")
+        got = stepper(s)
+        want = ref(structure_to_graph(s, 6.3, device="cuda"))
+        for key in ("energy", "forces", "stress"):
+            assert torch.allclose(got[key], want[key].detach(), rtol=1e-9, atol=1e-7), (key, step)
+    assert stepper.overlapped >= overlapped + 3 and stepper.replays > 0
+    assert stepper.search_graph[0] is stepper.plan and stepper.search_graph[2] is not None
+
+
+def test_a_new_cell_tensor_is_compared_with_the_status():
+    """With a recorded step and a cell that held, a new tensor of the same cell is not compared before the replay
+    but with its status; a changed one is taken after the replay and the step replayed on it, and the step after
+    a change compares first. Every step equals a fresh evaluation."""
+    if not torch.cuda.is_available():
+        pytest.skip("replays on a GPU")
+    ref, model = (ForceStressOutput(_box(Hippo), compute_stress=True).to("cuda").eval() for _ in range(2))
+    stepper = StepGraph(model, 6.3, skin=0.5, warmup=2)
+    taken, new_cell = [], stepper._new_cell
+    stepper._new_cell = lambda cell: taken.append(step) or new_cell(cell)
+    for step in range(10):
+        scale = 1.0005 if step >= 7 else 1.0
+        s = {"pos": torch.tensor(BOX, device="cuda"), "atomic_numbers": torch.tensor(Z, device="cuda"),
+             "cell": torch.tensor(CELL * scale, device="cuda"), "pbc": torch.ones(3, dtype=torch.bool, device="cuda")}
+        if step == 6:
+            assert stepper.cell_held and stepper.cuda_graph is not None
+            before = len(taken)
+        got = stepper(s)
+        want = ref(structure_to_graph(s, 6.3, device="cuda"))
+        for key in ("energy", "forces", "stress"):
+            assert torch.allclose(got[key], want[key].detach(), rtol=1e-9, atol=1e-7), (key, step)
+    assert taken[before:][:2] == [7, 8] and 6 not in taken[before:]
+    assert stepper.cell_check is None
+
+
+def test_lowered_lengths_are_recorded_without_an_eager_step():
+    """A replayed plan whose solve lengths a check lowers records the shorter step at once and replays it, with
+    no eager step, and every step equals a fresh evaluation."""
+    if not torch.cuda.is_available():
+        pytest.skip("replays on a GPU")
+    ref, model = (ForceStressOutput(_box(Amoeba), compute_stress=True).to("cuda").eval() for _ in range(2))
+    stepper = StepGraph(model, 6.3, skin=0.5, warmup=2, shorten=3)
+    velocity = np.random.default_rng(11).normal(scale=0.002, size=BOX.shape)
+    raised = None
+    for step in range(12):
+        if step == 5:
+            # longer solves than needed, recorded: the next check lowers them
+            assert stepper.cuda_graph is not None
+            raised = {phase: n + 3 for phase, n in stepper.plan.solve_iterations.items()}
+            stepper.plan.solve_iterations, stepper.cuda_graph = dict(raised), None
+            stepper._record()
+            eager, recordings = stepper.steps, stepper.recordings
+        s = _struct(BOX + step * velocity, "cuda")
+        got = stepper(s)
+        want = ref(structure_to_graph(s, 6.3, device="cuda"))
+        for key in ("energy", "forces", "stress"):
+            assert torch.allclose(got[key], want[key].detach(), rtol=1e-9, atol=1e-7), (key, step)
+    assert stepper.recordings > recordings and stepper.steps == eager and not stepper.shortened
+    assert stepper.plan.solve_iterations["forward"] < raised["forward"]
+
+
+class _Graph:
+    """A CUDA graph stand-in that counts its replays."""
+
+    def __init__(self):
+        self.replays = 0
+
+    def replay(self):
+        self.replays += 1
+
+
+def test_the_staged_search_is_recorded_once_and_replayed(monkeypatch):
+    """The device search of a small cell runs as it is at its first call for a plan and grid, is recorded at
+    the second and replayed from then on, with the pairs of the first; a new grid starts over."""
+    if os.environ.get("TRITON_INTERPRET") != "1":
+        pytest.skip("the search kernel runs on the CPU under Triton's interpreter")
+    stepper = StepGraph(ForceStressOutput(_box(Amoeba)).eval(), 6.3, skin=0.5, warmup=2)
+    stepper(_struct(BOX, "cpu"))
+    grid = (torch.diagonal(stepper.cell.reshape(3, 3)).abs(), None)
+    recorded = []
+
+    @contextlib.contextmanager
+    def capture(graph, **kwargs):
+        recorded.append(graph)
+        yield
+
+    monkeypatch.setattr(torch.cuda, "CUDAGraph", _Graph)
+    monkeypatch.setattr(step_graph, "graph_capture", capture)
+    first = stepper._staged_search(grid)
+    assert stepper.search_graph[2] is None and not recorded
+    second = stepper._staged_search(grid)
+    assert len(recorded) == 1 and recorded[0].replays == 1
+    third = stepper._staged_search(grid)
+    assert third is second and recorded[0].replays == 2
+    for a, b in zip(first[0].pairs, third[0].pairs):
+        assert torch.equal(a, b)
+    assert torch.equal(first[0].count, third[0].count) and torch.equal(first[1], third[1])
+    assert int(first[0].count) > 0 and not bool(first[1])
+    stepper._staged_search((grid[0].clone(), None))
+    assert stepper.search_graph[2] is None and len(recorded) == 1
 
 
 def test_late_checks_rebuild_behind_the_replay():

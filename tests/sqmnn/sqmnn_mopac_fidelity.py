@@ -27,8 +27,11 @@ from xnn.common.data.elements import atomic_number
 from xnn.common.models import ForceStressOutput
 from xnn.sqmnn.common.constants import DEBYE_PER_E_ANGSTROM, EV_TO_KCAL
 from xnn.sqmnn.models import PM3, PM6, PM6ORG, PM7
+from xnn.sqmnn.models.nddo import TIGHT_TOL_DENSITY, TIGHT_TOL_ENERGY
 
 METHODS = {"PM3": PM3, "PM6": PM6, "PM6-ORG": PM6ORG, "PM7": PM7}
+# the SCF converged as far as MOPAC's PRECISE SCFCRT=1.D-12 runs
+TIGHT = {"tol_density": TIGHT_TOL_DENSITY, "tol_energy": TIGHT_TOL_ENERGY}
 # small HOMO-LUMO gap: MOPAC's analytic gradient deviates from the derivative of
 # its energy by ~1e-2 kcal/mol/A, so the gradient is checked by differences
 FD_GRADIENTS = {"iron carbonyl"}
@@ -127,7 +130,7 @@ def run_xnn(model, symbols, xyz, charge=0, multiplicity=1):
 
 def compare(method: str, verbose: bool = True) -> dict:
     """Worst deviations of xnn from MOPAC over :data:`STRUCTURES` for one method."""
-    model = METHODS[method]()
+    model = METHODS[method](**TIGHT)
     worst = {"hof": 0.0, "gradients": 0.0, "dipole": 0.0, "charges": 0.0}
     for name, symbols, xyz, charge, mult in STRUCTURES:
         if any(atomic_number(s) not in model.supported for s in symbols):

@@ -12,16 +12,16 @@ Model support
 .. |O| replace:: :check-orange:`✔`
 .. |N| replace:: :cross-red:`✘`
 
-The table shows which deployment routes and implementations each model
-supports. |Y| means that the feature is complete and available, |O| that it
-is available with a limit given below the table, and |N| that it is not
+The table shows which deployment routes, implementations and precisions each
+model supports. |Y| means that the feature is complete and available, |O| that
+it is available with a limit given below the table, and |N| that it is not
 available yet. A |Y| in the Reference-Path column means that the reference
 implementation matches its upstream code to round-off in float32 and float64
 and is at least as fast, for evaluation and for a training step.
 
 .. list-table::
    :header-rows: 1
-   :widths: 28 8 14 8 12 15 15
+   :widths: 20 6 13 6 11 11 11 7 7 8
 
    * - Model
      - ASE
@@ -30,6 +30,9 @@ and is at least as fast, for evaluation and for a training step.
      - Reference-Path
      - Fast-Path (Training)
      - Fast-Path (Inference)
+     - FP32
+     - FP64
+     - Mixed
    * - SchNet
      - |Y|
      - |Y|
@@ -37,7 +40,13 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - DimeNet / DimeNet++
+     - |Y|
+     - |Y|
+     - |Y|
      - |Y|
      - |Y|
      - |Y|
@@ -51,6 +60,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
    * - PaiNN
      - |Y|
      - |Y|
@@ -58,6 +70,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - NewtonNet
      - |Y|
      - |Y|
@@ -65,6 +80,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - Cormorant
      - |Y|
      - |O|
@@ -72,6 +90,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - TensorNet
      - |Y|
      - |Y|
@@ -79,6 +100,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - QET
      - |Y|
      - |Y|
@@ -86,6 +110,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - MEGNet
      - |N|
      - |N|
@@ -93,6 +120,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - CGCNN
      - |N|
      - |N|
@@ -100,6 +130,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - NequIP
      - |Y|
      - |Y|
@@ -107,6 +140,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - MACE
      - |Y|
      - |Y|
@@ -114,6 +150,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - Allegro
      - |Y|
      - |Y|
@@ -121,6 +160,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - CACE
      - |Y|
      - |Y|
@@ -128,7 +170,13 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - AIMNet2
+     - |Y|
+     - |Y|
+     - |Y|
      - |Y|
      - |Y|
      - |Y|
@@ -142,6 +190,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - PhysNet
      - |Y|
      - |Y|
@@ -149,7 +200,13 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - HDNNP
+     - |Y|
+     - |Y|
+     - |Y|
      - |Y|
      - |Y|
      - |Y|
@@ -163,6 +220,9 @@ and is at least as fast, for evaluation and for a training step.
      - |O|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
    * - SE(3) steerable CNN / 3D CNN
      - |Y|
      - |N|
@@ -170,6 +230,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - Spherical CNN
      - |Y|
      - |N|
@@ -177,9 +240,15 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - ReaxFF / ReaxFF-nn
      - |Y|
      - |O|
+     - |Y|
+     - |Y|
+     - |Y|
      - |Y|
      - |Y|
      - |Y|
@@ -191,9 +260,15 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
    * - DREIDING / X6
      - |Y|
      - |O|
+     - |Y|
+     - |Y|
+     - |Y|
      - |Y|
      - |Y|
      - |Y|
@@ -205,9 +280,15 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
    * - CHARMM22
      - |Y|
      - |O|
+     - |Y|
+     - |Y|
+     - |Y|
      - |Y|
      - |Y|
      - |Y|
@@ -218,10 +299,16 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |O|
+     - |Y|
+     - |Y|
      - |Y|
    * - HIPPO
      - |Y|
      - |O|
+     - |Y|
+     - |Y|
+     - |Y|
      - |Y|
      - |Y|
      - |Y|
@@ -233,6 +320,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
    * - ET
      - |Y|
      - |Y|
@@ -240,6 +330,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - Equiformer
      - |Y|
      - |Y|
@@ -247,6 +340,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - EquiformerV2
      - |Y|
      - |Y|
@@ -254,6 +350,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - BAMBOO
      - |Y|
      - |Y|
@@ -261,6 +360,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - SpookyNet
      - |Y|
      - |Y|
@@ -268,10 +370,16 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |O|
      - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
    * - ByteFF
      - |O|
      - |O|
      - |O|
+     - |Y|
+     - |Y|
+     - |Y|
      - |Y|
      - |Y|
      - |Y|
@@ -282,7 +390,13 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
    * - PM6-ML
+     - |Y|
+     - |Y|
+     - |Y|
      - |Y|
      - |Y|
      - |Y|
@@ -296,6 +410,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - GFN0-xTB
      - |Y|
      - |Y|
@@ -303,6 +420,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - GFN1-xTB / GFN2-xTB
      - |Y|
      - |Y|
@@ -310,6 +430,9 @@ and is at least as fast, for evaluation and for a training step.
      - |O|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - DFTB1
      - |Y|
      - |Y|
@@ -317,6 +440,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - DFTB2 (SCC-DFTB)
      - |Y|
      - |Y|
@@ -324,6 +450,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - DFTB3
      - |Y|
      - |Y|
@@ -331,6 +460,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - OM2 / OM3 / ODM2 / ODM3
      - |Y|
      - |Y|
@@ -338,6 +470,9 @@ and is at least as fast, for evaluation and for a training step.
      - |O|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |N|
    * - GDML / sGDML
      - |Y|
      - |N|
@@ -345,6 +480,9 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
+     - |N|
+     - |Y|
+     - |N|
 
 - **ASE and MDI** serve every model, with or without a D3 / D4 term (see
   :ref:`deployment`).
@@ -367,6 +505,21 @@ and is at least as fast, for evaluation and for a training step.
   kernels that agree with the reference to round-off.
 - **Fast-Path (Training)** also gives the second derivatives of a force loss,
   so training runs through the kernels.
+- **FP32, FP64 and Mixed** show the precisions a model computes in.
+
+  - **FP32:** with ``pure_float32`` on, a float32 model runs every step in
+    float32, forces, stress, force training and the TorchScript export
+    included. Turn it on with ``pure_float32: true`` in the model config or
+    with :func:`~xnn.common.models.base.set_pure_float32`. Checkpoints keep it.
+  - **FP64:** a float64 model runs every step in float64. Build it with
+    ``torch.set_default_dtype(torch.float64)``, or load it from a checkpoint.
+    A model built in float32 and cast afterwards may keep constants rounded
+    to float32.
+  - **Mixed:** by default, a float32 model runs some steps in float64. The
+    list below the table names them.
+  - By default every model also sums the energy of a structure in float64, and
+    ASE and MDI keep the positions in float64. With ``pure_float32`` these are
+    float32 too.
 - ``use_fast="auto"`` picks the fast path above a measured system size (see
   :ref:`howto-fast-paths`). For Equiformer, EquiformerV2 and the evaluation of
   SpookyNet it is the other way round: their fast paths win on small systems, so ``"auto"`` takes them below a
@@ -387,6 +540,9 @@ Why a cell is orange or red:
   package, which has no charge flux, no exchange polarization and none of
   HIPPO's ion terms. In a cell,
   the forces of LAMMPS 29Aug2024 do not match its energy.
+- **AMOEBA, Fast-Path (Inference) (orange).** On an A100, a molecular
+  dynamics step takes 1.25 times as long as a Tinker9 step in float32 and 1.01
+  times as long in float64 (see the notes below).
 - **SpookyNet, Fast-Path (Training) (orange).** In ordinary training steps its
   fast path is faster only on large systems. Captured training steps are
   faster with it at every size.
@@ -411,6 +567,38 @@ Why a cell is orange or red:
   They have no forces for molecular dynamics.
 - **GDML and sGDML, LAMMPS (red).** Each model serves one molecule with its atoms in a fixed order. They
   run molecular dynamics through ASE and MDI.
+- **GDML and sGDML, FP32 and Mixed (red).** These models compute in float64
+  only. Their coefficients cancel to about seven digits, so float32 loses most
+  digits of the energies and forces. A cast to float32 or ``pure_float32``
+  leaves the model in float64 with a warning.
+
+By default, a float32 model keeps these steps in float64 (the Mixed column):
+
+- **DimeNet, DimeNet++ and GemNet.** Their spherical Bessel and spherical
+  harmonic bases, on every path.
+- **AIMNet2.** Its atomic energy shifts, its atomic energies and its Coulomb
+  sums.
+- **HIPPO.** The radial parts of its pair terms. With
+  ``mixed_precision=True``, the fast path evaluates them in float32 instead.
+- **OPLS, AMBER, CHARMM, DREIDING and ReaxFF.** The sums of the fast path and
+  the MD steppers.
+- **AMOEBA.** On the fast path, the distances, the van der Waals and damping
+  terms, the sums and the induced-dipole solver.
+- **GFN-FF.** The whole fast path.
+- **ByteFF and ByteFF-Pol.** The sums of the fast path in periodic cells.
+- **HDNNP.** The refinement of the charge solve of 3G and 4G models.
+- **QRNN.** The pair sums of its Coulomb and dispersion terms.
+- **SpookyNet.** The Ewald sums, with ``ewald=True``.
+- **PM6-ML.** Its PM6 part.
+- **PM3, PM6, PM6-ORG, PM7, GFN0-xTB, GFN1-xTB, GFN2-xTB, DFTB1, DFTB2,
+  DFTB3, OM2, OM3, ODM2 and ODM3.** Every step. A float32 model only rounds
+  its inputs and outputs, so the table counts it as float64, not mixed.
+
+With ``pure_float32``, the iterative solvers stop at float32 accuracy. The
+induced dipoles of AMOEBA, HIPPO and ByteFF-Pol converge to 1e-6 Debye, the
+charge solves skip their float64 refinement, and the semiempirical SCF uses
+float32 thresholds. Energies and forces stay within a few float32 round-offs
+of the float64 model's.
 
 Notes on individual models:
 
@@ -460,11 +648,13 @@ Notes on individual models:
   shape, so a training run pays a few seconds for each batch size it meets.
 - **Spherical CNN.** Its fast path computes the Fourier transforms on Triton
   kernels and the products of the spectra as one matrix product per degree.
-  It is faster than the reference at every size, and faster than the
-  upstream's CUDA kernels, which run in float32 only and cannot be
-  differentiated twice, so the upstream cannot train on forces. On a single
-  molecule in float32 evaluation, it pads the spectra to take all degrees in
-  one product, which needs about a third more memory than the upstream.
+  It is faster than the reference at every size. It is also faster than the
+  upstream's CUDA kernels, except in energy-only training on a single
+  molecule, where it takes 1.0 to 1.1 times as long. Those kernels run in
+  float32 only and cannot be differentiated twice, so the upstream cannot
+  train on forces. On a single molecule in float32 evaluation, the fast path
+  pads the spectra to take all degrees in one product, which needs about a
+  third more memory than the upstream.
 - **ByteFF and ByteFF-Pol.** A model serves one system at a time: bind it with
   ``model.bind(...)`` before an ASE calculator evaluates it, or with the
   ``structure`` option of the checkpoint's config for the MDI engine. The
@@ -481,9 +671,10 @@ Notes on individual models:
   plans replayed as CUDA graphs (:class:`~xnn.common.deploy.StepGraph`), with
   fused pair kernels. The MDI engine runs them with the ASPC dipole predictor
   and late checks (``StepGraph(..., late_checks=True)``). On an A100 a float32
-  step then takes 0.84 to 0.92 times as long as in byteff2's OpenMM CUDA setup.
-  Without them, it takes up to 1.09 times as long. A float64 step takes 0.38 to
-  0.56 times as long as OpenMM's double-precision step.
+  step then takes 0.74 to 0.86 times as long as in byteff2's OpenMM CUDA setup
+  in single precision, and 0.78 to 0.98 times as long with the direct solve
+  or without late checks. A float64 step takes 0.38 to 0.56 times as long as
+  OpenMM's double-precision step.
 - **BAMBOO.** The upstream is release 202404 (commit ``386ac0f``). Its forces
   are the exact gradient of the energy. The forces the
   upstream code reports differ from that gradient by about one part in 10^10.
@@ -530,12 +721,23 @@ Notes on individual models:
   These styles evaluate the model to round-off. ByteFF writes the parameters
   of the system it is bound to. ReaxFF-nn has no LAMMPS route. ByteFF-Pol
   exports as TorchScript (see :ref:`howto-lammps`).
-- **PM3, PM6, PM6-ORG and PM7.** All four match MOPAC to its printed precision.
-  MOPAC runs only on CPUs. At the same SCF convergence (MOPAC's
-  ``PRECISE``), all four are faster than MOPAC at every size, with one core
-  each and with eight. With one core they take 0.5 to 0.99 of MOPAC's time,
-  and with eight cores 0.3 to 0.65 of it.
-  Like MOPAC, the SCF rotates the previous orbitals near convergence instead
+- **PM3, PM6, PM6-ORG and PM7.** All four match MOPAC to its printed precision
+  when both converge the SCF as far as MOPAC's ``PRECISE SCFCRT=1.D-12``. By
+  default the SCF stops on MOPAC's energy criterion and a density test (see
+  :doc:`models`). MOPAC runs only on CPUs. As a share of MOPAC's time, the
+  four methods take:
+
+  - up to 400 atoms, default convergence: 0.38 to 0.95 with one core, 0.38
+    to 1.0 with eight;
+  - up to 400 atoms, ``PRECISE``: 0.16 to 0.93 with one core, 0.07 to 0.76
+    with eight;
+  - 1200 atoms with eight cores: 0.43 to 0.54 for water clusters, 0.65 to
+    0.78 for alkanes;
+  - 1200 atoms with one core: 0.60 to 0.65 for water clusters, 0.74 to 0.94
+    for alkanes.
+
+  Repeated evaluations of 1000 atoms or more on several CPU threads run
+  compiled kernels (see :ref:`howto-fast-paths`). Like MOPAC, the SCF rotates the previous orbitals near convergence instead
   of diagonalizing the Fock matrix. The hydrogen-bond, H-H and dispersion
   corrections run on the host with their own gradients. Second derivatives
   come from their PyTorch form. On a CPU, the SCF iterations of small systems
@@ -598,8 +800,19 @@ Notes on individual models:
   about 390 atoms.
 - **AMOEBA and HIPPO.** Both match Tinker 8 to round-off. On CPUs, their
   kernels run as C++ loops (see :ref:`howto-fast-paths-cpu`) and are faster
-  than Tinker 8. On GPUs, both run on fused kernels. Both deploy as inputs for
-  LAMMPS's AMOEBA package (see :ref:`howto-lammps`), which has no charge flux.
+  than Tinker 8. On GPUs, both run on fused kernels, and molecular dynamics
+  replays its steps as CUDA graphs (:class:`~xnn.common.deploy.StepGraph`).
+  On an A100 with 1 fs Verlet steps, an MD step takes this share of the time
+  of a Tinker9 1.4.0 step:
+
+  - HIPPO in float32: 0.82 with ``pure_float32`` and 0.92 without, against
+    Tinker9's mixed precision;
+  - HIPPO in float64: 0.61, against Tinker9's double precision;
+  - AMOEBA in float32: 1.25, against Tinker9's mixed precision;
+  - AMOEBA in float64: 1.01, against Tinker9's double precision.
+
+  Both deploy as inputs for LAMMPS's AMOEBA package (see
+  :ref:`howto-lammps`), which has no charge flux.
 
 Add-on terms
 ============
@@ -612,7 +825,7 @@ are the same as above.
 
 .. list-table::
    :header-rows: 1
-   :widths: 28 8 14 8 12 15 15
+   :widths: 20 6 13 6 11 11 11 7 7 8
 
    * - Add-on
      - ASE
@@ -621,7 +834,13 @@ are the same as above.
      - Reference-Path
      - Fast-Path (Training)
      - Fast-Path (Inference)
+     - FP32
+     - FP64
+     - Mixed
    * - D3
+     - |Y|
+     - |Y|
+     - |Y|
      - |Y|
      - |Y|
      - |Y|
@@ -635,7 +854,13 @@ are the same as above.
      - |O|
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
    * - LES
+     - |Y|
+     - |Y|
+     - |Y|
      - |Y|
      - |Y|
      - |Y|
@@ -649,10 +874,15 @@ are the same as above.
   There, xnn's PyTorch path computes a molecule over all atom pairs and
   triangles in one compiled call, and a cell with compiled three-body tiles,
   both with written-out forces. D3 is faster than simple-dftd3 at every size,
-  0.9 of its time at 21 atoms and down to 0.03 for large systems. D4 is faster
-  than dftd4 everywhere except a 21-atom molecule on eight threads, where it
+  0.9 to 1.0 of its time at 21 atoms and down to 0.04 for large systems. D4 is
+  faster than dftd4 everywhere except a 21-atom molecule on eight threads, where it
   takes 1.13 to 1.28 of dftd4's time. The optional C++ kernels (see :ref:`howto-fast-paths-cpu`)
   are faster than dftd4 at every size, so the D4 Reference-Path cell is orange.
   On a GPU the three-body kernels are twice differentiable, so a training step
   with a force loss also runs them. They do not differentiate ``s9``, ``a1`` or
   ``a2``. When those are trained, the reference three-body term runs.
+- **D3, D4 and LES, Mixed.** By default a float32 model keeps a few steps in
+  float64: the optional C++ kernels of D3, the refinement of D4's charges, and
+  in LES the phase factors of the reciprocal sum and the refinement of
+  ``charge_solve``. With ``pure_float32`` every step is float32, and D3 and D4
+  skip the C++ kernels.

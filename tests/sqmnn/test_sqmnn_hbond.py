@@ -445,8 +445,10 @@ def test_hbond_torsion_option():
     smooth = PM7(reuse_density=False, hbond_switch="smooth")(_graph(x, z))["heat_of_formation"]
     both = PM7(reuse_density=False, hbond_switch="smooth", hbond_torsion="smooth")(_graph(x, z))["heat_of_formation"]
     assert float(both - smooth) == pytest.approx(_energy(z, x, torsion=True) - _energy(z, x), abs=1e-8)
-    built = build_model(from_dict({"model": {"name": "pm7", "hbond_switch": "smooth",
-                                             "hbond_torsion": "smooth"}}).model)
+    # the first start alone: the further default starts reach either of two SCF states of this planar amine,
+    # depending on round-off
+    built = build_model(from_dict({"model": {"name": "pm7", "hbond_switch": "smooth", "hbond_torsion": "smooth",
+                                             "scf_starts": [[0.5, 4]]}}).model)
     assert built.hbond_torsion == "smooth"
     core = built.export_core()
     edges, vec = torch.zeros((2, 0), dtype=torch.long), torch.zeros((0, 3))

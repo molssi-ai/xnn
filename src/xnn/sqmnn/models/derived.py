@@ -88,6 +88,13 @@ def _one_center_layout():
     return A, idx
 
 
+@lru_cache(maxsize=None)
+def _one_center_tensors(dtype: torch.dtype, device: torch.device):
+    """:func:`_one_center_layout` as tensors of ``dtype`` on ``device``."""
+    A, idx = _one_center_layout()
+    return torch.as_tensor(A, dtype=dtype, device=device), torch.as_tensor(idx, device=device)
+
+
 def _implicit(x0: Tensor, residual: Callable[[Tensor], Tensor]) -> Tensor:
     """The root ``x0`` (value unchanged) with the implicit-function derivative.
 
@@ -367,9 +374,7 @@ def element_quantities(z: Sequence[int], p: Dict[str, Tensor]) -> Dict[str, Tens
     po[3] = torch.where(is_h, zero, po[3])
 
     # one-center two-electron integrals
-    A, idx = _one_center_layout()
-    A_t = torch.as_tensor(A, dtype=dtype, device=device)
-    idx_t = torch.as_tensor(idx, device=device)
+    A_t, idx_t = _one_center_tensors(dtype, device)
     table = torch.stack([zero] + [radial[name] for name in _RADIAL[1:]], dim=-1)  # (n, R)
     one_center = (A_t.unsqueeze(0) * table[:, idx_t]).sum(1)                        # (n,9,9,9,9)
 
