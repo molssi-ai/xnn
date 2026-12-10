@@ -71,6 +71,11 @@ the pre-processing (see the full list in :ref:`data`):
    # The same geometries in two charge or spin states (the SpookyNet set): ag3 or carbene
    load_dataset("spookynet_states", system="carbene", split="train")
 
+   # OMol25: molecular DFT energies and forces with total charges and spin
+   # multiplicities; the default subset is the smallest one (119 MB)
+   mols = load_dataset("omol", split="all", max_structures=500)
+   mols[0]["total_charge"], mols[0]["spin_multiplicity"]
+
    # Argon MD: periodic frames with stress, bundled with the repository
    load_dataset("argon_md", split="train", cutoff=6.0)
 
@@ -91,9 +96,12 @@ the pre-processing (see the full list in :ref:`data`):
    gas = load_dataset("atct", version="1.228", phase="g", split="all")
    gas[0]["formula"], gas[0]["hf_298k"], gas[0]["version"]           # kJ/mol by default
 
-Accessing the ANI sets requires installing the ``hub`` extra optional dependency
-(``h5py``). The ``split`` of the ANI sets (``train`` / ``val`` / ``test``) is
-based on their original paper's per-molecule 80/10/10 partition.
+Accessing the ANI sets and OMol25 requires installing the ``hub`` extra optional
+dependency (``h5py`` and ``lmdb``). The ``split`` of the ANI sets (``train`` /
+``val`` / ``test``) is based on their original paper's per-molecule 80/10/10
+partition. OMol25 is not shipped with xnn. It is downloaded under its own
+CC BY 4.0 license, and the first download warns that using the data means
+accepting that license.
 
 Where the files go?
 ===================

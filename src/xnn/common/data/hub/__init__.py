@@ -34,6 +34,7 @@ from . import (
     md17_ccsd,  # noqa: F401
     noncovalent,  # noqa: F401
     oc20,  # noqa: F401
+    omol,  # noqa: F401
     qm7,  # noqa: F401
     qm9,  # noqa: F401
     rmd17,  # noqa: F401
