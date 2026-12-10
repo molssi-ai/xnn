@@ -22,6 +22,7 @@ from xnn.common.deploy.step_graph import StepGraph
 from xnn.common.models import ForceStressOutput
 from xnn.common.models.ops import cell_volume
 from xnn.ffnn.models import Amoeba, Hippo, MolecularTopology, builtin_amoeba
+from xnn.ffnn.models import amoeba as amoeba_module
 from xnn.ffnn.models import amoeba_ewald as ew
 from xnn.ffnn.models.amoebalib import KCAL_TO_EV
 
@@ -152,6 +153,29 @@ def _box(cls, **kw):
     kw.setdefault("dpme_grid", 48)
     kw.setdefault("polar_eps", 1e-10)
     return cls(lib, _topology(), keep_intermediates=True, **kw)
+
+
+def test_pair_scales_chosen_in_place_equal_the_rows_of_the_bonded_pairs(monkeypatch):
+    """The scale factors chosen in place for every pair (as on a GPU, with no count read on the host) equal those
+    copied into the rows of the bonded pairs, in a list long enough to hold a far image of every bond (a plain
+    pair) besides its minimum image; also with the minimum image of an orthorhombic cell taken per axis, as in
+    a recorded CUDA graph."""
+    model = _box(Amoeba)
+    s = {"pos": torch.tensor(BOX), "atomic_numbers": torch.tensor(Z), "cell": torch.tensor(CELL),
+         "pbc": torch.ones(3, dtype=torch.bool)}
+    graph = structure_to_graph(s, 11.8)
+    src, dst = graph.edge_index
+    i, k, r, want = model._select_pairs(graph, src, dst, graph.edge_vectors())
+    n = int(model.frame_type.shape[0])
+    key = i * n + k
+    pos = torch.searchsorted(model.special_keys, key).clamp_max(model.special_keys.shape[0] - 1)
+    hit = model.special_keys[pos] == key
+    got = model._pair_scales_in_place(graph, i, k, r, pos, hit)
+    bonded = (want != 1).any(1)
+    assert torch.equal(got, want) and 0 < int(bonded.sum()) < int(hit.sum())
+    assert not amoeba_module._recording(r)
+    monkeypatch.setattr(amoeba_module, "_recording", lambda t: True)
+    assert torch.equal(model._pair_scales_in_place(graph, i, k, r, pos, hit), want)
 
 
 def test_tinker_defaults_for_the_coefficient_and_the_mesh():

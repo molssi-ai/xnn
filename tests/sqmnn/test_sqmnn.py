@@ -492,7 +492,7 @@ def test_pseudo_diagonalization_matches_full_diagonalization(monkeypatch):
     calls = []
     rotate = scf._pseudo_diagonalize
     monkeypatch.setattr(scf, "_pseudo_diagonalize", lambda *a, **k: calls.append(1) or rotate(*a, **k))
-    model = ForceStressOutput(PM6(reuse_density=False))
+    model = ForceStressOutput(PM6(reuse_density=False, scf_rotations="fock_diis"))
     ref = model(graph)
     assert calls
     monkeypatch.setattr(nddo, "run_scf", partial(scf.run_scf, pseudo_diagonalization=0.0))

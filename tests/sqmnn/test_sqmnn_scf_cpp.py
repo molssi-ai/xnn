@@ -199,7 +199,7 @@ def test_stages_match_host_and_launched_loops(cpp, name):
         lp.rotate_step()
     assert np.allclose(loop.P_new, host.P_new, rtol=0.0, atol=1e-10)
     assert torch.allclose(torch.from_numpy(loop.P_new), ref.P_new, rtol=0.0, atol=1e-9)
-    assert bool(loop.flag) == bool(host.flag) == bool(ref.flag)
+    assert torch.equal(loop.flag, host.flag) and torch.equal(host.flag, ref.flag)
     for a, b in zip(loop.changes(), host.changes()):
         assert a == pytest.approx(b, rel=1e-6, abs=1e-9)
 
@@ -497,3 +497,61 @@ def test_kernels_give_the_model_outputs(cpp, monkeypatch, cls, system, mult):
         outs.append(model(_graph(*system, mult=mult)))
     assert torch.allclose(outs[1]["energy"].detach(), outs[0]["energy"].detach(), rtol=0.0, atol=1e-9)
     assert torch.allclose(outs[1]["forces"].detach(), outs[0]["forces"].detach(), rtol=0.0, atol=1e-7)
+
+
+def test_degenerate_aufbau_fills_the_same_orbitals_in_a_batch(cpp, monkeypatch):
+    """In the C++ loop too FCCH's first unsmeared iterations fill the same orbital of a degenerate pair alone and
+    padded in a batch (the occupations and densities of the kernel's iteration again, with the new orbitals)."""
+    from test_sqmnn_scf import FCCH, FORMAMIDE, WATER, _scf_inputs
+    from test_sqmnn_scf import _graph as graph_of
+    found, loops = [], []
+    canonical = scf.canonical_orbitals
+    monkeypatch.setattr(scf, "canonical_orbitals",
+                        lambda *a: (lambda out: found.append(out is not None) or out)(canonical(*a)))
+    solve = scf.solve_scf
+    monkeypatch.setattr(scf, "solve_scf", lambda loop, *a: loops.append(type(loop)) or solve(loop, *a))
+
+    def run(molecules):
+        layout, H, W1, W2, n_alpha, n_beta, uhf, guess = _scf_inputs(monkeypatch, collate([graph_of(*m)
+                                                                                            for m in molecules]))
+        return scf.scf_solve(layout, H, W1, W2, n_alpha, n_beta, uhf, guess, 4, 1e-10, 1e-11, 8, 0.0, 0, None, 0.0,
+                             10, patience=0).densities
+
+    alone = run([FCCH])
+    batch = run([FORMAMIDE, WATER, FCCH])
+    n = alone.shape[-1]
+    assert any(found) and set(loops) == {scf_cpp.CppLoop}
+    assert torch.allclose(batch[:, 2, :n, :n], alone[:, 0], rtol=0.0, atol=1e-12)
+
+
+def test_batched_structures_take_their_own_steps(cpp, monkeypatch):
+    """In the C++ loop too each structure of a batch takes the steps it takes alone (rotations by its own density
+    change and basis size, some structures rotating while the others diagonalize): the same iterations and
+    solution as its own run."""
+    from test_sqmnn_scf import FCCH, FORMAMIDE, WATER, _scf_inputs
+    from test_sqmnn_scf import _graph as graph_of
+    molecules = [FORMAMIDE, WATER, FCCH]
+    calls, holds, loops = [], [], []
+    hold = scf_cpp.CppLoop.hold
+    monkeypatch.setattr(scf_cpp.CppLoop, "hold", lambda self: holds.append(1) or hold(self))
+
+    def run(picked):
+        layout, H, W1, W2, n_alpha, n_beta, uhf, guess = _scf_inputs(monkeypatch, collate([graph_of(*molecules[i])
+                                                                                            for i in picked]))
+        del calls[:]
+        with monkeypatch.context() as m:
+            iterate, solve = scf._iterate, scf.solve_scf
+            m.setattr(scf, "_iterate", lambda *a, **k: (lambda out: calls.append(out) or out)(iterate(*a, **k)))
+            m.setattr(scf, "solve_scf", lambda loop, *a: loops.append(type(loop)) or solve(loop, *a))
+            result = scf.scf_solve(layout, H, W1, W2, n_alpha, n_beta, uhf, guess, 300, 1e-10, 1e-11, 8, 2.0, 5,
+                                   None, 0.2, 10, patience=2, shift=1.0)
+        return result, [sum(x) for x in zip(*(out[2] for out in calls))]
+
+    batch, used = run([0, 1, 2])
+    assert bool(batch.converged.all()) and len(holds) > 0 and loops[-1] is scf_cpp.CppLoop
+    for i in range(3):
+        alone, used_alone = run([i])
+        n = alone.densities.shape[-1]
+        assert int(used[i]) == int(used_alone[0]) and loops[-1] is scf_cpp.CppLoop
+        assert torch.allclose(batch.densities[:, i, :n, :n], alone.densities[:, 0], rtol=0.0, atol=1e-9)
+        assert torch.allclose(batch.electronic[i], alone.electronic[0], rtol=0.0, atol=1e-8)

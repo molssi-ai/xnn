@@ -182,6 +182,56 @@ def test_nddo_float32_export(cls, tmp_path):
     assert float((out["forces"] - eager["forces"]).abs().max()) < tol
 
 
+ALH3_SADDLE = (np.array([[0.0, 0.0, 0.0], [-0.79265, 1.37291, 0.0], [-0.79265, -1.37291, 0.0], [1.5853, 0.0, 0.0]]),
+               [13, 1, 1, 1])
+STRETCHED_H2 = (np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 2.5]]), [1, 1])
+
+
+@pytest.mark.parametrize("use_fast", [False, True])
+@pytest.mark.parametrize("cls, options, system", [(PM3, {"reuse_density": False, "scf_starts": [[0.5, 4]]},
+                                                   ALH3_SADDLE),
+                                                  (OM2, {"unrestricted": True}, STRETCHED_H2)],
+                         ids=["pm3-alh3", "om2-h2"])
+def test_stability_runs_in_float32(cls, options, system, use_fast, tmp_path):
+    """``scf_stability`` follows the saddle point in float32: no float64 tensor or host array, and the energy and
+    forces of the float64 model's followed solution, also in the TorchScript export."""
+    from xnn.common.deploy import export_torchscript_potential
+    pos, z = system
+    ref = ForceStressOutput(cls(scf_stability=True, **options), compute_stress=False)(_graph(pos, z, torch.float64))
+    plain = ForceStressOutput(cls(**options), compute_stress=False)(_graph(pos, z, torch.float64))
+    wrapped = _pure(cls(scf_stability=True, use_fast=use_fast, **options))
+    wrapped(_graph(pos, z))                      # tables made once in float64 and cast
+    out, found = numpy_float64(assert_no_float64, wrapped, _graph(pos, z))
+    assert not found
+    _check_float32(out)
+    tol = 2.0 * EPS * _magnitude(ref)
+    assert float(plain["energy"].sum() - ref["energy"].sum()) > 1.0
+    assert abs(float(out["energy"].sum() - ref["energy"].sum())) < tol
+    assert float((out["forces"] - ref["forces"]).abs().max()) < tol
+    if use_fast:
+        return
+    model = set_pure_float32(cls(scf_stability=True, **options).float()).eval()
+    scripted = torch.jit.load(export_torchscript_potential(model, cutoff=10.0, path=str(tmp_path / "pure.pt")))
+    with torch.jit.optimized_execution(False):
+        exported = assert_no_float64(scripted, torch.tensor(pos, dtype=torch.float32), torch.tensor(z))
+    assert abs(float(exported["energy"]) - float(ref["energy"].sum())) < tol
+
+
+def test_float32_tolerance_of_padded_batches():
+    """The float32 density tolerance comes from the real elements of the core Hamiltonian, not the padding: water
+    in a batch with a larger molecule gets the forces it gets alone."""
+    H = torch.zeros(2, 3, 3)
+    H[0] = torch.diag(torch.tensor([-50.0, -20.0, 1.0e4]))
+    H[1] = torch.diag(torch.tensor([-100.0, -30.0, 5.0]))
+    assert scf.float32_tolerance(H, 1e-9) == 0.4 * EPS * 100.0
+    wpos, wz = WATER
+    ref = ForceStressOutput(PM3(), compute_stress=False)
+    alone = _pure(PM3())(_graph(wpos, wz))["forces"]
+    batch = _pure(PM3())(_batch(_graph(*FORMAMIDE), _graph(wpos, wz)))["forces"][-3:]
+    error = (batch.double() - ref(_graph(wpos, wz, torch.float64))["forces"]).abs().max()
+    assert float(error) < 2.0 * float((alone.double() - ref(_graph(wpos, wz, torch.float64))["forces"]).abs().max())
+
+
 def test_nddo_option_can_be_switched():
     """Switching the option drops the kept float64 state; switched off, the model gives its float64 numbers."""
     pos, z = WATER

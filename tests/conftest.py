@@ -43,6 +43,21 @@ def _needs_gpu(mark) -> bool:
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "gpu: needs a CUDA device (skipped on CPUs; pytest -m gpu runs them all)")
+    config.addinivalue_line("markers", "default_scf: PM models keep their default SCF convergence")
+
+
+@pytest.fixture(autouse=True)
+def _tight_scf(request, monkeypatch):
+    """PM models built without SCF thresholds converge to the round-off of float64 in the semiempirical tests,
+    which compare paths, finite differences and MOPAC's tightly converged runs to round-off."""
+    name = os.path.basename(str(request.node.fspath))
+    folder = os.path.basename(os.path.dirname(str(request.node.fspath)))
+    if (folder != "sqmnn" and not name.startswith(("test_pm6ml", "pm6ml"))) or "default_scf" in request.keywords:
+        return
+    from xnn.sqmnn.models import nddo
+    monkeypatch.setattr(nddo, "SCF_TOL_DENSITY", nddo.TIGHT_TOL_DENSITY)
+    monkeypatch.setattr(nddo, "SCF_TOL_DENSITY_CLOSED", nddo.TIGHT_TOL_DENSITY)
+    monkeypatch.setattr(nddo, "SCF_TOL_ENERGY", nddo.TIGHT_TOL_ENERGY)
 
 
 def pytest_collection_modifyitems(config, items):

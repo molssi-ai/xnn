@@ -8,6 +8,7 @@ steps stop where step by step they would; the launched derivatives of a graphed 
 in each input; the safety nets of the iterations (several starts, the aufbau check after orbital rotations) reach
 the ground state; and the caches of a model start empty in its copies.
 """
+import contextlib
 import copy
 import gc
 import pickle
@@ -22,6 +23,9 @@ import torch
 from xnn.common.data import collate, structure_to_graph
 from xnn.common.models import ForceStressOutput, cpu_extension
 from xnn.sqmnn.models import PM6, PM7, graphed, nddo, scf, scf_host
+
+# the default cold starts with a plain aufbau first run, which settles in FCCH's excited solution
+PLAIN_FIRST = ((0.0, 0),) + nddo.SCF_STARTS[1:]
 
 CCH = (np.array([[0.67291273451353, 0.0, 0.0], [-0.53840317956358, 0.0, 0.0], [-1.60293110389655, 0.0, 0.0]]),
        [6, 6, 1])
@@ -166,14 +170,275 @@ def test_stage_dispatch_of_scheduled_smearing_matches_launched_loop(monkeypatch,
     assert torch.equal(stand_in.kt, torch.full_like(stand_in.kt, 0.5)) and graphed.committed and not graphed.ahead
 
 
+@pytest.mark.parametrize("route, quasi_newton, patience", [
+    ("launched", False, 2), ("launched", True, 1), ("host", False, 2), ("host", True, 1), ("scheduled", False, 1),
+    ("graphed", False, 2)])
+def test_batched_structures_take_their_own_steps(monkeypatch, route, quasi_newton, patience):
+    """Each structure of a batch takes the steps it takes alone, whatever the others do (orbital rotations by its
+    own density change and basis size, stalls and the level-shifted iterations after them, its own smearing): the
+    same iterations and solution as its own run."""
+    molecules = [FORMAMIDE, WATER, FCCH]
+    schedule = ([2.0, 1.0, 0.5], [4, 9, 6])
+    calls, holds = [], []
+    for cls in (scf.SCFLoop, scf_host.HostLoop):
+        monkeypatch.setattr(cls, "hold", (lambda hold: lambda self: holds.append(1) or hold(self))(cls.hold))
+
+    def run(picked):
+        layout, H, W1, W2, n_alpha, n_beta, uhf, guess = _scf_inputs(monkeypatch, collate([_graph(*molecules[i])
+                                                                                            for i in picked]))
+        del calls[:]
+        with monkeypatch.context() as m:
+            iterate = scf._iterate
+            m.setattr(scf, "_iterate", lambda *a, **k: (lambda out: calls.append(out) or out)(iterate(*a, **k)))
+            m.setattr(scf_host, "fits", (lambda H: True) if route == "host" else (lambda H: False))
+            if route == "graphed":
+                P, n_occ, weight, filled, blocks = scf.scf_start(guess, n_alpha, n_beta, uhf, None)
+                loop = scf.SCFLoop(layout, H, W1, W2, n_occ, weight, uhf, 8, filled, blocks, static=True)
+                loop.start(P)
+                result = scf.solve_scf(scf._GraphedLoop(_stand_in_graphs(loop, H)), layout, H, W1, W2, n_occ,
+                                       weight, uhf, 8, filled, blocks, 300, 1e-10, 1e-11, 2.0, 5, 0.2, False,
+                                       patience, 1.0, 1e-4, 10)
+            else:
+                plan = None
+                if route == "scheduled":
+                    plan = (H.new_tensor([schedule[0][i] for i in picked]), torch.tensor([schedule[1][i]
+                                                                                           for i in picked]))
+                result = scf.scf_solve(layout, H, W1, W2, n_alpha, n_beta, uhf, guess, 300, 1e-10, 1e-11, 8, 2.0, 5,
+                                       None, 0.2, 10, patience=patience, shift=1.0, schedule=plan, kernels=False,
+                                       quasi_newton=quasi_newton)
+        used = [sum(x) for x in zip(*(out[2] for out in calls))]
+        return result, used, any(1 in out[3] for out in calls)
+
+    batch, used, stalled = run([0, 1, 2])
+    assert bool(batch.converged.all()) and stalled == quasi_newton and len(holds) > 0
+    for i in range(3):
+        alone, used_alone, _ = run([i])
+        n = alone.densities.shape[-1]
+        assert int(used[i]) == int(used_alone[0]) and bool(alone.converged.all())
+        assert torch.allclose(batch.densities[:, i, :n, :n], alone.densities[:, 0], rtol=0.0, atol=1e-9)
+        assert torch.allclose(batch.electronic[i], alone.electronic[0], rtol=0.0, atol=1e-8)
+
+
+def test_canonical_orbitals_depend_on_the_space_only(monkeypatch):
+    """Degenerate orbitals across the aufbau boundary become a basis that depends on their space only
+    (orthonormal, spanning the same space; the other orbitals and structures as they are), in PyTorch, TorchScript,
+    float32 and the NumPy form; nothing without such a cluster."""
+    torch.manual_seed(0)
+    Q, _ = torch.linalg.qr(torch.randn(6, 6))
+    F = Q @ torch.diag(torch.tensor([-3.0, -2.0, -1.0, -1.0, -1.0, 2.0])) @ Q.T
+    eps, C = torch.linalg.eigh(torch.stack([F, F])[None])
+    n_occ = torch.tensor([[3, 2]])          # the first splits the threefold level, the second fills below it
+    R, _ = torch.linalg.qr(torch.randn(3, 3))
+    turned = C.clone()
+    turned[0, 0, :, 2:5] = C[0, 0, :, 2:5] @ R
+    out = scf.canonical_orbitals(eps, C, n_occ)
+    assert torch.allclose(scf.canonical_orbitals(eps, turned, n_occ), out, rtol=0.0, atol=1e-12)
+    cluster, before = out[0, 0, :, 2:5], C[0, 0, :, 2:5]
+    assert torch.allclose(cluster.T @ cluster, torch.eye(3), rtol=0.0, atol=1e-12)
+    assert torch.allclose(cluster @ cluster.T, before @ before.T, rtol=0.0, atol=1e-12)
+    assert torch.equal(out[0, 0, :, :2], C[0, 0, :, :2]) and torch.equal(out[0, 0, :, 5:], C[0, 0, :, 5:])
+    assert torch.equal(out[0, 1], C[0, 1])
+    assert scf.degenerate_boundary(eps, n_occ).tolist() == [[True, False]]
+    assert scf.canonical_orbitals(eps, C, n_occ, torch.tensor([False, True])) is None
+    assert scf.canonical_orbitals(eps, C, torch.tensor([[2, 2]])) is None
+    scripted = torch.jit.script(scf.canonical_orbitals)
+    assert torch.allclose(scripted(eps, turned, n_occ), out, rtol=0.0, atol=1e-12)
+    assert scripted(eps, C, torch.tensor([[2, 2]]), None) is None
+    with monkeypatch.context() as m:              # the PyTorch check of the GPU, behind a positive host check
+        m.setattr(scf_host.AufbauBoundary, "split", lambda self, e, active=None: True)
+        assert scf.canonical_orbitals(eps, C, torch.tensor([[2, 2]])) is None
+    single = scf.canonical_orbitals(eps.float(), turned.float(), n_occ)
+    assert torch.allclose(single.double(), out, rtol=0.0, atol=1e-5)
+    for copies in (1, 5):                    # a few rows read one by one, many at once
+        e, c, k = (np.concatenate([x] * copies, 1) for x in (eps.numpy(), turned.numpy(), n_occ.numpy()))
+        boundary = scf_host.AufbauBoundary(k, 6)
+        assert np.allclose(boundary.canonical(e, c)[:, :2], out.numpy(), rtol=0.0, atol=1e-12)
+        assert boundary.canonical(e, c, np.array([False, True] * copies)) is None
+        assert scf_host.AufbauBoundary(np.array([[2, 2] * copies]), 6).canonical(e, c) is None
+
+
+class _ReportsCuda(torch.Tensor):
+    @property
+    def is_cuda(self):
+        return True
+
+
+@pytest.mark.parametrize("m, n", [(16, 16), (16, 1), (1, 16), (1, 1), (4, 4)])
+def test_pair_products_equal_batched_matrix_products(m, n):
+    """The per-pair products of the Fock build equal batched matrix products, in the CPU and the GPU forms."""
+    g = torch.Generator().manual_seed(m * 31 + n)
+    W = torch.randn(7, m, n, generator=g, dtype=torch.float64)
+    x = torch.randn(7, n, 1, generator=g, dtype=torch.float64)
+    y = torch.randn(7, m, 1, generator=g, dtype=torch.float64)
+    want = torch.bmm(y.transpose(-1, -2), W).squeeze(-2)
+    torch.testing.assert_close(scf._pair_matvec(W, x), torch.bmm(W, x), rtol=1e-14, atol=1e-14)
+    torch.testing.assert_close(scf._pair_vecmat(y, W), want, rtol=1e-14, atol=1e-14)
+    on_gpu = scf._pair_vecmat(y.as_subclass(_ReportsCuda), W.as_subclass(_ReportsCuda))
+    assert torch.equal(on_gpu.as_subclass(torch.Tensor), want)
+
+
+def test_degenerate_mean_evens_out_round_off_only():
+    """Runs of orbital energies equal to round-off take their mean (so their smeared occupations are equal), in
+    PyTorch, TorchScript and the NumPy form; energies apart and the padding as they are."""
+    eps = torch.tensor([[[-5.0, -1.0, -1.0 + 1e-14, -1.0 + 3e-14, -1.0 + 1e-6, 1e4, 1e4]]])
+    want = torch.tensor([[[-5.0, -1.0 + 4e-14 / 3, -1.0 + 4e-14 / 3, -1.0 + 4e-14 / 3, -1.0 + 1e-6, 1e4, 1e4]]])
+    out = scf.degenerate_mean(eps)
+    assert torch.allclose(out, want, rtol=0.0, atol=1e-15) and out[0, 0, 1] == out[0, 0, 3]
+    assert torch.equal(torch.jit.script(scf.degenerate_mean)(eps), out)
+    assert torch.allclose(scf.degenerate_mean(eps.clone().requires_grad_()), out, rtol=0.0, atol=1e-15)
+    one = torch.tensor([[[-13.6]]])                 # a single orbital (a hydrogen atom)
+    assert torch.equal(torch.jit.script(scf.degenerate_mean)(one), one)
+    assert np.array_equal(scf_host.degenerate_mean(one.numpy()), one.numpy())
+    assert np.allclose(scf_host.degenerate_mean(eps.numpy()), out.numpy(), rtol=0.0, atol=1e-15)
+    apart, equal = np.array([[[-2.0, -1.0, 0.5]]]), np.array([[[-2.0, 1e4, 1e4]]])
+    assert scf_host.degenerate_mean(apart) is apart and scf_host.degenerate_mean(equal) is equal
+    occ = scf._fermi_occupations(eps[..., :5], torch.tensor([[2]]), 2.0, 0.5)
+    assert occ[0, 0, 1] == occ[0, 0, 2] == occ[0, 0, 3]
+
+
+def test_host_fermi_level_matches_the_section_search(monkeypatch):
+    """The Fermi level of smeared host iterations (Newton steps in a bisection bracket) gives the occupations of the
+    PyTorch section search, for open and closed shells, padding, degenerate levels and temperatures from cold to
+    hot; capped at a few steps it still returns occupations."""
+    rng = np.random.default_rng(1)
+    for trial in range(60):
+        S, B, n = int(rng.integers(1, 3)), int(rng.integers(1, 4)), int(rng.integers(2, 40))
+        eps = np.sort(rng.normal(size=(S, B, n)) * rng.uniform(0.5, 20), -1)
+        if trial % 3 == 0:
+            eps[..., 1:3] = eps[..., 1:2]
+        if trial % 4 == 0:
+            eps[..., n // 2:] = 1e4
+        n_occ = rng.integers(0, max(n // 2, 1) + 1, size=(S, B))
+        weight, kt = (1.0 if S == 2 else 2.0), float(rng.choice([0.05, 0.5, 2.0, 8.0]))
+        loop = types.SimpleNamespace(eps=eps, weight=weight, n_occ=n_occ)
+        ref = scf._fermi_occupations_at(torch.from_numpy(eps), torch.from_numpy(n_occ), weight,
+                                        torch.full((B,), kt, dtype=torch.float64)).numpy()
+        assert np.allclose(scf_host.HostLoop._fermi(loop, kt), ref, rtol=0.0, atol=1e-12)
+    monkeypatch.setattr(scf_host, "FERMI_STEPS", 1)
+    occ = scf_host.HostLoop._fermi(loop, kt)
+    assert occ.shape == eps.shape and np.isfinite(occ).all()
+
+
+@pytest.mark.parametrize("route", ["launched", "host"])
+def test_degenerate_aufbau_fills_the_same_orbitals_in_a_batch(monkeypatch, route):
+    """FCCH's first unsmeared iterations fill one orbital of a degenerate pair: the same one alone and padded in a
+    batch, whatever basis of the pair the eigenvalue solver returns."""
+    found = []
+    canonical = scf.canonical_orbitals
+    monkeypatch.setattr(scf, "canonical_orbitals",
+                        lambda *a: (lambda out: found.append(out is not None) or out)(canonical(*a)))
+    monkeypatch.setattr(scf_host, "fits", (lambda H: True) if route == "host" else (lambda H: False))
+
+    def run(molecules):
+        layout, H, W1, W2, n_alpha, n_beta, uhf, guess = _scf_inputs(monkeypatch, collate([_graph(*m)
+                                                                                            for m in molecules]))
+        return scf.scf_solve(layout, H, W1, W2, n_alpha, n_beta, uhf, guess, 4, 1e-10, 1e-11, 8, 0.0, 0, None, 0.0,
+                             10, patience=0, kernels=False).densities
+
+    alone = run([FCCH])
+    batch = run([FORMAMIDE, WATER, FCCH])
+    n = alone.shape[-1]
+    assert any(found)
+    assert torch.allclose(batch[:, 2, :n, :n], alone[:, 0], rtol=0.0, atol=1e-12)
+
+
+@pytest.mark.parametrize("iterations", [4, 1])
+def test_degenerate_aufbau_through_graph_dispatch(monkeypatch, iterations):
+    """The host diagonalization of SCF graphs fills the same orbitals of FCCH's degenerate pair alone and in a
+    batch (after one iteration also the final diagonalization)."""
+    found = []
+    canonical = scf.canonical_orbitals
+    monkeypatch.setattr(scf, "canonical_orbitals",
+                        lambda *a: (lambda out: found.append(out is not None) or out)(canonical(*a)))
+
+    def run(molecules):
+        layout, H, W1, W2, n_alpha, n_beta, uhf, guess = _scf_inputs(monkeypatch, collate([_graph(*m)
+                                                                                            for m in molecules]))
+        P, n_occ, weight, filled, blocks = scf.scf_start(guess, n_alpha, n_beta, uhf, None)
+        loop = scf.SCFLoop(layout, H, W1, W2, n_occ, weight, uhf, 8, filled, blocks, static=True)
+        loop.start(P)
+        host = tuple(torch.empty_like(x) for x in (loop.Fx, loop.eps, loop.C_new))
+        return scf.solve_scf(scf._GraphedLoop(_stand_in_graphs(loop, H, host)), layout, H, W1, W2, n_occ, weight,
+                             uhf, 8, filled, blocks, iterations, 1e-10, 1e-11, 0.0, 0, 0.0).densities
+
+    alone = run([FCCH])
+    batch = run([WATER, FCCH])
+    n = alone.shape[-1]
+    assert any(found)
+    assert torch.allclose(batch[:, 1, :n, :n], alone[:, 0], rtol=0.0, atol=1e-12)
+
+
+def test_final_orbitals_of_a_smeared_atom_fill_the_same_p_orbitals(monkeypatch):
+    """A carbon atom stopped while smeared (a spherical density) fills the same p orbitals in its final aufbau
+    occupations whatever basis of the degenerate p shell the eigenvalue solver returns."""
+    found = []
+    canonical = scf.canonical_orbitals
+    monkeypatch.setattr(scf, "canonical_orbitals",
+                        lambda *a: (lambda out: found.append(out is not None) or out)(canonical(*a)))
+    torch.manual_seed(0)
+    R, _ = torch.linalg.qr(torch.randn(3, 3, dtype=torch.float64))
+    solver = scf.eigh
+
+    def turned(A):
+        e, C = solver(A)
+        p = e[..., 1:4]
+        if bool(((p.amax(-1) - p.amin(-1)) < 1e-8).all()):
+            C = torch.cat([C[..., :1], C[..., 1:4] @ R.to(C.dtype), C[..., 4:]], -1)
+        return e, C
+
+    layout, H, W1, W2, n_alpha, n_beta, uhf, guess = _scf_inputs(
+        monkeypatch, collate([_graph(np.zeros((1, 3)), [6], mult=3.0)]), unrestricted=True)
+
+    def run():
+        out = scf.scf_solve(layout, H, W1, W2, n_alpha, n_beta, uhf, guess, 3, 1e-10, 1e-11, 8, 2.0, 5, None, 0.0,
+                            10, kernels=False)
+        return out.orbitals @ torch.diag_embed(out.occupations) @ out.orbitals.transpose(-1, -2)
+
+    plain = run()
+    assert found[-1]
+    monkeypatch.setattr(scf, "eigh", turned)
+    assert torch.allclose(run(), plain, rtol=0.0, atol=1e-12)
+
+
 def _stand_in_graphs(loop, H, host=None):
     """The dispatch of :class:`scf.SCFGraphs` (the merged ends of an iteration included) on launched stages."""
-    stand_in = types.SimpleNamespace(loop=loop, check=H.new_zeros(3), host=host, host_check=H.new_zeros(3),
+    size = 3 + 2 * H.shape[0]
+    stand_in = types.SimpleNamespace(loop=loop, check=H.new_zeros(size), host=host, host_check=H.new_zeros(size),
+                                     host_n_occ=loop.n_occ.cpu(),
                                      dE_kept=loop.dE.clone(), kt=H.new_zeros([H.shape[0]]))
+    stand_in._check = lambda: scf.SCFGraphs._check(stand_in)
     ends = {"occupy_commit": scf.SCFGraphs._occupy_commit, "occupy_at_commit": scf.SCFGraphs._occupy_at_commit}
     stand_in.run = lambda stage: ends[stage](stand_in) if stage in ends else getattr(loop, stage)()
     stand_in.diagonalize = lambda prefetched=False: scf.SCFGraphs.diagonalize(stand_in, prefetched)
     return stand_in
+
+def test_graph_setup_records_every_stage_with_host_buffers(monkeypatch):
+    """Building SCF graphs (the CUDA streams, pool, pinned memory and capture stubbed on the CPU) records every
+    stage once and keeps host buffers for a small batch's eigenvalue solver with its electron counts."""
+    graph = collate([_graph(*FORMAMIDE), _graph(*WATER)])
+    layout, H, W1, W2, n_alpha, n_beta, uhf, guess = _scf_inputs(monkeypatch, graph)
+    P, n_occ, weight, filled, blocks = scf.scf_start(guess, n_alpha, n_beta, uhf, None)
+    recorded = []
+
+    @contextlib.contextmanager
+    def capture(graph, **kwargs):
+        recorded.append(graph)
+        yield
+
+    stream = types.SimpleNamespace(wait_stream=lambda other: None)
+    empty = torch.empty
+    monkeypatch.setattr(torch, "empty", lambda *a, pin_memory=False, **k: empty(*a, **k))
+    monkeypatch.setattr(torch.cuda, "CUDAGraph", lambda: types.SimpleNamespace())
+    monkeypatch.setattr(torch.cuda, "graph_pool_handle", lambda: None)
+    monkeypatch.setattr(torch.cuda, "Stream", lambda: stream)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: stream)
+    monkeypatch.setattr(torch.cuda, "stream", lambda s: contextlib.nullcontext())
+    monkeypatch.setattr(scf, "graph_capture", capture)
+    graphs = scf.SCFGraphs(layout, H, W1, W2, n_occ, weight, uhf, 8, filled, blocks)
+    assert list(graphs.graphs) == list(scf.SCFGraphs.STAGES) and len(recorded) == len(scf.SCFGraphs.STAGES)
+    assert graphs.host is not None and graphs.host[0].shape == graphs.loop.Fx.shape
+    assert torch.equal(graphs.host_n_occ, n_occ) and graphs.check.shape[0] == 3 + 2 * H.shape[0]
+
 
 def test_graph_buffers_take_the_loaded_electron_counts(monkeypatch):
     """Loading a new evaluation into the buffers of SCF graphs sets its electron counts and the aufbau occupations
@@ -366,7 +631,7 @@ def test_open_shell_pseudo_diagonalization(monkeypatch):
     calls = []
     rotate = scf._pseudo_diagonalize_blocks
     monkeypatch.setattr(scf, "_pseudo_diagonalize_blocks", lambda *a, **k: calls.append(a[2]) or rotate(*a, **k))
-    model = ForceStressOutput(PM6(reuse_density=False))
+    model = ForceStressOutput(PM6(reuse_density=False, scf_rotations="fock_diis"))
     ref = model(graph)
     assert set(calls) == {4, 3}
     monkeypatch.setattr(nddo, "run_scf", partial(scf.run_scf, pseudo_diagonalization=0.0))
@@ -391,13 +656,14 @@ def test_rotated_end_state_of_another_occupation_restarts(monkeypatch):
     loop.start(P, C, occ)
     # the first iterations end where they start, on the rotated excited determinant
     iterate = scf._iterate
-    monkeypatch.setattr(scf, "_iterate", lambda lp, *a, **k: (3, True, False) if lp is loop else iterate(lp, *a, **k))
+    ended = (3, True, [3], [0])
+    monkeypatch.setattr(scf, "_iterate", lambda lp, *a, **k: ended if lp is loop else iterate(lp, *a, **k))
     separated = []
     block_pairs = scf._block_eigenpairs
     monkeypatch.setattr(scf, "_block_eigenpairs",
                         lambda *a: (lambda out: separated.append(out is not None) or out)(block_pairs(*a)))
     got = scf.solve_scf(loop, layout, H, W1, W2, n_occ, weight, uhf, 8, filled, blocks, *settings, 2.0, 0, 0.05,
-                        True)
+                        True, loose=scf.loose_rows(n_occ, uhf, 1e-12, H))
     assert separated == [False]
     assert got.iterations > 3 and bool(got.converged.all())
     assert torch.allclose(got.electronic, ground.electronic, rtol=0.0, atol=1e-8)
@@ -459,14 +725,17 @@ def test_restart_rule():
 
 
 def test_excited_closed_shell_solution_restarts():
-    """PM7 fluoroacetylene: the plain first run settles in an excited closed-shell solution (gap about 3.2 eV); the
-    default rule restarts and reaches MOPAC's ground state, about 250 kcal/mol lower."""
+    """PM7 fluoroacetylene: a plain aufbau first run settles in an excited closed-shell solution (gap about 3.2 eV);
+    the default rule restarts and reaches MOPAC's ground state, about 250 kcal/mol lower, which the annealed default
+    first run reaches without restarts."""
     g = _graph(*FCCH)
-    old = float(PM7(restart_gap=3.0, reuse_density=False)(g)["heat_of_formation"][0])
-    new = float(PM7(reuse_density=False)(g)["heat_of_formation"][0])
-    every = float(PM7(restart_gap=float("inf"), reuse_density=False)(g)["heat_of_formation"][0])
+    plain = dict(reuse_density=False, scf_starts=PLAIN_FIRST)
+    old = float(PM7(restart_gap=3.0, **plain)(g)["heat_of_formation"][0])
+    new = float(PM7(**plain)(g)["heat_of_formation"][0])
+    every = float(PM7(restart_gap=float("inf"), **plain)(g)["heat_of_formation"][0])
+    annealed = float(PM7(restart_gap=3.0, reuse_density=False)(g)["heat_of_formation"][0])
     assert old - new > 200.0
-    assert abs(new - every) < 1e-8
+    assert abs(new - every) < 1e-8 and abs(new - annealed) < 1e-8
     assert abs(new - 24.29451) < 1e-3                           # MOPAC's heat of formation
 
 
@@ -749,7 +1018,7 @@ def test_restarts_and_spin_forms_per_structure(monkeypatch, split):
     (FCCH's excited solution, the methyl radical) get the further starts, with closed shells restricted apart
     from the open shells where the device splits them, else in one unrestricted run; with a bond-order term."""
     monkeypatch.setitem(nddo.SPLIT_SPINS, "cpu", split)
-    settings = dict(reuse_density=False, tol_density=1e-11, tol_energy=1e-12,
+    settings = dict(reuse_density=False, tol_density=1e-11, tol_energy=1e-12, scf_starts=PLAIN_FIRST,
                     yne_switch="off", bond_order_terms={"C-C": [11.09, 2.2, 2.65]})
     systems = [(FCCH, {}), (WATER, {}), (METHYL, {"mult": 2.0})]
     alone = [float(PM7(**settings)(_graph(*s, **kw))["heat_of_formation"][0]) for s, kw in systems]
@@ -901,7 +1170,7 @@ def test_host_loop_stages_match_launched_loop(monkeypatch, open_shell):
         lp.fock_step()
         lp.rotate_step()
     assert torch.allclose(torch.from_numpy(host.P_new), ref.P_new, rtol=0.0, atol=1e-9)
-    assert bool(host.flag) == bool(ref.flag)
+    assert torch.equal(host.flag, ref.flag)
 
 
 @pytest.mark.parametrize("min_basis", [10 ** 6, 0])
@@ -1002,3 +1271,21 @@ def test_blas_thread_switch_without_numpy_openblas(monkeypatch, tmp_path):
     monkeypatch.setattr(scf_host, "_numpy_openblas", lambda: None)
     with scf_host.one_blas_thread():
         pass
+
+
+@pytest.mark.parametrize("n", [513, 1100])
+def test_symmetric_product_matches_one_product(n):
+    """Y Y^T by blocks of rows (CPU, no gradients, above SYMMETRIC_BLOCK rows) equals one product to round-off,
+    scripted too, and the densities of large bases take it."""
+    Y = torch.randn(2, 3, n, 37, dtype=torch.float64)
+    ref = torch.matmul(Y, Y.transpose(-1, -2))
+    torch.testing.assert_close(scf.symmetric_product(Y), ref, rtol=1e-14, atol=1e-13)
+    torch.testing.assert_close(torch.jit.script(scf.symmetric_product)(Y), ref, rtol=1e-14, atol=1e-13)
+    C = torch.linalg.qr(torch.randn(1, 2, n, n, dtype=torch.float64))[0]
+    occ = torch.rand(1, 2, n, dtype=torch.float64) * 2.0
+    expected = torch.matmul(C[..., :40] * occ[..., :40].unsqueeze(-2), C[..., :40].transpose(-1, -2))
+    torch.testing.assert_close(scf.density(C, occ, 40), expected, rtol=0.0, atol=1e-15)
+    # with gradients the one product (no square roots of zero occupations)
+    occ.requires_grad_(True)
+    scf.density(C, occ, 40).sum().backward()
+    assert bool(torch.isfinite(occ.grad).all())

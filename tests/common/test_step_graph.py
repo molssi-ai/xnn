@@ -256,6 +256,57 @@ def test_small_cells_find_their_pairs_on_the_device_without_late_checks():
     assert stepper.search_graph[0] is stepper.plan and stepper.search_graph[2] is not None
 
 
+def test_a_new_cell_tensor_is_compared_with_the_status():
+    """With a recorded step and a cell that held, a new tensor of the same cell is not compared before the replay
+    but with its status; a changed one is taken after the replay and the step replayed on it, and the step after
+    a change compares first. Every step equals a fresh evaluation."""
+    if not torch.cuda.is_available():
+        pytest.skip("replays on a GPU")
+    ref, model = (ForceStressOutput(_box(Hippo), compute_stress=True).to("cuda").eval() for _ in range(2))
+    stepper = StepGraph(model, 6.3, skin=0.5, warmup=2)
+    taken, new_cell = [], stepper._new_cell
+    stepper._new_cell = lambda cell: taken.append(step) or new_cell(cell)
+    for step in range(10):
+        scale = 1.0005 if step >= 7 else 1.0
+        s = {"pos": torch.tensor(BOX, device="cuda"), "atomic_numbers": torch.tensor(Z, device="cuda"),
+             "cell": torch.tensor(CELL * scale, device="cuda"), "pbc": torch.ones(3, dtype=torch.bool, device="cuda")}
+        if step == 6:
+            assert stepper.cell_held and stepper.cuda_graph is not None
+            before = len(taken)
+        got = stepper(s)
+        want = ref(structure_to_graph(s, 6.3, device="cuda"))
+        for key in ("energy", "forces", "stress"):
+            assert torch.allclose(got[key], want[key].detach(), rtol=1e-9, atol=1e-7), (key, step)
+    assert taken[before:][:2] == [7, 8] and 6 not in taken[before:]
+    assert stepper.cell_check is None
+
+
+def test_lowered_lengths_are_recorded_without_an_eager_step():
+    """A replayed plan whose solve lengths a check lowers records the shorter step at once and replays it, with
+    no eager step, and every step equals a fresh evaluation."""
+    if not torch.cuda.is_available():
+        pytest.skip("replays on a GPU")
+    ref, model = (ForceStressOutput(_box(Amoeba), compute_stress=True).to("cuda").eval() for _ in range(2))
+    stepper = StepGraph(model, 6.3, skin=0.5, warmup=2, shorten=3)
+    velocity = np.random.default_rng(11).normal(scale=0.002, size=BOX.shape)
+    raised = None
+    for step in range(12):
+        if step == 5:
+            # longer solves than needed, recorded: the next check lowers them
+            assert stepper.cuda_graph is not None
+            raised = {phase: n + 3 for phase, n in stepper.plan.solve_iterations.items()}
+            stepper.plan.solve_iterations, stepper.cuda_graph = dict(raised), None
+            stepper._record()
+            eager, recordings = stepper.steps, stepper.recordings
+        s = _struct(BOX + step * velocity, "cuda")
+        got = stepper(s)
+        want = ref(structure_to_graph(s, 6.3, device="cuda"))
+        for key in ("energy", "forces", "stress"):
+            assert torch.allclose(got[key], want[key].detach(), rtol=1e-9, atol=1e-7), (key, step)
+    assert stepper.recordings > recordings and stepper.steps == eager and not stepper.shortened
+    assert stepper.plan.solve_iterations["forward"] < raised["forward"]
+
+
 class _Graph:
     """A CUDA graph stand-in that counts its replays."""
 

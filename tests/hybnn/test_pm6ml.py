@@ -242,14 +242,15 @@ def test_hub_format_converts_and_rebuilds(tmp_path):
 def test_from_config_and_ignored_options():
     """Nested PM6 and D3 options reach their terms; unknown ones warn."""
     cfg = ModelConfig(name="pm6_ml", cutoff=4.0, n_features=16, n_interactions=1, n_rbf=8,
-                      extra={"num_heads": 2, "pm6": {"max_iter": 200, "bogus": 1}, "d3": {"s9": 0.0, "wrong": 2},
-                             "correction_scale": 0.5})
+                      extra={"num_heads": 2, "pm6": {"max_iter": 200, "scf_stability": True, "bogus": 1},
+                             "d3": {"s9": 0.0, "wrong": 2}, "correction_scale": 0.5})
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         model = build_model(cfg)
     messages = [str(w.message) for w in caught if issubclass(w.category, IgnoredOptionWarning)]
     assert any("bogus" in m for m in messages) and any("wrong" in m for m in messages)
     assert isinstance(model, PM6ML) and model.pm6.max_iter == 200 and float(model.d3.s9) == 0.0
+    assert model.pm6.scf_stability
     assert model.model.scale == 0.5
     assert model.correction.cutoff == 4.0 and model.correction.n_features == 16
     assert isinstance(model.correction.rbf.means, torch.nn.Parameter) and model.elements == mod.ELEMENTS

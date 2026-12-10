@@ -514,8 +514,10 @@ def test_stand_in_graph_dispatch(monkeypatch, cyano_terms):
     P, n_occ, weight, filled, blocks = scf.scf_start(guess, n_alpha, n_beta, uhf, None)
     loop = scf.SCFLoop(layout, H.detach(), W1p, W2p, n_occ, weight, uhf, 8, filled, blocks, True, bo)
     loop.start(P)
-    stand_in = types.SimpleNamespace(loop=loop, check=H.new_zeros(3), host=None, host_check=H.new_zeros(3),
+    size = 3 + 2 * H.shape[0]
+    stand_in = types.SimpleNamespace(loop=loop, check=H.new_zeros(size), host=None, host_check=H.new_zeros(size),
                                      dE_kept=loop.dE.clone(), kt=H.new_zeros([H.shape[0]]))
+    stand_in._check = lambda: scf.SCFGraphs._check(stand_in)
     ends = {"occupy_commit": scf.SCFGraphs._occupy_commit, "occupy_at_commit": scf.SCFGraphs._occupy_at_commit}
     stand_in.run = lambda stage: ends[stage](stand_in) if stage in ends else getattr(loop, stage)()
     stand_in.diagonalize = lambda prefetched=False: scf.SCFGraphs.diagonalize(stand_in, prefetched)
@@ -526,32 +528,46 @@ def test_stand_in_graph_dispatch(monkeypatch, cyano_terms):
     assert torch.allclose(got.densities, result.densities, rtol=0.0, atol=1e-6)
 
 
-def _stand_in_loop(changes):
-    """A loop whose iterations report the given largest density changes (no energy change, no orbital gradient)."""
-    seq = iter(changes)
-    loop = types.SimpleNamespace(diis=types.SimpleNamespace(reset=lambda: None), schedule=None)
+def _stand_in_loop(*changes):
+    """A loop of one structure per sequence whose iterations report the given density changes (no energy change,
+    no orbital gradient)."""
+    seqs = [iter(c) for c in changes]
+    loop = types.SimpleNamespace(diis=types.SimpleNamespace(reset=lambda: None), schedule=None,
+                                 dP=torch.zeros(len(seqs)), active=torch.ones(len(seqs), dtype=torch.bool),
+                                 flag=torch.zeros(len(seqs), dtype=torch.bool))
     for name in ("fock_step", "diagonalize", "occupy", "commit", "settle"):
         setattr(loop, name, lambda *a: None)
-    loop.changes = lambda: [next(seq), 0.0, 0.0]
+
+    def changes_():
+        loop.dP = torch.where(loop.active, torch.tensor([next(q) for q in seqs]), 0.0)
+        return [float(loop.dP.max()), 0.0, 0.0]
+    loop.changes = changes_
+    loop.progress = lambda: (loop.dP.tolist(), loop.active.tolist())
     return loop
 
 
 def test_stalled_iterations_are_detected():
-    """A run without a new smallest density change for ``patience`` iterations stops as stalled; a slowly
-    improving run does not, and patience 0 never stops."""
+    """A structure without a new smallest density change for ``patience`` iterations stops as stalled; a slowly
+    improving one does not (alone or with a stalling one in its batch), and patience 0 never stops."""
     wandering = [1e-1, 1e-2, 1e-3] + [2e-3, 5e-3, 1.5e-3] * 20
-    it, _, stalled = scf._iterate(_stand_in_loop(wandering), 60, 0, 0.0, 0.0, 1e-9, 1e-10, False, 10)
-    assert stalled and it == 13
+    it, _, count, reason = scf._iterate(_stand_in_loop(wandering), 60, 0, 0.0, 0.0, 1e-9, 1e-10, False, 10)
+    assert reason == [1] and it == 13 and count == [13]
     slow = [0.9 ** k for k in range(60)]
-    assert not scf._iterate(_stand_in_loop(slow), 60, 0, 0.0, 0.0, 1e-9, 1e-10, False, 10)[2]
-    assert scf._iterate(_stand_in_loop(wandering), 60, 0, 0.0, 0.0, 1e-9, 1e-10, False, 0) == (60, False, False)
+    it, _, count, reason = scf._iterate(_stand_in_loop(slow), 60, 0, 0.0, 0.0, 1e-9, 1e-10, False, 10)
+    assert reason == [3] and it == 60
+    it, _, count, reason = scf._iterate(_stand_in_loop(wandering, slow), 60, 0, 0.0, 0.0, 1e-9, 1e-10, False, 10)
+    assert reason == [1, 3] and count == [13, 60] and it == 60
+    it, rotated, count, reason = scf._iterate(_stand_in_loop(wandering), 60, 0, 0.0, 0.0, 1e-9, 1e-10, False, 0)
+    assert (it, rotated, count, reason) == (60, False, [60], [3])
 
 
-@pytest.mark.parametrize("host", [False, True])
-def test_stalled_run_goes_on_level_shifted_to_the_same_solution(monkeypatch, cyano_terms, host):
-    """A run stopped as stalled goes on from its density with level-shifted iterations (and the bond-order term)
-    and reaches the solution of an ordinary run; energy changes within round-off count as none, so a tolerance
-    below it still converges (from the launched loop and from the iterations in NumPy)."""
+@pytest.mark.parametrize("host, again", [(False, False), (True, False), (False, True), (False, None)])
+def test_stalled_run_goes_on_level_shifted_to_the_same_solution(monkeypatch, cyano_terms, host, again):
+    """A run stopped as stalled goes on from its density with level-shifted iterations (and the bond-order term),
+    then extrapolated ones once settled (plain ones where those stall too), and reaches the solution of an ordinary
+    run; energy changes within round-off count as none, so a tolerance below it still converges (from the launched
+    loop and from the iterations in NumPy). Iterations used up in the level-shifted ones (``again`` None) end
+    there, unconverged."""
     bo, args, result = _recorded(monkeypatch, _model(cyano_terms), CYANOACETYLENE)
     layout, H, W1, W2, n_alpha, n_beta, uhf, guess = args[:8]
     W1p, W2p = scf.pack_one_center(W1.detach()), scf.pack_pairs(layout, W2.detach())
@@ -565,14 +581,20 @@ def test_stalled_run_goes_on_level_shifted_to_the_same_solution(monkeypatch, cya
 
     def iterate(lp, max_iter, *a, **k):
         shifts.append(lp.shift)
-        if lp is loop:
-            it, rotated, _ = real(lp, 4, *a, **k)
-            return it, rotated, True
+        if lp is loop or (again and len(shifts) == 3):
+            # four iterations, then stalled
+            it, rotated, count, reason = real(lp, 4, *a, **k)
+            return it, rotated, count, [1 if r == 3 else r for r in reason]
         return real(lp, max_iter, *a, **k)
     monkeypatch.setattr(scf, "_iterate", iterate)
-    got = scf.solve_scf(loop, layout, H.detach(), W1p, W2p, n_occ, weight, uhf, 8, filled, blocks, 300, 1e-11,
-                        1e-16, 0.0, 0, 0.0, False, 40, 1.0)
-    assert shifts == [0.0, 1.0]
+    # a closed-shell threshold below the run's: carried to every follow-up loop, the same steps
+    loose = scf.loose_rows(n_occ, uhf, 1e-12, H)
+    got = scf.solve_scf(loop, layout, H.detach(), W1p, W2p, n_occ, weight, uhf, 8, filled, blocks,
+                        8 if again is None else 300, 1e-11, 1e-16, 0.0, 0, 0.0, False, 40, 1.0, loose=loose)
+    if again is None:
+        assert shifts == [0.0, 1.0] and not bool(got.converged.any())
+        return
+    assert shifts == ([0.0, 1.0, 1.0, 1.0] if again else [0.0, 1.0, 1.0])
     assert bool(got.converged.all()) and got.iterations < 300
     assert torch.allclose(got.electronic, result.electronic, rtol=0.0, atol=1e-8)
     assert torch.allclose(got.densities, result.densities, rtol=0.0, atol=1e-6)
