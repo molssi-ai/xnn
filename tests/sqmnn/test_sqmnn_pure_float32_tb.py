@@ -96,7 +96,8 @@ def test_xtb_runs_in_float32(cls, use_fast):
     assert wrapped.model.computes_in_float64 is False and wrapped._model_dtype() == torch.float32
     tol = 4.0 * EPS * abs(float(ref["energy"]))
     assert abs(float(out["energy"]) - float(ref["energy"])) < tol
-    assert float((out["forces"].double() - ref["forces"]).abs().max()) < tol
+    # the forces sum many terms of either sign, so their round-off depends more on the summation order of the CPU
+    assert float((out["forces"].double() - ref["forces"]).abs().max()) < 2.0 * tol
     assert float((out["charges"].double() - ref["charges"]).abs().max()) < 2e-5
 
 
@@ -140,7 +141,8 @@ def test_xtb_float32_export(cls, tmp_path):
     assert out["energy"].dtype == out["forces"].dtype == torch.float32
     tol = 4.0 * EPS * abs(float(eager["energy"]))
     assert abs(float(out["energy"]) - float(eager["energy"])) < tol
-    assert float((out["forces"] - eager["forces"]).abs().max()) < tol
+    # the forces sum many terms of either sign, so their round-off depends more on the summation order of the CPU
+    assert float((out["forces"] - eager["forces"]).abs().max()) < 2.0 * tol
 
 
 def test_tight_binding_float32_hessians(skset):

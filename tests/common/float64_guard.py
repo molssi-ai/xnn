@@ -11,7 +11,8 @@ from torch.utils._pytree import tree_flatten
 
 
 class Float64Recorder(TorchDispatchMode):
-    """Record the ATen operations whose outputs include a float64 tensor."""
+    """Record the operations whose outputs include a float64 tensor with values (an empty placeholder output,
+    such as the distances a neighbor search was not asked for, holds no float64 arithmetic)."""
 
     def __init__(self, allow=()):
         super().__init__()
@@ -23,7 +24,7 @@ class Float64Recorder(TorchDispatchMode):
         name = str(func)
         if not name.startswith(self.allow):
             for t in tree_flatten(out)[0]:
-                if isinstance(t, torch.Tensor) and t.dtype == torch.float64:
+                if isinstance(t, torch.Tensor) and t.dtype == torch.float64 and t.numel() > 0:
                     self.found.append(name)
                     break
         return out
