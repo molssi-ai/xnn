@@ -228,7 +228,9 @@ ignore = [
 [tool.uv]
 # torchani 2.9.0 (the ani extra) declares torch<=2.13 but runs on torch 2.14
 # (pure Python; the ANI fidelity tests pass), so the lock ignores that cap
-override-dependencies = ["torch>=2.0"]
+# docutils: the security fixes are in 0.23.1, but the Sphinx releases for Python
+# 3.11 and 3.12 declare docutils<0.23
+override-dependencies = ["torch>=2.0", "docutils>=0.23.1"]
 # the patched soupsieve (4.x) needs Python 3.11.5, so the lock leaves out older 3.11 releases
 environments = ["python_full_version >= '3.11.5'"]
 
