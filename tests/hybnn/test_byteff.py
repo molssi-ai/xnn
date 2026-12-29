@@ -226,13 +226,13 @@ def test_registry_and_config():
 
 def test_cards_and_license_notice(caplog):
     """The released networks are registered under their non-commercial license, which is stated on load."""
-    from xnn.common.models.hub.loader import _license_notice, _noticed
+    from xnn.common.models.hub.card import _noticed, license_notice
     from xnn.common.models.hub.registry import get_card
     card = get_card("byteff-pol-25")
     assert card.license == "CC-BY-NC-4.0" and card.format == "byteff2"
     _noticed.discard(card.name)
     with caplog.at_level(logging.WARNING):
-        _license_notice(card)
+        license_notice(card)
     assert "no commercial use" in caplog.text
 
 

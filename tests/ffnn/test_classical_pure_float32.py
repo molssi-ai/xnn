@@ -11,6 +11,7 @@ import torch
 from float64_guard import assert_no_float64
 from xnn.common import cpu_kernels
 from xnn.common.data import structure_to_graph
+from xnn.common.finetune import set_atomic_energies
 from xnn.common.models import ForceStressOutput
 from xnn.common.models.base import set_pure_float32
 
@@ -172,3 +173,24 @@ def test_the_option_changes_nothing_by_default_or_in_float64(monkeypatch):
     single = set_pure_float32(model.float(), False)
     out = ForceStressOutput(single).eval()(structure_to_graph(_single(s), CUTOFF))
     assert out["energy"].dtype == torch.float64
+
+
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("case", SYSTEMS, ids=[c[0] for c in SYSTEMS])
+def test_reference_energies_cost_a_float32_model_no_accuracy(case, path, monkeypatch):
+    """What large reference energies add to a default float32 model is exact, and a pure one adds them in float32."""
+    model, s = _system(case, True)
+    if not hasattr(model, "atom_ref"):
+        pytest.skip("no reference energies")
+    model.use_fast = _kernels(monkeypatch, path)
+    graph = structure_to_graph(_single(s), CUTOFF)
+    bare = model.float().eval()(graph)["energy"].double()
+    values = {int(z): -1000.123456 - 37.7 * int(z) for z in s["atomic_numbers"].unique()}
+    set_atomic_energies(model, values)
+    total = model(graph)["energy"]
+    expected = sum(values[int(z)] for z in s["atomic_numbers"])
+    assert total.dtype == torch.float64
+    assert float(total - bare) == pytest.approx(expected, rel=0, abs=1e-5)
+    out = assert_no_float64(set_pure_float32(model), graph)
+    assert out["energy"].dtype == torch.float32
+    assert float(out["energy"]) == pytest.approx(float(total), rel=1e-6)

@@ -499,7 +499,7 @@ def test_float32_matches_float64(cls):
         out32 = ForceStressOutput(model32)(_graph(pos))
     finally:
         torch.set_default_dtype(torch.float64)
-    assert out32["node_energy"].dtype == torch.float32
+    assert out32["node_energy"].dtype == torch.float64   # the reference energies' dtype
     for key in [k for k in out64 if k.startswith("e_")] + ["energy"]:
         a, b = float(out64[key]), float(out32[key])
         assert abs(a - b) <= 2e-5 * max(1.0, abs(a)), key

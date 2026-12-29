@@ -12,19 +12,19 @@ import torch
 e3nn = pytest.importorskip("e3nn")
 from e3nn import o3  # noqa: E402
 
-import xnn.trfnn.models.equiformer_v2 as eqv2  # noqa: E402
+import xnn.common.models.escn as escn  # noqa: E402
 from xnn.common.config import from_dict  # noqa: E402
 from xnn.common.data import collate, structure_to_graph  # noqa: E402
 from xnn.common.models import ForceStressOutput, available_models, build_model  # noqa: E402
-from xnn.trfnn.models.equiformer_v2 import (  # noqa: E402
+from xnn.common.models.escn import (  # noqa: E402
     EdgeFrames,
-    EquiformerV2,
     S2Grid,
     SO2Convolution,
     edge_rotation,
     m_primary_order,
     reduced_index,
 )
+from xnn.trfnn.models.equiformer_v2 import EquiformerV2  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -132,6 +132,15 @@ def test_edge_rotation_has_finite_gradients_at_the_poles():
     assert torch.isfinite(vec.grad).all()
 
 
+@pytest.mark.parametrize("direction", [[0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [0.004, -1.0, -0.003], [1.0, 0.0, 0.0],
+                                       [-0.6, 0.0, 0.8], [0.3, -0.5, 0.2]])
+def test_edge_rotation_derivatives(direction):
+    """First and second derivatives hold along the axes and in the plane y = 0 too."""
+    vec = torch.tensor([direction], requires_grad=True)
+    assert torch.autograd.gradcheck(edge_rotation, vec)
+    assert torch.autograd.gradgradcheck(edge_rotation, vec)
+
+
 @pytest.mark.parametrize("lmax", [1, 3, 6])
 def test_wigner_blocks_match_e3nn(lmax):
     frames = EdgeFrames(lmax)
@@ -226,14 +235,14 @@ def test_roll_of_the_frames_only_matters_through_the_sampling(monkeypatch):
     exact = _small(activation="gate", use_grid_mlp=False).eval()
     sampled = _small().eval()
     base = [_energy(exact, s), _energy(sampled, s)]
-    frame = eqv2.edge_rotation
+    frame = escn.edge_rotation
     c, sn = math.cos(0.7), math.sin(0.7)
 
     def rolled(vec):
         roll = torch.tensor([[c, 0.0, sn], [0.0, 1.0, 0.0], [-sn, 0.0, c]], dtype=vec.dtype)
         return roll @ frame(vec)
 
-    monkeypatch.setattr(eqv2, "edge_rotation", rolled)
+    monkeypatch.setattr(escn, "edge_rotation", rolled)
     assert abs(_energy(exact, s) - base[0]) < 1e-10
     assert 0.0 < abs(_energy(sampled, s) - base[1]) < 1e-3 * max(1.0, abs(base[1]))
 

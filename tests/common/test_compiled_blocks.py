@@ -11,7 +11,7 @@ import pytest
 import torch
 
 from xnn.common.models import compiled
-from xnn.common.models.fast import compile_twice_differentiable
+from xnn.common.models.fast import compile_twice_differentiable, force_graph, second_derivatives
 
 
 @pytest.fixture(autouse=True)
@@ -87,6 +87,25 @@ def test_a_compiled_block_equals_its_reference(training):
             weights.append(torch.autograd.grad((g * g).sum(), list(block.parameters())))
         for a, b in zip(*weights):
             assert torch.allclose(a, b, rtol=0, atol=1e-12)
+
+
+def test_forces_of_an_evaluation_block_are_differentiated_again():
+    """After an ordinary backward pass, a block in evaluation mode gives a second derivative inside
+    ``force_graph``, the context of a wrapper in training mode."""
+    block = _Block().eval()
+    x, index = _inputs(3)
+    out, ref = compiled.run_compiled(block, x, index, 3), block._reference(x, index, 3)
+    torch.autograd.grad((out * out).sum(), x)
+    assert not second_derivatives(False)
+    with force_graph():
+        assert second_derivatives(False)
+        with force_graph(False):
+            again = compiled.run_compiled(block, x, index, 3)
+        a, b = (torch.autograd.grad((y * y).sum(), x, create_graph=True)[0] for y in (again, ref))
+    assert not second_derivatives(False)
+    assert torch.allclose(a, b, rtol=0, atol=1e-13)
+    a, b = (torch.autograd.grad((g * g).sum(), x)[0] for g in (a, b))
+    assert torch.allclose(a, b, rtol=0, atol=1e-12)
 
 
 def test_blocks_of_one_structure_share_their_compiled_code():
