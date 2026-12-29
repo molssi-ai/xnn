@@ -760,8 +760,10 @@ Notes on individual models:
   molecules. In a cell, xnn counts the terms of an atom with its own images
   once, so the energy does not change when the crystal is rotated. MOPAC
   counts some of them twice, and small cells differ from it by up to about
-  0.1 kcal/mol. With MOPAC's count, xnn matches it on cells whose axes lie
-  along x, y and z.
+  0.1 kcal/mol. The dispersion, hydrogen-bond and H-H corrections of PM7
+  and PM6-ORG count every image within their range,
+  where MOPAC 23.2.5 leaves some out. With MOPAC's counts, xnn matches it on
+  cells whose axes lie along x, y and z.
 
   Repeated evaluations of 1000 atoms or more on several CPU threads run
   compiled kernels (see :ref:`howto-fast-paths`). Like MOPAC, the SCF rotates the previous orbitals near convergence instead
