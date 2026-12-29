@@ -1,0 +1,41 @@
+# UMA (Wood et al., arXiv:2506.23971, 2025), the small model UMA-S: an eSEN network
+# (Fu et al., arXiv:2502.12147) with charge, spin and task inputs and 32 linear experts.
+# UMA-M: n_interactions 10, l_max 4, n_rbf 128. UMA-L: n_interactions 16, l_max 6,
+# n_features, hidden_channels, edge_channels and n_rbf 256, num_experts 0.
+name: uma
+cutoff: 6.0
+n_features: 128
+n_interactions: 4
+n_rbf: 64
+extra:
+  l_max: 2
+  m_max: 2
+  hidden_channels: 128
+  edge_channels: 128
+  num_experts: 32               # linear experts per SO(2) map; 0: a dense model
+  expert_dropout: 0.05          # on the routing logits, training only
+  composition_dropout: 0.0      # atoms left out of the composition, training only
+  composition_extra_atoms: 0    # empty atoms in the average composition; 1 for UMA 1.0 and UMA-S-1.2 weights
+  expert_offset: 0.005          # added to every expert coefficient; the paper's equation has 0
+  use_composition: true         # route the experts by the element composition too
+  tasks: [oc20, omol, omat, odac, omc]   # levels of theory; a structure's head index picks one
+  task: null                    # the task of structures without a head index; null: the first
+  spin_tasks: [omol]            # tasks that read the spin multiplicity
+  charge_spin_embedding: table  # fourier
+  train_charge_spin_embedding: true
+  train_task_embedding: false
+  norm_type: rms_norm_sh        # layer_norm_sh / layer_norm
+  activation: gate              # s2
+  feed_forward: spectral        # grid
+  grid_resolution: null         # sphere samples per angle of s2 and grid
+  degree_scale: 5.0
+  charge_channels: 0            # scalar channels constrained to sum to the total charge
+  spin_channels: 0              # scalar channels constrained to sum to the unpaired electrons
+  direct_forces: false          # true: a force head for pre-training (not conservative)
+  task_heads: false             # true: every task has its own weights in the energy MLP (UMA-S-1.2.1 weights)
+  n_elements: 100
+  energy_shift: 0.0
+  energy_scale: 1.0
+  pure_float32: false # float32 models: every step in float32, energy sums included (false: float64 sums)
+  # species: [1, 6, 7, 8, 9]
+  # atomic_energies: average
