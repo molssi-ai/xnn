@@ -13,6 +13,7 @@ convention and is what ASE/LAMMPS expect.
 """
 from __future__ import annotations
 
+import copy
 from typing import Any, Optional
 
 import torch
@@ -121,7 +122,7 @@ class ForceStressOutput(nn.Module):
         Parameters
         ----------
         data : AtomicGraph
-            The batched atomic graph to evaluate.
+            The batched atomic graph to evaluate; it is left as it is.
         plan : optional
             A step plan of the wrapped model (see
             :class:`~xnn.ffnn.models.StepPlan`), passed on to its forward.
@@ -151,6 +152,9 @@ class ForceStressOutput(nn.Module):
         corresponding gradient is unused and the associated forces/stress default
         to zeros instead of raising.
         """
+        # the strained geometry, the positions that need gradients and the dtype go on a shallow copy, which blocks
+        # recomputed in a later backward pass still read
+        data = copy.copy(data)
         scope = getattr(self.model, "evaluation_scope", None)
         # without a force loss the graph is freed with the forces, unless the model predicts them itself
         freed = not self.training and not getattr(self.model, "direct_forces", False) and (
@@ -213,8 +217,8 @@ class ForceStressOutput(nn.Module):
                 data.pos = data.pos + (data.pos[:, :, None] * sym.index_select(0, data.batch)).sum(1)
             data.cell = data.cell + (data.cell[:, :, :, None] * sym[:, None]).sum(2)
 
-        if self.compute_forces:
-            data.pos.requires_grad_(True)
+        if self.compute_forces and not data.pos.requires_grad:
+            data.pos = data.pos.detach().requires_grad_(True)
 
         out = self.model(data) if plan is None else self.model(data, plan)
         if "energy" not in out:

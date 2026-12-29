@@ -17,8 +17,11 @@ worst deviation of each quantity.
 
 MOPAC counts some integrals of an atom with its own images twice, in its
 Cartesian frame, so its energy of a cell changes when the crystal is rotated.
-xnn counts them once. The comparisons take MOPAC's count
-(:func:`mopac_own_count`) and hold for cells whose axes lie along x, y and z.
+xnn counts them once. It also takes each hydrogen bond at the image of the
+acceptor nearest to the donor only, and leaves out images of the dispersion of
+PM7 and the H-H repulsion and D3 of PM6-ORG, where xnn counts every image in range.
+The comparisons take MOPAC's counts (:func:`mopac_counts`) and hold for cells
+whose axes lie along x, y and z.
 
 The argument ``references`` compares xnn with stored MOPAC heats of formation
 of small cells instead (:func:`references`), one group per convention of
@@ -42,7 +45,7 @@ from xnn.common.data import collate, structure_to_graph
 from xnn.common.data.elements import atomic_number
 from xnn.common.models import ForceStressOutput
 from xnn.sqmnn.common.constants import EV_TO_KCAL
-from xnn.sqmnn.models import PM3, PM6, PM6ORG, PM7, periodic
+from xnn.sqmnn.models import PM3, PM6, PM6ORG, PM7, corrections, methods, periodic
 from xnn.sqmnn.models.nddo import TIGHT_TOL_DENSITY, TIGHT_TOL_ENERGY
 
 METHODS = {"PM3": PM3, "PM6": PM6, "PM6-ORG": PM6ORG, "PM7": PM7}
@@ -205,6 +208,102 @@ def mopac_own_count():
         periodic._own_integrals = saved
 
 
+@contextlib.contextmanager
+def mopac_nearest_acceptors():
+    """xnn's hydrogen bonds of a cell with MOPAC's count: each acceptor at its image nearest to the donor only
+    (every image at that distance), none of an atom with its own images."""
+    terms, search = methods.periodic_corrections, corrections._np_hbond_triples
+    shifts = []
+
+    def with_lattice(kind, z, pos, cell, pbc, *args, **kwargs):
+        c, periodic_axes = cell.detach().cpu().numpy(), pbc.cpu().numpy()
+        n = [range(-4, 5) if p and np.any(v) else (0,) for p, v in zip(periodic_axes, c)]
+        shifts[:] = [np.array(list(itertools.product(*n)), dtype=c.dtype) @ c]
+        return terms(kind, z, pos, cell, pbc, *args, **kwargs)
+
+    def nearest(z, x, D, *args, **kwargs):
+        t = search(z, x, D, *args, **kwargs)
+        if not shifts or len(t) == 0:
+            return t
+        images = np.linalg.norm((x[t[:, 2]] - x[t[:, 0]])[:, None, :] + shifts[0], axis=-1)
+        return t[D[t[:, 0], t[:, 2]] <= images.min(1) + 1e-6]
+
+    methods.periodic_corrections, corrections._np_hbond_triples = with_lattice, nearest
+    corrections._TABLE_CACHE.clear()
+    try:
+        yield
+    finally:
+        methods.periodic_corrections, corrections._np_hbond_triples = terms, search
+        corrections._TABLE_CACHE.clear()
+
+
+def nearest_pairs(pos, cell, pbc):
+    """Every ordered pair of different atoms of a periodic cell once, at the nearest of its lattice images
+    whatever its distance (chosen on the detached positions, in their dtype).
+
+    The atoms ``i`` and ``j`` and the integer translations ``n`` of the ``N (N - 1)`` pairs, whose vectors are
+    ``pos[j] + n @ cell - pos[i]``: the pairs ``i < j`` in row order, then the same pairs reversed. Of images at the
+    same distance the first in the order of the translations is taken for ``i < j`` and the opposite one for the
+    reverse pair, so a tie counts once.
+    """
+    x = pos.detach()
+    n = x.shape[0]
+    device = x.device
+    if n < 2:
+        none = torch.zeros(0, dtype=torch.long, device=device)
+        return none, none, torch.zeros((0, 3), dtype=torch.long, device=device)
+    c = cell.detach().to(device, x.dtype)
+    a, b = torch.triu_indices(n, n, 1, device=device)
+    v = x[b] - x[a]
+    # first the translation that takes each separation into the cell, then the nearest image from there: it lies
+    # within twice the length of that separation
+    base = torch.zeros((v.shape[0], 3), dtype=torch.long, device=device)
+    axes = (pbc.to(device).bool() & (c != 0).any(-1)).nonzero().squeeze(-1)
+    if axes.numel() > 0:
+        base[:, axes] = -torch.round(v @ torch.linalg.pinv(c[axes])).to(torch.long)
+    v0 = v + base.to(x.dtype) @ c
+    t = corrections._translations(c, pbc, 2.0 * float(v0.norm(dim=-1).max()) + 1e-6, x.dtype)
+    shifts = t.to(x.dtype) @ c
+    rows = max(1, corrections._IMAGE_BUDGET // (3 * t.shape[0]))
+    best = [((v0[s:s + rows, None, :] + shifts[None, :, :]) ** 2).sum(-1).argmin(-1)
+            for s in range(0, v0.shape[0], rows)]
+    move = base + t[torch.cat(best)]
+    return torch.cat([a, b]), torch.cat([b, a]), torch.cat([move, -move])
+
+
+@contextlib.contextmanager
+def mopac_nearest_pairs():
+    """xnn's pair corrections of a cell with MOPAC's counts, none of an atom with its own images: the PM7 dispersion
+    of a pair at its nearest image and in the cells next to it, the H-H repulsion and D3 at its nearest image."""
+    search = corrections.lattice_pairs
+
+    def kept(x, cell, pbc, reach):
+        near_i, near_j, centre = nearest_pairs(x, cell, pbc)
+        if reach == corrections.CELL_HH_END:
+            return near_i, near_j, centre
+        i, j, move = search(x, cell, pbc, reach)
+        i, j, move = i[i != j], j[i != j], move[i != j]
+        nearest = torch.zeros((x.shape[0], x.shape[0], 3), dtype=centre.dtype)
+        nearest[near_i, near_j] = centre
+        beside = ((move - nearest[i, j]).abs() <= 1).all(-1)
+        return i[beside], j[beside], move[beside]
+
+    corrections.lattice_pairs = kept
+    methods.lattice_pairs = lambda x, cell, pbc, reach: nearest_pairs(x, cell, pbc)
+    try:
+        yield
+    finally:
+        corrections.lattice_pairs = methods.lattice_pairs = search
+
+
+@contextlib.contextmanager
+def mopac_counts():
+    """MOPAC's counts of the terms of a cell: :func:`mopac_own_count`, :func:`mopac_nearest_acceptors` and
+    :func:`mopac_nearest_pairs`."""
+    with mopac_own_count(), mopac_nearest_acceptors(), mopac_nearest_pairs():
+        yield
+
+
 def run_xnn(model, symbols, xyz, cell, pbc):
     """The same quantities from xnn (kcal/mol, kcal/mol/Angstrom, e)."""
     s = {"pos": torch.as_tensor(np.asarray(xyz, dtype=np.float64)),
@@ -254,7 +353,7 @@ def compare(method: str, names=(), verbose: bool = True, differences=None, **opt
     their names, ``options`` go to the model). ``differences`` compares the gradients with central differences
     of MOPAC's energy (default: for the methods of :data:`FD_GRADIENTS`); the deviations from the gradients
     MOPAC reports are the ``reported_`` entries either way."""
-    with mopac_own_count():
+    with mopac_counts():
         return _compare(method, names, verbose, differences, **options)
 
 
@@ -549,7 +648,7 @@ def _xnn_hof(model, symbols, xyz, cell=None, pbc=None) -> float:
 def check_references(method: str, names=(), verbose: bool = True, **options) -> float:
     """Worst deviation (kcal/mol) of xnn from the stored MOPAC results of :func:`references` for one method,
     without a MOPAC run (``names`` selects cells by parts of their names, ``options`` go to the model)."""
-    with mopac_own_count():
+    with mopac_counts():
         return _check_references(method, names, verbose, **options)
 
 

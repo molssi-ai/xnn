@@ -440,6 +440,7 @@ def test_coordination_blocks_match_the_plain_pass_in_training_mode(regime, monke
         out = ForceStressOutput(m, compute_stress=True)(_graph(pos, z, m.cutoff, cell))
         res[size] = [out[k].detach() for k in ("energy", "forces", "stress")]
         g = _graph(pos, z, m.cutoff, cell)
+        g.pos.requires_grad_(True)
         out = ForceStressOutput(m).train()(g)
         out["forces"].square().sum().backward()
         res[size] += [g.pos.grad, m.term.s8.grad]

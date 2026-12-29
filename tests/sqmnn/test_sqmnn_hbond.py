@@ -477,7 +477,7 @@ def test_search_kept_to_listed_hydrogens(monkeypatch):
         listed = active[::2]
         assert 0 < len(listed) < len(active)
         index = torch.tensor(listed)
-        part = term(z, p, TABLES, *options, None, listed)
+        part = term(z, p, TABLES, *options, listed)
         others = torch.ones(len(z), dtype=torch.bool)
         others[index] = False
         torch.testing.assert_close(part[index], full[index], rtol=1e-14, atol=1e-14)
@@ -488,9 +488,9 @@ def test_search_kept_to_listed_hydrogens(monkeypatch):
         h_full, = torch.autograd.grad((g_full * v).sum(), p)
         h_part, = torch.autograd.grad((g_part * v).sum(), p)
         torch.testing.assert_close(h_part, h_full, rtol=1e-8, atol=1e-10)
-        scripted = compiled[term](z, p, TABLES, *options, None, listed)
+        scripted = compiled[term](z, p, TABLES, *options, listed)
         with monkeypatch.context() as m:
             _scripted_branches(m, cr)
-            branches = term(z, p, TABLES, *options, None, listed)
+            branches = term(z, p, TABLES, *options, listed)
         torch.testing.assert_close(scripted, part, rtol=1e-12, atol=1e-12)
         torch.testing.assert_close(branches, part, rtol=1e-12, atol=1e-12)
