@@ -42,7 +42,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - DimeNet / DimeNet++
      - |Y|
      - |Y|
@@ -72,7 +72,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - NewtonNet
      - |Y|
      - |Y|
@@ -82,7 +82,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - Cormorant
      - |Y|
      - |O|
@@ -92,7 +92,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - TensorNet
      - |Y|
      - |Y|
@@ -102,7 +102,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - QET
      - |Y|
      - |Y|
@@ -112,7 +112,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - MEGNet
      - |N|
      - |N|
@@ -142,7 +142,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - MACE
      - |Y|
      - |Y|
@@ -152,7 +152,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - Allegro
      - |Y|
      - |Y|
@@ -162,7 +162,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - CACE
      - |Y|
      - |Y|
@@ -172,10 +172,20 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - AIMNet2
      - |Y|
      - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
+     - |Y|
+   * - UMA
+     - |Y|
+     - |O|
      - |Y|
      - |Y|
      - |Y|
@@ -192,7 +202,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - PhysNet
      - |Y|
      - |Y|
@@ -202,7 +212,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - HDNNP
      - |Y|
      - |Y|
@@ -232,7 +242,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - Spherical CNN
      - |Y|
      - |N|
@@ -242,7 +252,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - ReaxFF / ReaxFF-nn
      - |Y|
      - |O|
@@ -332,7 +342,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - Equiformer
      - |Y|
      - |Y|
@@ -342,7 +352,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - EquiformerV2
      - |Y|
      - |Y|
@@ -352,7 +362,7 @@ and is at least as fast, for evaluation and for a training step.
      - |Y|
      - |Y|
      - |Y|
-     - |N|
+     - |Y|
    * - BAMBOO
      - |Y|
      - |Y|
@@ -562,6 +572,9 @@ Why a cell is orange or red:
 - **D4, Reference-Path (orange).** See the add-on terms below.
 - **Cormorant, LAMMPS (orange).** The linear readout exports. The ``pmlp``
   readout predicts one energy per structure and does not.
+- **UMA, LAMMPS (orange).** The export takes a model whose experts are merged
+  for one composition, charge, spin and task. A model with ``charge_channels``
+  or ``spin_channels`` needs the whole system on one rank.
 - **MEGNet and CGCNN, ASE, LAMMPS and MDI (red).** These models predict one
   property per structure, such as a band gap, rather than a potential energy.
   They have no forces for molecular dynamics.
@@ -576,8 +589,11 @@ By default, a float32 model keeps these steps in float64 (the Mixed column):
 
 - **DimeNet, DimeNet++ and GemNet.** Their spherical Bessel and spherical
   harmonic bases, on every path.
-- **AIMNet2.** Its atomic energy shifts, its atomic energies and its Coulomb
-  sums.
+- **Every model with reference energies.** These are the energies per element
+  (``atomic_energies``) and the mean energy per atom (``energy_shift``). They are
+  stored and added in float64, so the atomic energies are float64 too. Total
+  energies of thousands of eV per atom then cost no accuracy.
+- **AIMNet2.** Its Coulomb sums.
 - **HIPPO.** The radial parts of its pair terms. With
   ``mixed_precision=True``, the fast path evaluates them in float32 instead.
 - **OPLS, AMBER, CHARMM, DREIDING and ReaxFF.** The sums of the fast path and

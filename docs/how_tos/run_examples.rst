@@ -53,6 +53,8 @@ For example, MACE has ``examples/gnn/mace/``, ``fidelity_checks/gnn/mace/`` and
       the reference code.
     - MACE and AIMNet2 add their foundation models to the experiments, and
       MACE provides a fine-tuning notebook.
+    - UMA checks its paper (sizes, linear experts, speed) and trains one model on
+      three datasets with different levels of theory.
     - SchNet trains on rMD17, then runs a NVE dynamics.
     - DimeNet checks its performance against the tests in its original paper and
       trains on rMD17 while comparing its results against those of SchNet.

@@ -26,7 +26,7 @@ xnn is organized by model family, with everything shared in ``common``:
      gnn/
        featurizers/   spherical harmonics, Cartesian monomials, Bessel, spherical Bessel, polynomial cutoff
        models/        schnet, dimenet, gemnet, painn, tensornet, qet, megnet, nequip, mace, allegro, cace,
-                      aimnet2 (+ foundation loaders)
+                      aimnet2 (+ foundation loaders), uma
        fast/          Triton kernels; cuEquivariance for MACE and NequIP
      cnn/
        featurizers/   voxel grids and spherical signals of the atomic environment

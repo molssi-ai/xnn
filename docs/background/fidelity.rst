@@ -122,6 +122,12 @@ Agreement with the upstream codes under identical weights:
   detaches its edge frames from the positions and rolls them at random. xnn
   uses deterministic frames and differentiates through them, so its forces are
   the exact gradient of its energy.
+- **UMA** (`fairchem-core 2.27 <https://github.com/facebookresearch/fairchem>`_):
+  built from the papers. Energies, forces and stresses agree to about 1e-15 in
+  float64 and 1e-6 in float32, for mixed batches of tasks, charged and
+  open-shell molecules and periodic cells, with and without linear experts. The
+  comparison uses random weights, because the published ones need a license
+  agreement with their authors.
 - **SpookyNet** (`OUnke/SpookyNet <https://github.com/OUnke/SpookyNet>`_):
   built from the paper. Energies, forces, charges and dipoles agree to about
   1e-14 in float64, for molecules in several charge and spin states, batches

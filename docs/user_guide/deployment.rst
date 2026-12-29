@@ -62,8 +62,8 @@ the engine's own neighbor list instead, as the ``pair_nequip`` /
 - The net charge and spin multiplicity are fixed at export time
   (by setting ``--total-charge`` and ``--spin-multiplicity`` flags).
 - A model with long-range terms (LES, D4, SpookyNet, or the charges of
-  AIMNet2, BAMBOO, PhysNet and HDNNP 3G / 4G) needs the whole atomistic system
-  on one rank, so
+  AIMNet2, BAMBOO, PhysNet and HDNNP 3G / 4G) or a UMA with charge or spin
+  channels needs the whole atomistic system on one rank, so
   drive it through ``forward``, ``fix external`` or the MDI engine rather than a
   domain-decomposed pair style.
 
@@ -201,7 +201,7 @@ Which model deploys how
 - **ASE and MDI**: every model is supported, with or without a D3 / D4 term.
 - **OpenMM**: the models of the TorchScript export below.
 - **TorchScript / LAMMPS**: SchNet, DimeNet, GemNet, PaiNN, NewtonNet, Cormorant, TensorNet, ET, Equiformer, EquiformerV2,
-  SpookyNet, BAMBOO, NequIP, MACE, Allegro, CACE, AIMNet2, ANI, PhysNet and
+  SpookyNet, BAMBOO, NequIP, MACE, Allegro, CACE, AIMNet2, UMA, ANI, PhysNet and
   HDNNP, with or without a D3 / D4 term, and PM3 / PM6 / PM6-ORG / PM7.
 - **LAMMPS inputs**: OPLS, AMBER, CHARMM, DREIDING, ByteFF, classical ReaxFF, AMOEBA
   and HIPPO, through :func:`~xnn.ffnn.models.write_lammps_input` (see

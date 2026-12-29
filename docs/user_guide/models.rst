@@ -25,7 +25,7 @@ from a config, or constructed directly with the same keys:
 
 Pre-trained models can be fetched with ``from_pretrained()`` from the model hub
 (see :ref:`howto-pretrained-models` for more details). NequIP, MACE, Allegro, CACE,
-AIMNet2, Equiformer, EquiformerV2 and the SE(3) steerable CNN require the
+AIMNet2, UMA, Equiformer, EquiformerV2 and the SE(3) steerable CNN require the
 ``gnn`` extra dependencies installed (alongside e3nn).
 
 
@@ -133,6 +133,43 @@ passing.
 
 Other options, including ``message_types`` (M / Ar / Bchi), ``n_rbf``,
 ``readout_hidden`` and ``atomic_energies``, are also available.
+
+
+UMA
+---
+:class:`~xnn.gnn.models.uma.UMA` (`fairchem
+<https://github.com/facebookresearch/fairchem>`_) is one potential for molecules,
+materials and catalysts (`Wood et al., arXiv:2506.23971 (2025)
+<https://arxiv.org/abs/2506.23971>`_). It learns from several datasets, called
+tasks, and you choose the task of each prediction.
+
+.. code-block:: yaml
+
+   model:
+     name: uma                 # The defaults are the small model of the paper, UMA-S
+     cutoff: 6.0
+     tasks: [oc20, omol, omat] # Your datasets, under any names
+     spin_tasks: [omol]        # The tasks that use the spin multiplicity
+     atomic_energies: average  # Fits the reference energies of each task
+
+For training, set ``structure["head"]`` to the position of the structure's task in
+``tasks``. You can also set ``total_charge`` and ``spin_multiplicity``.
+
+xnn does not ship the published weights. :ref:`howto-pretrained-uma` explains how
+to obtain a checkpoint and which license applies. Before a simulation, merge the
+model's linear experts for your system to save memory:
+
+.. code-block:: python
+
+   from xnn.common.deploy import XNNCalculator
+   from xnn.common.models import ForceStressOutput, from_pretrained
+
+   uma = from_pretrained("uma-s-1p1.pt", wrap=False)
+   merged = uma.merge_experts(atoms.numbers, charge=0, spin_multiplicity=1, task="omol")
+   atoms.calc = XNNCalculator(ForceStressOutput(merged), cutoff=6.0)
+
+Merge again when the composition, charge, spin or task changes. The TorchScript,
+LAMMPS and OpenMM exports accept only merged models.
 
 
 AIMNet2

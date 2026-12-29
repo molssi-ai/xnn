@@ -109,6 +109,11 @@ Graph neural networks
 - **AIMNet2** (:data:`xnn.gnn.fast.aimnet2.AUTO_POLICY`,
   :data:`xnn.gnn.fast.aimnet2.AUTO_POLICY_TRAINING`). Every size, except for
   training on an A30 (from 5k edges) and on an L40S (from 30k).
+- **UMA** (:data:`xnn.gnn.fast.uma.AUTO_POLICY`,
+  :data:`xnn.gnn.fast.uma.AUTO_POLICY_TRAINING`). An A100 takes the kernels
+  from 7k edges in float32 and 4.5k in float64, in both modes. An H200 starts
+  later, between 7k and 12k edges. An L40S, V100, A30 or T4 starts between 2k and
+  7k edges in float32 and by 2.5k in float64.
 - **GemNet** (:data:`xnn.gnn.fast.gemnet.AUTO_POLICY`,
   :data:`xnn.gnn.fast.gemnet.AUTO_POLICY_TRAINING`). On an A100, evaluation
   takes the kernels from 10k edges in both precisions. Training takes them from

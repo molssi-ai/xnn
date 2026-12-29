@@ -295,6 +295,29 @@ neutral, charged and open-shell molecules.
    Argon density from MD: `xnn` vs the original CACE <nb/examples/gnn/cace/cace_argon_density_md>
    AIMNet2 in xnn: neutral, charged and open-shell molecules with a pretrained foundation model <nb/examples/gnn/aimnet2/aimnet2_foundation_molecules>
 
+UMA (gnn)
+=========
+
+UMA (`Wood et al., arXiv:2506.23971 (2025)
+<https://arxiv.org/abs/2506.23971>`_) is one potential for molecules, materials
+and catalysts. You choose the level of theory of a prediction by naming a task,
+and you can set the total charge and spin of the structure.
+
+- The first notebook introduces the model and runs in about a minute on a GPU.
+  It shows how the charge, spin and task change the energy, how to merge the
+  linear experts before a simulation, and how fast UMA runs on up to 10,000
+  atoms. It uses random weights, so you do not need a pretrained model.
+- The second notebook trains a small UMA on three datasets with different levels
+  of theory: catalyst slabs, OMol25 molecules and rMD17 molecules. It then runs
+  molecular dynamics with the trained model. Each of its three models takes one
+  to two hours to train on a GPU.
+
+.. example-toctree::
+   :caption: UMA (gnn)
+
+   UMA from the paper: sizes, linear experts, tasks, extensivity and speed <nb/examples/gnn/uma/uma_paper_checks>
+   One UMA for three levels of theory: slabs, OMol25 and rMD17 molecules <nb/examples/gnn/uma/uma_multitask_train>
+
 Long-range: Latent Ewald Summation (common)
 ===========================================
 
@@ -610,6 +633,7 @@ reference (:ref:`fidelity`), ending with a weight transplant.
    MACE, block by block: reproducing the original implementation with `xnn` <nb/fidelity_checks/gnn/mace/mace_verification>
    MACE foundation models: verifying `MACE.from_foundation()` against `mace-torch` <nb/fidelity_checks/gnn/mace/mace_foundation_verification>
    AIMNet2 foundation models: verifying `AIMNet2.from_foundation()` against the `aimnet` package <nb/fidelity_checks/gnn/aimnet2/aimnet2_verification>
+   UMA against fairchem: every variant, energies, forces, stress, speed and memory <nb/fidelity_checks/gnn/uma/fairchem_verification>
    Allegro, block by block: reproducing the original implementation with `xnn` <nb/fidelity_checks/gnn/allegro/allegro_verification>
    CACE, block by block: reproducing the original implementation with `xnn` <nb/fidelity_checks/gnn/cace/cace_verification>
    Latent Ewald Summation (LES), block by block: reproducing the original implementation with `xnn` <nb/fidelity_checks/common/les/les_verification>

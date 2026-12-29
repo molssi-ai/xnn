@@ -5,7 +5,7 @@ Export to LAMMPS and TorchScript
 **********************************
 
 SchNet, DimeNet, DimeNet++, GemNet, PaiNN, NewtonNet, Cormorant, TensorNet, NequIP, MACE, Allegro,
-CACE, AIMNet2, ANI, PhysNet, HDNNP, QRNN, ET, Equiformer, EquiformerV2, BAMBOO,
+CACE, AIMNet2, UMA, ANI, PhysNet, HDNNP, QRNN, ET, Equiformer, EquiformerV2, BAMBOO,
 SpookyNet, GFN-FF, PM3 / PM6 / PM6-ORG / PM7 and PM6-ML export to a self-contained
 TorchScript file that needs nothing but ``libtorch`` or ``torch.jit.load``: no
 xnn, no Python model code, no config. The scripted models match their eager
