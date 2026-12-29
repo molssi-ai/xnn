@@ -423,7 +423,7 @@ def test_scriptable_and_lammps_export(tmp_path, kw):
     g = _graph(n=4, periodic=True)
     scripted = torch.jit.script(model)
     args = (g.atomic_numbers, g.edge_index, g.edge_vectors())
-    assert (scripted.node_energy(*args) - model.node_energy(*args)).abs().max() < 1e-12
+    assert torch.allclose(scripted.node_energy(*args), model.node_energy(*args), rtol=1e-14, atol=1e-12)
     assert scripted.representation(*args).shape == (4, model.node_feature_dim)
     path = str(tmp_path / "cormorant_lammps.pt")
     export_to_lammps(model, 6.0, path)

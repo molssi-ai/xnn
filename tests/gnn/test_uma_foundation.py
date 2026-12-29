@@ -214,8 +214,9 @@ def test_card_and_license(written, tmp_path, caplog):
     assert torch.equal(a, b)
 
 
-def test_cached_copy_keeps_the_license(written, tmp_path):
+def test_cached_copy_keeps_the_license(written, tmp_path, monkeypatch):
     """A checkpoint that a user registers is cached with the license of the weights, whatever the entry says."""
+    monkeypatch.delenv("XNN_OFFLINE", raising=False)       # the file:// address needs no network
     url = written[0]().as_uri()
     register_pretrained(name="lab-uma", url=url, format="fairchem", license="MIT")
     try:
