@@ -11,6 +11,7 @@ the ``"mace-torch"`` format, registered by
 from __future__ import annotations
 
 import importlib
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -27,7 +28,10 @@ _PROVIDERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "byteff2": ("xnn.hybnn.models.byteff_foundation", ()),
     "pm6ml": ("xnn.hybnn.models.pm6ml", ()),
     "matgl": ("xnn.gnn.models.matgl_format", ()),
+    "fairchem": ("xnn.gnn.models.uma_foundation", ()),
 }
+# formats whose files share a suffix with xnn's: name -> class the file is an instance of
+_CLASSES = {"fairchem": "fairchem.core.units.mlip_unit.api.inference.MLIPInferenceCheckpoint"}
 
 
 @dataclass(frozen=True)
@@ -46,7 +50,8 @@ class ModelFormat:
         :func:`~xnn.common.models.build_model` rebuilds it from (the weights
         then load strictly), or a full :class:`~xnn.common.config.Config`
         when the model comes with more than its architecture (a
-        ``subtracted_dispersion`` record).
+        ``subtracted_dispersion`` record). A third item, a
+        :class:`~xnn.common.models.hub.ModelCard`, describes the model (its license above all).
     find_cached : callable, optional
         ``find_cached(card) -> path or None``: a copy of the card's file that
         some other cache already holds, so it is not downloaded again.
@@ -67,6 +72,22 @@ class ModelFormat:
 
 
 _FORMATS: dict[str, ModelFormat] = {}
+
+
+def convert(name: str, path: Path, head: Optional[str]) -> tuple:
+    """Convert a file of the format ``name``: the model, its config and its card (or ``None``)."""
+    out = tuple(get_format(name).convert(path, head))
+    return out if len(out) == 3 else (*out, None)
+
+
+def holds_class(path: Path, name: str) -> bool:
+    """Whether a file written by ``torch.save`` refers to the class ``module.name`` (nothing is loaded)."""
+    path = Path(path)
+    if not path.is_file() or not zipfile.is_zipfile(path):
+        return False
+    with zipfile.ZipFile(path) as archive:
+        pickles = [n for n in archive.namelist() if n.endswith("/data.pkl")]
+        return any("\n".join(name.rsplit(".", 1)).encode() in archive.read(n) for n in pickles)
 
 
 def register_format(fmt: ModelFormat) -> ModelFormat:
@@ -155,6 +176,9 @@ def detect_format(path: Path) -> str:
             return fmt.name
     if path.is_dir():
         return XNN_FORMAT
+    for fmt_name, cls in _CLASSES.items():
+        if holds_class(path, cls):
+            return fmt_name
     name = str(path).lower()
     for fmt in _FORMATS.values():
         if name.endswith(fmt.suffixes):

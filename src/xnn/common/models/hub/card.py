@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +21,19 @@ from typing import Any, Optional, Union
 CARD_FILE = "card.json"
 CONFIG_FILE = "config.yaml"
 WEIGHTS_FILE = "model.pt"
+
+logger = logging.getLogger(__name__)
+_ASL = ("{name} is distributed under the Academic Software License "
+        "(https://github.com/gabor1/ASL); by using it you accept its terms "
+        "(no commercial use).")
+_NONCOMMERCIAL = ("{name} is distributed under the {license} license "
+                  "(https://creativecommons.org/licenses/); by using it you accept its "
+                  "terms (no commercial use).")
+_FAIR = ("{name} is distributed under the FAIR Chemistry License "
+         "(https://huggingface.co/facebook/UMA/blob/main/LICENSE); by using it you accept its "
+         "terms and its acceptable use policy. They also apply to converted and fine-tuned "
+         "copies, which may be shared only under the same license.")
+_noticed: set[str] = set()
 
 
 @dataclass
@@ -55,7 +69,8 @@ class ModelCard:
     license : str, optional
         License identifier. ``"ASL"`` (the Academic Software License) and the
         non-commercial Creative Commons licenses (``"CC-BY-NC-4.0"``) print
-        their terms when the model is loaded.
+        their terms when the model is loaded, and so does the FAIR Chemistry
+        License (``"FAIR-Chemistry-License-v1"``).
     citation : str, optional
         Reference to cite when using the model.
     doi : str, optional
@@ -180,3 +195,19 @@ class ModelCard:
     def downloadable(self) -> bool:
         """Whether the card names a place to download the model from."""
         return bool(self.doi or self.url)
+
+
+def license_notice(card: Optional[ModelCard]) -> None:
+    """Log the terms of a restrictively licensed model, once per process."""
+    lic = str(card.license or "").upper() if card is not None else ""
+    if lic.startswith("ASL"):
+        text = _ASL.format(name=card.name)
+    elif lic.startswith("FAIR-CHEMISTRY"):
+        text = _FAIR.format(name=card.name)
+    elif "-NC" in lic:
+        text = _NONCOMMERCIAL.format(name=card.name, license=card.license)
+    else:
+        return
+    if card.name not in _noticed:
+        _noticed.add(card.name)
+        logger.warning(text)
