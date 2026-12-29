@@ -64,7 +64,7 @@ from xnn.common.finetune.lora import register_lora_target
 from xnn.common.models.base import InteratomicPotential
 from xnn.common.models.constants import ExactFloat64Constants, register_constant
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import gather_rows, scatter_sum, shifted_softplus, softplus_inverse
+from xnn.common.models.ops import add_energies, gather_rows, scatter_sum, shifted_softplus, softplus_inverse
 from xnn.common.models.registry import register_model
 
 from ...common.models import d3
@@ -400,7 +400,8 @@ class PhysNet(ExactFloat64Constants, InteratomicPotential):
             _OutputBlock(n_features, num_residual_output)
             for _ in range(num_blocks)])
 
-        self.Eshift = nn.Parameter(torch.full((MAX_Z,), float(energy_shift)))
+        self._track_network_dtype()
+        self.Eshift = nn.Parameter(torch.full((MAX_Z,), float(energy_shift), dtype=torch.float64))
         self.Escale = nn.Parameter(torch.full((MAX_Z,), float(energy_scale)))
         self.Qshift = nn.Parameter(torch.full((MAX_Z,), float(charge_shift)))
         self.Qscale = nn.Parameter(torch.full((MAX_Z,), float(charge_scale)))
@@ -501,7 +502,7 @@ class PhysNet(ExactFloat64Constants, InteratomicPotential):
         for prev_sq, cur_sq in zip(head_sq, head_sq[1:]):
             nh_loss = nh_loss + torch.mean(cur_sq / (cur_sq + prev_sq + 1e-7))
 
-        energy = self.Escale[atomic_numbers] * energy + self.Eshift[atomic_numbers]
+        energy = add_energies(self.Escale[atomic_numbers] * energy, self.Eshift[atomic_numbers])
         charge = self.Qscale[atomic_numbers] * charge + self.Qshift[atomic_numbers]
         return energy, charge, Dij, nh_loss, x
 
@@ -585,9 +586,9 @@ class PhysNet(ExactFloat64Constants, InteratomicPotential):
         Ea, Qa, Dij, nh_loss, features = self.atomic_properties(atomic_numbers, edge_index, edge_vec)
         Qa = Qa + (total_charge - Qa.sum()) / Qa.shape[0]
         if self.use_electrostatics:
-            Ea = Ea + self.electrostatic_energy_per_atom(Dij, Qa, idx_i, idx_j)
+            Ea = add_energies(Ea, self.electrostatic_energy_per_atom(Dij, Qa, idx_i, idx_j))
         if self.use_dispersion:
-            Ea = Ea + self.dispersion_energy_per_atom(atomic_numbers, Dij, idx_i, idx_j)
+            Ea = add_energies(Ea, self.dispersion_energy_per_atom(atomic_numbers, Dij, idx_i, idx_j))
         return features, Ea, Qa
 
     @torch.jit.export
@@ -681,10 +682,10 @@ class PhysNet(ExactFloat64Constants, InteratomicPotential):
         Qa = self.scaled_charges(Qa, data.batch, data.num_graphs,
                                  getattr(data, "total_charge", None))
         if self.use_electrostatics:
-            Ea = Ea + self.electrostatic_energy_per_atom(Dij, Qa, idx_i, idx_j)
+            Ea = add_energies(Ea, self.electrostatic_energy_per_atom(Dij, Qa, idx_i, idx_j))
         if self.use_dispersion:
-            Ea = Ea + self.dispersion_energy_per_atom(
-                data.atomic_numbers, Dij, idx_i, idx_j)
+            Ea = add_energies(Ea, self.dispersion_energy_per_atom(
+                data.atomic_numbers, Dij, idx_i, idx_j))
         dipole = scatter_sum(Qa.unsqueeze(-1) * data.pos.to(Qa.dtype), data.batch,
                              data.num_graphs)
         return {"node_energy": Ea,

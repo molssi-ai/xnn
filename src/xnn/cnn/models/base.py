@@ -30,7 +30,7 @@ from torch import Tensor, nn
 from xnn.common.data import AtomicGraph
 from xnn.common.featurizers import Featurizer
 from xnn.common.models.base import InteratomicPotential
-from xnn.common.models.ops import make_activation
+from xnn.common.models.ops import add_energies, make_activation
 
 from ..featurizers import VoxelGrid
 
@@ -295,9 +295,8 @@ class VoxelPotential(InteratomicPotential):
         nn.init.zeros_(self.readout[-1].weight)
         nn.init.zeros_(self.readout[-1].bias)
         self.register_buffer("energy_scale", torch.tensor(float(energy_scale)))
-        self.register_buffer("energy_shift", torch.tensor(float(energy_shift)))
-        self.atom_ref = nn.Embedding(_MAX_Z, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self._register_reference("energy_shift", float(energy_shift))
+        self.atom_ref = self._reference_embedding(_MAX_Z)
         if atomic_energies is not None:
             self.set_atomic_energies(atomic_energies)
         # the searched convolutions of the blocks (see set_use_fast); "auto" takes them where measured faster
@@ -406,8 +405,8 @@ class VoxelPotential(InteratomicPotential):
     def node_features_energy(self, grid: Tensor, atomic_numbers: Tensor) -> tuple[Tensor, Tensor]:
         """Features and per-atom energies of already voxelized environments."""
         features = self.trunk(grid)
-        node_energy = (self.energy_scale * self.readout(features).squeeze(-1)
-                       + self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1))
+        node_energy = add_energies(self.energy_scale * self.readout(features).squeeze(-1),
+                                   self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1))
         return features, node_energy
 
     def forward(self, data: AtomicGraph) -> Dict[str, Tensor]:

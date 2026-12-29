@@ -39,8 +39,9 @@ import torch
 
 from xnn.common.data import collate, structure_to_graph
 from xnn.common.models import ForceStressOutput
+from xnn.common.models.escn import EdgeFrames, edge_rotation
 from xnn.trfnn.models.equiformer import Equiformer
-from xnn.trfnn.models.equiformer_v2 import EdgeFrames, EquiformerV2, edge_rotation
+from xnn.trfnn.models.equiformer_v2 import EquiformerV2
 
 
 def _copy(dst, src):

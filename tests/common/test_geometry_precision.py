@@ -71,7 +71,7 @@ def test_structure_sum_is_float64_and_exact():
 def test_energy_totals_are_float64_for_a_float32_model():
     model = _nequip(torch.float32)
     _, out = _forces(model, _water(2), torch.float32)
-    assert out["node_energy"].dtype == torch.float32
+    assert out["node_energy"].dtype == torch.float64          # the reference energies' dtype
     assert out["energy"].dtype == torch.float64
     assert abs(float(out["energy"]) - float(out["node_energy"].double().sum())) < 1e-9
 

@@ -34,8 +34,9 @@ from typing import Any, Optional, Union
 import torch
 from torch import nn
 
-from .card import CARD_FILE, CONFIG_FILE, WEIGHTS_FILE, ModelCard
-from .formats import XNN_FORMAT, detect_format, get_format
+from ..base import is_reference_table
+from .card import CARD_FILE, CONFIG_FILE, WEIGHTS_FILE, ModelCard, license_notice
+from .formats import XNN_FORMAT, convert, detect_format
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ class Checkpoint:
         Weights in the :class:`~xnn.common.models.ForceStressOutput` layout
         (keys prefixed ``model.``), as the trainer saves them.
     card : ModelCard or None
-        The card of a portable directory.
+        The card of a portable directory, or the one a converter wrote.
     path : pathlib.Path
         Where the checkpoint was read from.
     """
@@ -192,12 +193,13 @@ def float_dtype(source) -> torch.dtype:
     """Floating-point dtype of a module's parameters or of a state dict."""
     # a module's parameters first, then its buffers: a standalone dispersion
     # model (``name: d4``) has buffers only
-    tensors = (source.values() if isinstance(source, dict)
-               else itertools.chain(source.parameters(), source.buffers()))
-    for t in tensors:
-        if torch.is_tensor(t) and t.is_floating_point():
-            return t.dtype
-    return torch.get_default_dtype()
+    tensors = (source.items() if isinstance(source, dict)
+               else itertools.chain(source.named_parameters(), source.named_buffers()))
+    # reference energies stay in float64 whatever the dtype of the model, and a scalar constant may
+    found = [t for name, t in tensors
+             if torch.is_tensor(t) and t.is_floating_point() and not is_reference_table(str(name))]
+    first = next((t for t in found if t.dim() > 0), found[0] if found else None)
+    return torch.get_default_dtype() if first is None else first.dtype
 
 
 def has_dispersion(model: nn.Module) -> bool:
@@ -272,10 +274,11 @@ def load_checkpoint(path: Union[str, Path], *, format: Optional[str] = None,
     # a foreign format first: its detect() may claim a directory or a .pt file
     fmt = format or detect_format(path)
     if fmt != XNN_FORMAT:
-        model, cfg = get_format(fmt).convert(path, head)
+        model, cfg, card = convert(fmt, path, head)
+        license_notice(card)
         if not isinstance(cfg, Config):
             cfg = Config(model=cfg)
-        return Checkpoint(cfg, wrapped_state_dict(model), None, path)
+        return Checkpoint(cfg, wrapped_state_dict(model), card, path)
     if path.is_dir():
         missing = [f for f in (CONFIG_FILE, WEIGHTS_FILE) if not (path / f).is_file()]
         if missing:

@@ -27,6 +27,7 @@ import torch
 from torch import Tensor, nn
 
 from ..data import AtomicGraph
+from .fast import force_graph
 from .ops import ATOMIC_MASSES
 from .outputs import ForceStressOutput
 
@@ -88,7 +89,7 @@ def _energy_gradient(model: nn.Module, data: AtomicGraph, create_graph: bool = F
                       "density: the Hessian is approximate", RuntimeWarning, stacklevel=3)
     pos = data.pos if data.pos.requires_grad else data.pos.detach().requires_grad_(True)
     graph = dataclasses.replace(data, pos=pos)
-    with torch.enable_grad(), exact_curvature(model):
+    with torch.enable_grad(), exact_curvature(model), force_graph():
         out = model(graph)
         if getattr(model, "direct_forces", False):
             # direct forces: the force constants are the derivatives of the forces the model predicts, not the

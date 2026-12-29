@@ -36,6 +36,24 @@ def test_first_and_second_derivatives(monkeypatch, edges):
     assert torch.autograd.gradgradcheck(lambda x, z: ml.multilinear(_Product(), x, z), (a, b))
 
 
+def test_an_operand_only_its_own_gradient_would_need_is_not_kept():
+    """With one differentiated operand only the other ones are saved; derivatives do not change."""
+    gen = torch.Generator().manual_seed(2)
+    a, b = (torch.randn(6, dtype=torch.float64, generator=gen) for _ in range(2))
+    a.requires_grad_(True)
+    stored = []
+
+    def pack(t):
+        stored.append(t.untyped_storage().nbytes())
+        return t
+
+    with torch.autograd.graph.saved_tensors_hooks(pack, lambda t: t):
+        y = ml.multilinear(_Product(), a, b)
+    assert sorted(stored) == [8, 48]
+    assert torch.equal(torch.autograd.grad(y.sum(), a)[0], b)
+    assert torch.autograd.gradgradcheck(lambda x: ml.multilinear(_Product(), x, b), (a,))
+
+
 def test_functorch_transforms_run_through_a_block():
     """torch.func.vjp, and a vjp of a vjp, run through a block and give its first and second derivatives."""
     from torch.func import vjp

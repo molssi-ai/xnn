@@ -20,7 +20,7 @@ from typing import Optional
 
 import torch
 from e3nn import o3
-from torch import Tensor, nn
+from torch import Tensor
 from torch.nn import functional as F
 
 from xnn.common.models.base import InteratomicPotential
@@ -57,7 +57,7 @@ class GNNPotential(ExactFloat64Constants, InteratomicPotential):
         element index (``-1`` for unsupported elements).
     atom_ref : torch.nn.Embedding
         Per-element reference-energy embedding (200 entries, one scalar each),
-        initialized to zero.
+        initialized to zero, in float64.
     """
 
     def __init__(self, species: list[int], cutoff: float):
@@ -68,8 +68,7 @@ class GNNPotential(ExactFloat64Constants, InteratomicPotential):
         for i, z in enumerate(self.species):
             z_to_index[z] = i
         self.register_buffer("z_to_index", z_to_index)
-        self.atom_ref = nn.Embedding(200, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self.atom_ref = self._reference_embedding(200)
 
     def set_atomic_energies(self, values) -> None:
         """Initialise the per-element reference energies ``atom_ref``.
@@ -106,11 +105,11 @@ class GNNPotential(ExactFloat64Constants, InteratomicPotential):
         -------
         Tensor
             One-hot node attributes of shape ``(N, n_species)``, cast to the
-            dtype of ``atom_ref``. These are the invariant ``node_attr`` inputs
+            dtype of the network. These are the invariant ``node_attr`` inputs
             consumed by the interaction blocks' self-connections.
         """
         idx = self.z_to_index[atomic_numbers]
-        return F.one_hot(idx.clamp(min=0), len(self.species)).to(self.atom_ref.weight.dtype)
+        return F.one_hot(idx.clamp(min=0), len(self.species)).to(self._network_like.dtype)
 
 
 class EquivariantGNN(GNNPotential):
@@ -202,7 +201,7 @@ class EquivariantGNN(GNNPotential):
         """Switch the fast-path blocks on or off for one evaluation on tensors on the device and
         in the dtype of ``like`` (by default the model's parameters)."""
         if like is None:
-            like = self.atom_ref.weight
+            like = self._network_like
         import xnn.gnn.fast as fast
         from xnn.common.models.fast import fast_modules, select
         blocks = self.__dict__.get("_fast_blocks")

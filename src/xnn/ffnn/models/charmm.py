@@ -504,8 +504,7 @@ class Charmm(ClassicalFastPath, InteratomicPotential):
         groups, model_groups = _split_trainable(trainable)
         self.ff = ffield if isinstance(ffield, CharmmForceField) \
             else CharmmForceField(ffield, trainable=groups)
-        self.atom_ref = nn.Embedding(_MAX_Z, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self.atom_ref = self._reference_embedding(_MAX_Z)
         self.atom_ref.weight.requires_grad_("atom_ref" in model_groups)
         self._train_charge = "charge" in model_groups
         self.auto_impropers = bool(auto_impropers)

@@ -75,6 +75,8 @@ What to expect
     which is about 700 atoms of a liquid. Forces then need a small fraction of
     the memory and run faster on a CPU. Training steps keep the plain pass
     unless you call ``set_recompute_radial(model, True)``.
+  - UMA evaluates very large structures in blocks of edges when the GPU memory
+    would not hold them at once. The same function turns this on or off.
   - :func:`~xnn.gnn.models.set_message_blocks` splits the edges of MACE into
     blocks. In evaluation on a GPU, MACE does this on its own when its edge
     weights would not fit.

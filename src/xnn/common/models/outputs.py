@@ -19,6 +19,8 @@ import torch
 from torch import Tensor, nn
 
 from ..data import AtomicGraph
+from .base import is_reference_table
+from .fast import force_graph, forces_only
 from .ops import cell_volume
 
 
@@ -29,20 +31,21 @@ def dtype_source(model: nn.Module) -> Optional[tuple]:
     or without one the first floating buffer of ``owner`` under ``name``.
     Submodules that compute in float64 whatever the model's dtype (a
     ``computes_in_float64`` attribute, such as PM6 inside PM6-ML) are passed
-    over while another module holds a floating tensor. Returns ``None`` for a
+    over while another module holds a floating tensor, and so are reference
+    energies, which stay in float64. Returns ``None`` for a
     model without floating tensors.
     """
     fixed = tuple(name + "." for name, m in model.named_modules()
                   if name and getattr(m, "computes_in_float64", False))
     for skip in ((fixed, ()) if fixed else ((),)):
         for path, t in model.named_parameters():
-            if t.is_floating_point() and not path.startswith(skip):
+            if t.is_floating_point() and not path.startswith(skip) and not is_reference_table(path):
                 return None, None, t
         for path, owner in model.named_modules():
             if (path + ".").startswith(skip):
                 continue
             for name, t in owner._buffers.items():
-                if t is not None and t.is_floating_point():
+                if t is not None and t.is_floating_point() and not is_reference_table(name):
                     return owner, name, t
     return None
 
@@ -149,11 +152,15 @@ class ForceStressOutput(nn.Module):
         to zeros instead of raising.
         """
         scope = getattr(self.model, "evaluation_scope", None)
-        if callable(scope):
-            # the model's context for the whole evaluation, autograd's force pass included
-            with scope(data):
-                return self._outputs(data, plan)
-        return self._outputs(data, plan)
+        # without a force loss the graph is freed with the forces, unless the model predicts them itself
+        freed = not self.training and not getattr(self.model, "direct_forces", False) and (
+            self.compute_forces or (self.compute_stress and data.cell is not None))
+        with force_graph(self.training), forces_only(freed):
+            if callable(scope):
+                # the model's context for the whole evaluation, autograd's force pass included
+                with scope(data):
+                    return self._outputs(data, plan)
+            return self._outputs(data, plan)
 
     def _outputs(self, data: AtomicGraph, plan: Optional[Any] = None) -> dict[str, Tensor]:
         create_graph = self.training  # needed for force-loss backprop

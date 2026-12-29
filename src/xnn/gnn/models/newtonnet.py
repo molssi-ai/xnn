@@ -60,7 +60,7 @@ from xnn.common.featurizers import CosineCutoff, PolynomialCutoff, make_radial_b
 from xnn.common.models.base import InteratomicPotential
 from xnn.common.models.constants import ExactFloat64Constants
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import gather_rows, init_linears_, make_activation, scatter_sum
+from xnn.common.models.ops import add_energies, gather_rows, init_linears_, make_activation, scatter_sum
 from xnn.common.models.registry import register_model
 
 #: Embedding rows: atomic numbers 1 to 118, row 0 a zero padding row.
@@ -331,11 +331,10 @@ class NewtonNet(ExactFloat64Constants, InteratomicPotential):
                 layers.append(make_activation(activation))
         self.readout = nn.Sequential(*layers)
         self.register_buffer("energy_scale", torch.tensor(float(energy_scale)))
-        self.register_buffer("energy_shift", torch.tensor(float(energy_shift)))
+        self._register_reference("energy_shift", float(energy_shift))
         self.atom_scale = nn.Embedding(N_ELEMENTS, 1)
         nn.init.ones_(self.atom_scale.weight)
-        self.atom_ref = nn.Embedding(N_ELEMENTS, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self.atom_ref = self._reference_embedding(N_ELEMENTS)
         self.force_head: Optional[nn.Module] = None
         self.force_scale: Optional[nn.Embedding] = None
         if self.direct_forces:
@@ -464,7 +463,7 @@ class NewtonNet(ExactFloat64Constants, InteratomicPotential):
     def _energy(self, a: Tensor, atomic_numbers: Tensor) -> Tensor:
         """Per-atom energies from the invariant features."""
         y = self.readout(a).squeeze(-1) * self.atom_scale(atomic_numbers).squeeze(-1)
-        return self.energy_scale * y + self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1)
+        return add_energies(self.energy_scale * y, self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1))
 
     @torch.jit.export
     def node_features_energy(self, atomic_numbers: Tensor, edge_index: Tensor,

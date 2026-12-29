@@ -55,7 +55,7 @@ from torch import Tensor, nn
 
 from xnn.common.data import AtomicGraph
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import gather_rows, scatter_sum
+from xnn.common.models.ops import add_energies, gather_rows, scatter_sum
 from xnn.common.models.registry import register_model
 
 from ..featurizers import BesselRBF, PolynomialCutoff
@@ -687,7 +687,7 @@ class CACE(GNNPotential):
 
         features = torch.stack(node_feats, dim=-1).flatten(1)
         energy = self.readout_mlp(features) + self.readout_linear(features)
-        return features, energy.squeeze(-1) + self.atom_ref(atomic_numbers).squeeze(-1)
+        return features, add_energies(energy.squeeze(-1), self.atom_ref(atomic_numbers).squeeze(-1))
 
     @torch.jit.unused
     def _chi_sums(self, radial: Tensor, angular: Tensor, theta_sender: Tensor,

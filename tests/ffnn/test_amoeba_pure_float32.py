@@ -15,6 +15,7 @@ from test_amoeba import ALA_WATER_XYZ, _interpreted_valence, _protein
 from test_amoeba_periodic import BOX, CELL, Z, _box, _topology
 from xnn.common import cpu_kernels
 from xnn.common.data import structure_to_graph
+from xnn.common.finetune import set_atomic_energies
 from xnn.common.models import ForceStressOutput
 from xnn.common.models.base import set_pure_float32
 from xnn.ffnn.models import Amoeba, Hippo
@@ -276,3 +277,20 @@ def test_step_kernels_follow_float32_buffers(monkeypatch):
     kept = assert_no_float64(km.shift_cell_gradient, shift, g, count, keep_dtype=True)
     assert kept.dtype == torch.float32 and torch.allclose(kept.double(), want, rtol=1e-5, atol=1e-5)
     assert km.shift_cell_gradient(shift, g, count).dtype == torch.float64
+
+
+@pytest.mark.parametrize("use_fast", PATHS)
+@pytest.mark.parametrize("cls", [Amoeba, Hippo])
+def test_reference_energies_cost_a_float32_model_no_accuracy(cls, use_fast):
+    """What large reference energies add to a default float32 model is exact, and a pure one adds them in float32."""
+    model, graph = _model(cls, True, pure=False, use_fast=use_fast).eval(), _graph(True)
+    bare = model(graph)["energy"].double()
+    values = {1: -13.587318, 8: -2041.839617}
+    set_atomic_energies(model, values)
+    total = model(graph)["energy"]
+    expected = sum(values[int(z)] for z in graph.atomic_numbers)
+    assert total.dtype == torch.float64
+    assert float(total - bare) == pytest.approx(expected, rel=0, abs=1e-5)
+    out = assert_no_float64(set_pure_float32(model), graph)
+    assert out["energy"].dtype == torch.float32
+    assert float(out["energy"]) == pytest.approx(float(total), rel=1e-6)

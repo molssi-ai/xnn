@@ -542,6 +542,16 @@ def gather_rows(src: Tensor, index: Tensor) -> Tensor:
     return src.index_select(0, index)
 
 
+def add_energies(energy: Tensor, other: Tensor) -> Tensor:
+    """``energy + other`` in the wider of the two dtypes, both converted before they are added.
+
+    TorchScript's own backward pass of a mixed sum hands the float64 gradient on to the
+    float32 term, so energies of two dtypes are never added directly.
+    """
+    dtype = torch.promote_types(energy.dtype, other.dtype)
+    return energy.to(dtype) + other.to(dtype)
+
+
 def structure_sum(src: Tensor, index: Tensor, dim_size: int, keep_dtype: bool = False) -> Tensor:
     """Sum per-atom values into per-structure totals, accumulated in float64.
 

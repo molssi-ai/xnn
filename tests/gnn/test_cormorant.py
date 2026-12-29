@@ -423,14 +423,30 @@ def test_scriptable_and_lammps_export(tmp_path, kw):
     g = _graph(n=4, periodic=True)
     scripted = torch.jit.script(model)
     args = (g.atomic_numbers, g.edge_index, g.edge_vectors())
-    assert (scripted.node_energy(*args) - model.node_energy(*args)).abs().max() < 1e-12
+    assert torch.allclose(scripted.node_energy(*args), model.node_energy(*args), rtol=1e-14, atol=1e-12)
     assert scripted.representation(*args).shape == (4, model.node_feature_dim)
     path = str(tmp_path / "cormorant_lammps.pt")
     export_to_lammps(model, 6.0, path)
-    out = torch.jit.load(path)(g.pos, g.edge_index, g.cell_shifts, g.atomic_numbers, g.cell[0])
+    exported = torch.jit.load(path)
     ref = ForceStressOutput(model)(g)
-    assert abs(float(out["total_energy"]) - float(ref["energy"])) < 1e-8
-    assert (out["forces"] - ref["forces"].detach()).abs().max() < 1e-8
+    for _ in range(4):                                     # TorchScript optimizes the later calls
+        out = exported(g.pos, g.edge_index, g.cell_shifts, g.atomic_numbers, g.cell[0])
+        assert abs(float(out["total_energy"]) - float(ref["energy"])) < 1e-10
+        assert (out["forces"] - ref["forces"].detach()).abs().max() < 1e-10
+
+
+def test_products_of_the_export_equal_the_eager_ones():
+    from unittest import mock
+
+    from xnn.gnn.models.cormorant import _matmul, _times
+
+    generator = torch.Generator().manual_seed(0)
+    a, b = (torch.randn(3, 4, 4, dtype=torch.complex128, generator=generator) for _ in range(2))
+    pairs = [(_times, a, b), (_times, a, b.real), (_matmul, a, b)]
+    eager = [f(x, y) for f, x, y in pairs]
+    with mock.patch("torch.jit.is_scripting", return_value=True):
+        for (f, x, y), expected in zip(pairs, eager):
+            assert torch.allclose(f(x, y), expected, rtol=1e-14, atol=1e-14)
 
 
 def test_pmlp_readout_has_no_per_atom_energy():

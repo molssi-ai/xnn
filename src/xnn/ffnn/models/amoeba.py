@@ -1505,11 +1505,12 @@ class _Images:
 def _direct_outputs(rows: Tensor, e_ref: Tensor, strain: Tensor, grad: Tensor, cell: Tensor,
                     pbc: Optional[Tensor], keep_dtype: bool = False) -> tuple:
     """What an inner step formed directly returns (one compiled block on the fused path): the per-atom
-    energy, the totals of the terms ``(9, 1)`` in float64 (in the dtype of ``rows`` with ``keep_dtype``),
+    energy, the totals of the terms and of the reference energies ``e_ref`` ``(9, 1)`` in float64 (in the
+    dtype of ``rows`` with ``keep_dtype``),
     the energy, the forces and the stress from the
     sum ``strain`` ``(3, 3)`` of every bonded vector times its gradient."""
-    stacked = torch.cat([rows, e_ref.reshape(1, -1)])
-    totals = stacked.to(stacked.dtype if keep_dtype else torch.float64).sum(1, keepdim=True)
+    wide = rows.dtype if keep_dtype else torch.float64
+    totals = torch.cat([rows.to(wide).sum(1, keepdim=True), e_ref.to(wide).sum().reshape(1, 1)])
     volume = cell_volume(cell.reshape(-1, 3, 3))
     periodic = volume > 1e-8
     if pbc is not None:
@@ -1517,7 +1518,7 @@ def _direct_outputs(rows: Tensor, e_ref: Tensor, strain: Tensor, grad: Tensor, c
     safe = torch.where(periodic, volume, torch.ones_like(volume))
     stress = 0.5 * (strain + strain.T)[None] / safe[:, None, None]
     stress = torch.where(periodic[:, None, None], stress, torch.zeros_like(stress))
-    return stacked.sum(0), totals, totals.sum(0), -grad, stress.to(grad.dtype)
+    return rows.sum(0) + e_ref, totals, totals.sum(0), -grad, stress.to(grad.dtype)
 
 
 @fusable
@@ -2394,8 +2395,7 @@ class Amoeba(InteratomicPotential):
         if self.ff.model != self.nonbonded:
             raise ValueError(f"library {self.ff.name!r} carries {self.ff.model.upper()} nonbonded terms; "
                              f"use the {self.ff.model.capitalize()} model class")
-        self.atom_ref = nn.Embedding(_MAX_Z, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self.atom_ref = self._reference_embedding(_MAX_Z)
         self.atom_ref.weight.requires_grad_("atom_ref" in model_groups)
         self.cutoff = float(cutoff)
         if polarization is None:
@@ -3377,12 +3377,13 @@ class Amoeba(InteratomicPotential):
                                  img, plan)
         out_terms.update(nb["terms"])
 
-        if terms == "all":
-            out_terms["e_ref"] = self.atom_ref(data.atomic_numbers).squeeze(-1)
         mu_ind = nb["induced"]
         with fused(active):
             stacked, node_energy, dipole = _assemble(list(out_terms.values()), data.batch, B, q_perm, data.pos,
                                                      d_perm, mu_ind, dtype)
+        e_ref = self.atom_ref(data.atomic_numbers).squeeze(-1) if terms == "all" else None
+        if e_ref is not None:
+            node_energy = node_energy + e_ref
         energy = self.aggregate_energy(node_energy, data)
         # every term's totals in one scatter, outside the compiled block (whose reduction over the atoms of a
         # few rows the compiler spreads over a few programs)
@@ -3397,6 +3398,8 @@ class Amoeba(InteratomicPotential):
                   "node_features": q_perm.unsqueeze(1), "induced_dipoles": mu_ind, "dipole": dipole}
         for t, k in enumerate(out_terms):
             result[k] = totals[t]
+        if e_ref is not None:
+            result["e_ref"] = self.aggregate_energy(e_ref, data)
         return result
 
     def _valence_only(self, data: AtomicGraph, plan: StepPlan, B: int, N: int) -> dict[str, Tensor]:
@@ -3415,20 +3418,20 @@ class Amoeba(InteratomicPotential):
             if table is not None:
                 from .amoeba_valence import TERMS
                 # the kernels' rows stay stacked: one row per term taken apart would cost a backward each
-                keys = TERMS + ("e_ref",)
-                stacked = torch.cat([self._valence_kernel_rows(data, plan, table, jumps),
-                                     self.atom_ref(data.atomic_numbers).reshape(1, -1).to(dtype)])
+                keys = TERMS
+                stacked = self._valence_kernel_rows(data, plan, table, jumps)
             else:
                 out_terms = self._valence(data, None, plan.shifts, B, N, plan.image_pairs[:plan.energy_calls],
                                           None, False, jumps)["terms"]
-                out_terms["e_ref"] = self.atom_ref(data.atomic_numbers).squeeze(-1)
                 keys = tuple(out_terms)
                 stacked = torch.stack([v.to(dtype) for v in out_terms.values()])
-        node_energy = stacked.sum(0)
+        e_ref = self.atom_ref(data.atomic_numbers).squeeze(-1)
+        node_energy = stacked.sum(0) + e_ref
         totals = structure_sums(stacked, data.batch, B, keep_dtype=self.pure_float32)
         result = {"node_energy": node_energy, "energy": self.aggregate_energy(node_energy, data)}
         for t, k in enumerate(keys):
             result[k] = totals[t]
+        result["e_ref"] = self.aggregate_energy(e_ref, data)
         return result
 
     def forms_plan_forces(self, data: AtomicGraph, plan: StepPlan) -> bool:
@@ -3479,7 +3482,6 @@ class Amoeba(InteratomicPotential):
 
     def _direct_valence(self, data: AtomicGraph, plan: StepPlan, table) -> dict[str, Tensor]:
         from . import amoeba_valence as kv
-        dtype = self.ff.params["bond_k"].dtype
         jumps = lattice_jumps(data.pos, plan.reference, data.cell, data.batch, data.pbc)
         pa, pb = table.pairs
         vec = _stacked_vectors(data.pos, data.cell, pa, pb, torch.cat(plan.shifts[:plan.energy_calls]), jumps,
@@ -3487,9 +3489,10 @@ class Amoeba(InteratomicPotential):
         rows, gvec, virial = kv.energies_and_gradient(vec, table)
         # the gradient of every atom summed over its compressed row of vectors: no atomic adds
         grad = _kernels().PairScatter.apply(gvec, pa, pb, None, data.num_nodes, data.pos.dtype, table.rows)
-        if getattr(table, "e_ref", None) is None:
+        kept = getattr(table, "e_ref", None)
+        if kept is None or kept.dtype != self.atom_ref.weight.dtype:
             # the reference energies of the plan's atoms, constant with them
-            table.e_ref = self.atom_ref(data.atomic_numbers).reshape(-1).to(dtype).detach()
+            table.e_ref = self.atom_ref(data.atomic_numbers).reshape(-1).detach()
         node_energy, totals, energy, forces, stress = _direct_outputs(rows, table.e_ref, virial, grad, data.cell,
                                                                       data.pbc, self.pure_float32)
         out = {"node_energy": node_energy, "energy": energy, "forces": forces, "stress": stress}

@@ -226,7 +226,7 @@ def from_foundation(name: str = "byteff-26", *, structure=None, cache_dir=None, 
     """
     from xnn.common.data.hub._download import download_file
     from xnn.common.models.hub.cache import resolve_cache_dir
-    from xnn.common.models.hub.loader import _license_notice
+    from xnn.common.models.hub.card import license_notice
     from xnn.common.models.hub.registry import get_card
 
     cards = [get_card(c) for c in FOUNDATION_MODELS.get(name, [name])]
@@ -236,7 +236,7 @@ def from_foundation(name: str = "byteff-26", *, structure=None, cache_dir=None, 
     cache = resolve_cache_dir(cache_dir)
     paths = []
     for card in cards:
-        _license_notice(card)
+        license_notice(card)
         dest = cache / card.name / "raw" / "optimal.pt"
         if not dest.is_file():
             if local_files_only:

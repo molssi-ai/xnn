@@ -15,7 +15,7 @@ from torch import Tensor, nn
 from xnn.common.data import AtomicGraph
 from xnn.common.models.base import InteratomicPotential
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import he_orthogonal_, scatter_sum
+from xnn.common.models.ops import add_energies, he_orthogonal_, scatter_sum
 from xnn.common.models.registry import register_model
 
 from ..featurizers import BesselRBF, PolynomialCutoff, SphericalBesselBasis, real_spherical_harmonics
@@ -747,10 +747,9 @@ class GemNet(InteratomicPotential):
             _Output(n_features, n_edge_features, n_rbf_features, n_atom_residual,
                     output_init, self.direct_forces)
             for _ in range(n_interactions + 1)])
-        self.atom_ref = nn.Embedding(_MAX_Z, 1)
+        self.atom_ref = self._reference_embedding(_MAX_Z)
         # the fused bilinear layers (see set_use_fast); "auto" takes them where measured faster
         self.use_fast = "auto"
-        nn.init.zeros_(self.atom_ref.weight)
         self.register_buffer("scaling_fitted", torch.tensor(False))
         if atomic_energies is not None:
             if species is None:
@@ -904,7 +903,7 @@ class GemNet(InteratomicPotential):
         for i, out in enumerate(self.outputs):
             h_out, t, f = out(messages[i], rbf_out, dst, num_nodes)
             features = features + h_out
-            node_energy = node_energy + t
+            node_energy = add_energies(node_energy, t)
             if self.direct_forces:
                 edge_force = edge_force + f
         forces = vec.new_zeros(0, 3)
@@ -1116,7 +1115,7 @@ class GemNet(InteratomicPotential):
             blocks = ([m for m in modules if isinstance(m, _TripletInteraction)],
                       [m for m in modules if isinstance(m, _QuadrupletInteraction)])
             self.__dict__["_fast_blocks"] = blocks
-        like = self.atom_ref.weight
+        like = self._network_like
         policy = AUTO_POLICY_TRAINING if self.training else AUTO_POLICY
         select(blocks[0], self.use_fast, policy, like.device, like.dtype, num_edges)
         quad_policy = QUADRUPLET_AUTO_POLICY_TRAINING if self.training else QUADRUPLET_AUTO_POLICY

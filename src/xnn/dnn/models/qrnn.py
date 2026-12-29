@@ -70,7 +70,7 @@ from xnn.common.models.charge_solve import closed_form_charges, gaussian_coulomb
 from xnn.common.models.constants import ExactFloat64Constants, register_constant
 from xnn.common.models.dispersion import HARTREE
 from xnn.common.models.electrostatics import COULOMB_CONSTANT, all_pairs, coulomb_direct, dense_pairs
-from xnn.common.models.ops import build_triplets, gather_rows, scatter_sum
+from xnn.common.models.ops import add_energies, build_triplets, gather_rows, scatter_sum
 from xnn.common.models.registry import register_model
 from xnn.dnn.featurizers import AEV
 
@@ -443,7 +443,7 @@ class QRNN(ExactFloat64Constants, DescriptorPotential):
             short = self.element_nets.forward_padded(desc, z, inputs, width, element_widths)
         else:
             short = self.element_nets(desc, z, inputs, plan)
-        short = short + self._self_energies_by_z.to(dtype)[z]
+        short = add_energies(short, self._self_energies_by_z[z])
         keep_dtype = self.pure_float32
         sum_dtype = dtype if keep_dtype else torch.float64
         elec = torch.zeros(n, dtype=sum_dtype, device=z.device)
@@ -461,7 +461,7 @@ class QRNN(ExactFloat64Constants, DescriptorPotential):
                 disp = chai_head_gordon_dispersion(z, p, batch, self._c6_by_z.to(dtype),
                                                    self._r0_by_z.to(dtype), self.dispersion_s6,
                                                    self.dispersion_damping, num_graphs, captured, keep_dtype)
-        node_energy = short + elec + disp if (self.coulomb or self.dispersion) else short
+        node_energy = add_energies(short, elec + disp) if (self.coulomb or self.dispersion) else short
         return {"node_energy": node_energy, "charges": q, "electronegativities": chi,
                 "node_energy_short": short, "node_energy_elec": elec, "node_energy_dispersion": disp,
                 "node_features": desc}

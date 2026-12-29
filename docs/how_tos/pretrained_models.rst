@@ -105,6 +105,34 @@ config, model card and other information. For ASE, you can wrap the model in an
 
    atoms.calc = XNNCalculator.from_pretrained("mace-mp-0-medium")
 
+.. _howto-pretrained-uma:
+
+Convert a UMA checkpoint
+========================
+The published UMA weights are under the FAIR Chemistry License, which you accept
+before you download them. xnn neither ships nor downloads them. It converts a
+checkpoint that you obtained from the `authors' release page
+<https://huggingface.co/facebook/UMA>`_:
+
+.. code-block:: python
+
+   from xnn.common.models import from_pretrained, save_pretrained
+
+   # Load the original file, and choose the task
+   model = from_pretrained("uma-s-1p1.pt", model_options={"task": "omol"})
+
+   # Or convert it once, and load the converted copy from then on
+   save_pretrained("uma-s-1p1.pt", "uma-s-1p1")
+   model = from_pretrained("uma-s-1p1", model_options={"task": "omol"})
+
+- fairchem does not need to be installed.
+- xnn shows the license terms when the model loads. The model card of the
+  converted copy records the license, the release and the citation.
+- The license also covers converted and fine-tuned copies. Share them only under
+  the same license, with a copy of it.
+- Prefer UMA 1.1 or UMA-S-1.2.1. In UMA 1.0 and UMA-S-1.2 the energy per atom
+  depends slightly on the number of atoms.
+
 The cache
 =========
 Each model is cached once into a portable directory with ``card.json``,

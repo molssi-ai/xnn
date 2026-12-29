@@ -27,7 +27,7 @@ from typing import Callable, Dict, Tuple
 import torch
 from torch import Tensor
 
-from xnn.common.models.fast import AutoPolicy, compile_twice_differentiable
+from xnn.common.models.fast import AutoPolicy, compile_twice_differentiable, second_derivatives
 
 #: Edge counts above which ``use_fast="auto"`` takes the kernels in evaluation mode (energy
 #: and forces): every size, since the fused layers were faster than the reference from a
@@ -151,6 +151,7 @@ def stage(name: str, like: Tensor, training: bool = False) -> Callable:
     fn, n_inputs = _STAGES[name]
     if not like.is_cuda:
         return fn
+    training = second_derivatives(training)
     key = (name, training)
     out = _compiled.get(key)
     if out is None:

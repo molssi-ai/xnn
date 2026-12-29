@@ -688,6 +688,13 @@ def test_compiled_symmetry_functions_match_the_reference(device, generation, per
     for key in ("energy", "forces") + (("stress",) if periodic else ()):
         ref = out[False][key].detach()
         assert (out[True][key].detach() - ref).abs().max() <= 1e-12 * ref.abs().max(), key
+    # a wrapper in training mode differentiates the forces of a model in evaluation mode once more
+    graph_of_forces = ForceStressOutput(model, compute_stress=periodic).train()
+    model.eval()
+    forces, ref = graph_of_forces(g)["forces"], out[False]["forces"].detach()
+    assert (forces.detach() - ref).abs().max() <= 1e-12 * ref.abs().max()
+    (gf,) = torch.autograd.grad(forces.pow(2).sum(), model.element_nets.nets[str(species[0])][0].weight)
+    assert torch.isfinite(gf).all()
     # training mode: the reference blocks (the compiled ones are differentiable once)
     model.set_use_fast(True).train()
     train_out = ForceStressOutput(model, compute_stress=periodic).train()(g)

@@ -50,12 +50,11 @@ def test_inductor_options_keep_known_names():
 
 def test_academic_software_license_notice(caplog):
     """A model under the Academic Software License states its terms once when it loads."""
-    from xnn.common.models.hub.card import ModelCard
-    from xnn.common.models.hub.loader import _license_notice, _noticed
+    from xnn.common.models.hub.card import ModelCard, _noticed, license_notice
     card = ModelCard(name="asl-licensed-test-model", license="ASL")
     _noticed.discard(card.name)
     with caplog.at_level(logging.WARNING):
-        _license_notice(card)
-        _license_notice(card)
+        license_notice(card)
+        license_notice(card)
     assert caplog.text.count("Academic Software License") == 1 and card.name in caplog.text
     _noticed.discard(card.name)

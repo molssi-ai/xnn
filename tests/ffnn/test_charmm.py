@@ -528,7 +528,7 @@ def test_float32_matches_float64():
         out32 = ForceStressOutput(model32)(_graph(pos, z, 20.0))
     finally:
         torch.set_default_dtype(torch.float64)
-    assert out32["node_energy"].dtype == torch.float32
+    assert out32["node_energy"].dtype == torch.float64   # the reference energies' dtype
     for key in ("e_bond", "e_angle", "e_urey_bradley", "e_torsion", "e_improper", "e_vdw",
                 "e_coulomb", "e_vdw14", "e_coulomb14", "energy"):
         a, b = float(out64[key]), float(out32[key])

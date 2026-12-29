@@ -27,6 +27,7 @@ says so when a fast path first runs in float32.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import warnings
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Union
@@ -310,6 +311,47 @@ def separate_shapes():
         return fx_config.patch(use_duck_shape=False)
     except (ImportError, AttributeError):
         return contextlib.nullcontext()
+
+
+_FORCE_GRAPH = contextvars.ContextVar("xnn_force_graph", default=False)
+
+
+@contextlib.contextmanager
+def force_graph(active: bool = True):
+    """A context for evaluating a model whose forces are differentiated again (``create_graph=True``).
+
+    Compiled blocks take their form with a second derivative in it, whether or not the model is in training
+    mode (:func:`second_derivatives`).
+    """
+    token = _FORCE_GRAPH.set(active or _FORCE_GRAPH.get())
+    try:
+        yield
+    finally:
+        _FORCE_GRAPH.reset(token)
+
+
+def second_derivatives(training: bool) -> bool:
+    """Whether a compiled block needs a second derivative: in training mode or inside :func:`force_graph`."""
+    return training or _FORCE_GRAPH.get()
+
+
+_FORCES_ONLY = contextvars.ContextVar("xnn_forces_only", default=False)
+
+
+@contextlib.contextmanager
+def forces_only(active: bool = True):
+    """A context for an evaluation whose graph is freed once the forces are formed: nothing can ask for weight
+    gradients afterwards, so a fused layer need not keep the tensors that only they use (:func:`frozen`)."""
+    token = _FORCES_ONLY.set(active)
+    try:
+        yield
+    finally:
+        _FORCES_ONLY.reset(token)
+
+
+def frozen(weight: torch.Tensor) -> torch.Tensor:
+    """``weight``, cut from the graph inside :func:`forces_only`."""
+    return weight.detach() if _FORCES_ONLY.get() else weight
 
 
 def _dense(grads: tuple) -> tuple:

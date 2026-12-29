@@ -39,7 +39,7 @@ xnn gives you the ability to install only what you need:
 
 .. code-block:: bash
 
-   pip install "xnns[gnn]"          # e3nn: NequIP, MACE, Allegro, CACE, AIMNet2, Equiformer, EquiformerV2
+   pip install "xnns[gnn]"          # e3nn: NequIP, MACE, Allegro, CACE, AIMNet2, UMA, Equiformer, EquiformerV2
    pip install "xnns[ase]"          # ASE calculator, reading structure files
    pip install "xnns[vesin]"        # cell-list neighbor lists for large systems
    pip install "xnns[cpu-kernels]"  # ninja, for the optional C++ CPU kernels (D3, D4, HDNNP, semiempirical)
@@ -105,9 +105,9 @@ prints the xnn version and the list of available models.
    #  'gfn0_xtb', 'gfn1_xtb', 'gfn2_xtb', 'gfnff','hdnnp',
    #  'hippo', 'mace', 'megnet', 'nequip', 'nnp1g', 'odm2', 'odm3', 'om2', 'om3',
    #  'opls', 'painn', 'physnet', 'pm3', 'pm6', 'pm6_org', 'pm7', 'qet', 'qrnn',
-   #  'reaxff', 's2cnn', 'schnet', 'se3cnn', 'sgdml', 'spookynet', 'tensornet']
+   #  'reaxff', 's2cnn', 'schnet', 'se3cnn', 'sgdml', 'spookynet', 'tensornet', 'uma']
 
-NequIP, MACE, Allegro, CACE, AIMNet2, Equiformer and EquiformerV2 only appear
+NequIP, MACE, Allegro, CACE, AIMNet2, UMA, Equiformer and EquiformerV2 only appear
 when the ``gnn`` extra is installed. The SE(3) steerable CNN needs ``gnn`` to
 build a model. The test suite runs with ``pytest tests/`` (which requires
 ``dev`` extra dependency).

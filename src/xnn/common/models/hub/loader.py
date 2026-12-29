@@ -7,7 +7,6 @@ honor ``cache_dir``, ``force_download`` and ``local_files_only``.
 """
 from __future__ import annotations
 
-import logging
 import os
 import shutil
 import tempfile
@@ -23,23 +22,14 @@ from ..fast import set_use_fast
 from ..registry import deployment_config
 from . import zenodo
 from .cache import head_dir, is_cache_key, is_ready, offline, resolve_cache_dir, sanitize, url_slot
-from .card import CARD_FILE, CONFIG_FILE, WEIGHTS_FILE, ModelCard
+from .card import CARD_FILE, CONFIG_FILE, WEIGHTS_FILE, ModelCard, license_notice
 from .checkpoint import build_potential, load_checkpoint, save_pretrained
-from .formats import XNN_FORMAT, detect_format, get_format, is_archive, suffixes
+from .formats import XNN_FORMAT, convert, detect_format, get_format, is_archive, suffixes
 from .registry import get_card
-
-logger = logging.getLogger(__name__)
 
 # card fields a cached directory inherits from the card it was fetched for
 _INHERITED = ("name", "description", "heads", "units", "license", "citation", "doi",
               "url", "filename", "tags", "notes")
-_ASL = ("{name} is distributed under the Academic Software License "
-        "(https://github.com/gabor1/ASL); by using it you accept its terms "
-        "(no commercial use).")
-_NONCOMMERCIAL = ("{name} is distributed under the {license} license "
-                  "(https://creativecommons.org/licenses/); by using it you accept its "
-                  "terms (no commercial use).")
-_noticed: set[str] = set()
 
 
 @dataclass
@@ -142,7 +132,10 @@ def _install(raw: Path, target: Path, card: ModelCard, head: Optional[str],
     if fmt == XNN_FORMAT:
         save_pretrained(raw, target, card=fields)
     else:
-        model, cfg = get_format(fmt).convert(raw, head)
+        model, cfg, own = convert(fmt, raw, head)
+        if own is not None:
+            # the converter knows the model and its license; name and source say where this copy is from
+            fields = {**fields, **own.to_dict(), **{k: fields[k] for k in ("name", "source") if k in fields}}
         # the converter builds the model from this very config, so the
         # strict rebuild check of save_pretrained would only cost time
         save_pretrained(model, target, config=cfg, card=fields, verify=False)
@@ -348,20 +341,6 @@ def fetch_model(source: Union[str, Path], *, cache_dir: Optional[Union[str, Path
         f"or a Zenodo DOI, and nothing is cached under that name in {cache}")
 
 
-def _license_notice(card: Optional[ModelCard]) -> None:
-    """Log the terms of a restrictively licensed model, once per process."""
-    lic = str(card.license or "").upper() if card is not None else ""
-    if lic.startswith("ASL"):
-        text = _ASL.format(name=card.name)
-    elif "-NC" in lic:
-        text = _NONCOMMERCIAL.format(name=card.name, license=card.license)
-    else:
-        return
-    if card.name not in _noticed:
-        _noticed.add(card.name)
-        logger.warning(text)
-
-
 def load_pretrained(source: Union[str, Path], *, cache_dir: Optional[Union[str, Path]] = None,
                     filename: Optional[str] = None, head: Optional[str] = None,
                     format: Optional[str] = None, force_download: bool = False,
@@ -400,7 +379,7 @@ def load_pretrained(source: Union[str, Path], *, cache_dir: Optional[Union[str, 
         raise ValueError(f"{path} embeds no config; save it with save_pretrained(model, "
                          f"directory, config=cfg) first")
     card = ck.card or get_card(str(source))
-    _license_notice(card)
+    license_notice(card)
     model = build_potential(ck.config, ck.state_dict, dtype=dtype, dispersion=dispersion,
                             compute_forces=compute_forces, compute_stress=compute_stress,
                             eeq_reuse=eeq_reuse, model_options=model_options, head=head,

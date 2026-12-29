@@ -35,7 +35,7 @@ import torch
 from torch import Tensor, nn
 
 from ..data import AtomicGraph
-from ..models.base import InteratomicPotential
+from ..models.base import InteratomicPotential, ReferenceTables
 
 # output keys that are per structure even when a batch has as many structures
 # as atoms (every other key with one row per atom is taken as per atom)
@@ -74,7 +74,7 @@ def head_module_names(model: nn.Module) -> tuple[str, ...]:
     return names
 
 
-class _HeadCopy(nn.Module):
+class _HeadCopy(ReferenceTables, nn.Module):
     """The modules, parameters and buffers of one extra head.
 
     A deep copy of each head attribute of the trunk model, registered under
@@ -85,6 +85,11 @@ class _HeadCopy(nn.Module):
         super().__init__()
         self.names = list(names)
         self.kinds: dict[str, str] = {}
+        like = getattr(model, "_network_like", None)
+        if like is not None:
+            # the copied reference energies stay in float64 as the model's own do
+            self.register_buffer("_network_like", like.detach().clone(), persistent=False)
+            self.pure_float32 = bool(model.pure_float32)
         for name in self.names:
             attr = getattr(model, name)
             if isinstance(attr, nn.Module):
@@ -337,8 +342,7 @@ class MultiHead(InteratomicPotential):
 
     def _apply(self, fn, recurse=True):
         out = super()._apply(fn, recurse)
-        # a model that keeps part of its head in a fixed dtype (AIMNet2's float64
-        # reference energies) keeps the copies in that dtype too
+        # a model that keeps part of its head in a fixed dtype keeps the copies in that dtype too
         base = dict(self.model.named_parameters())
         base.update(dict(self.model.named_buffers()))
         for head in self.extra_heads:

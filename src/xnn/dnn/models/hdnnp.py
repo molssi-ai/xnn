@@ -63,7 +63,7 @@ from xnn.common.data.elements import atomic_number
 from xnn.common.models.base import InteratomicPotential
 from xnn.common.models.charge_solve import gaussian_coulomb_matrix, solve_charges
 from xnn.common.models.electrostatics import COULOMB_CONSTANT
-from xnn.common.models.ops import make_activation, scatter_sum
+from xnn.common.models.ops import add_energies, make_activation, scatter_sum
 from xnn.common.models.registry import register_model
 from xnn.dnn.featurizers import AtomCenteredSymmetryFunctions
 from xnn.dnn.featurizers.acsf import cutoff_function
@@ -486,7 +486,7 @@ class HDNNP(DescriptorPotential):
             if self._has_screening:
                 elec = elec - self.coulomb_constant * self._screening_terms(z, edge_index, edge_vec, q)
         short = self.energy_scale.to(dtype) * self.element_nets(desc, z, extra)
-        node_energy = short + self._self_energies_by_z.to(dtype)[z] + elec
+        node_energy = add_energies(short + elec, self._self_energies_by_z[z])
         return desc, node_energy, q
 
     @torch.jit.export
@@ -500,7 +500,7 @@ class HDNNP(DescriptorPotential):
                                "(export_torchscript_potential); the 2G models also through node_energy")
         desc = self.featurizer.compute(atomic_numbers, edge_index, edge_vec, atomic_numbers.shape[0])
         short = self.energy_scale.to(desc.dtype) * self.element_nets(desc, atomic_numbers, None)
-        return desc, short + self._self_energies_by_z.to(desc.dtype)[atomic_numbers]
+        return desc, add_energies(short, self._self_energies_by_z[atomic_numbers])
 
     @torch.jit.unused
     def forms_forces(self, data: AtomicGraph) -> bool:
@@ -552,13 +552,13 @@ class HDNNP(DescriptorPotential):
             if self.charge_neuron:
                 extra = self.charge_input(data, out["charges"])[:, None]
         short = self.energy_scale.to(desc.dtype) * self.element_nets(desc, z, extra)
-        short = short + self._self_energies_by_z.to(desc.dtype)[z]
+        short = add_energies(short, self._self_energies_by_z[z])
         node_energy = short
         out["node_energy_short"] = short
         out["energy_short"] = self.aggregate_energy(short, data)
         if self.generation >= 3:
             elec = self.electrostatic_energy(data, out["charges"], matrices)
-            node_energy = node_energy + elec
+            node_energy = add_energies(node_energy, elec)
             out["energy_elec"] = self.aggregate_energy(elec, data)
             if data.cell is None:
                 out["dipole"] = scatter_sum(out["charges"][:, None] * data.pos.to(desc.dtype),
@@ -763,7 +763,7 @@ class NNP1G(InteratomicPotential):
         self.net = nn.Sequential(*layers)
         self.register_buffer("input_mean", torch.zeros(n_in))
         self.register_buffer("input_std", torch.ones(n_in))
-        self.register_buffer("energy_shift", torch.zeros(()))
+        self._register_reference("energy_shift", 0.0)
         self.register_buffer("energy_scale", torch.ones(()))
 
     def inputs(self, data: AtomicGraph) -> Tensor:
@@ -799,7 +799,8 @@ class NNP1G(InteratomicPotential):
         x = self.inputs(data)[:, self._perm_pairs]                    # (B, P, n_in)
         x = (x - self.input_mean.to(x.dtype)) / self.input_std.to(x.dtype)
         e = self.net(x).squeeze(-1).mean(-1)
-        energy = self.energy_shift.to(e.dtype) + self.energy_scale.to(e.dtype) * e
+        shift = self.energy_shift
+        energy = shift + (self.energy_scale.to(e.dtype) * e).to(shift.dtype)
         node_energy = (energy / self.n_atoms)[data.batch]
         return {"node_energy": node_energy, "energy": self.aggregate_energy(node_energy, data)}
 
@@ -826,7 +827,7 @@ class NNP1G(InteratomicPotential):
         self.input_std.copy_(x.std(0).clamp(min=1e-12).to(dtype))
         if es:
             e = torch.cat(es)
-            self.energy_shift.copy_(e.mean().to(dtype))
+            self.energy_shift.copy_(e.mean())
             self.energy_scale.copy_((e.std() if e.numel() > 1 else e.new_ones(())).clamp(min=1e-12).to(dtype))
 
     @classmethod

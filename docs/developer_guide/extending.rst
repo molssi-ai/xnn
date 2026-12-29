@@ -36,6 +36,10 @@ Adding a model
   ``configs/model/mymodel.yaml``.
 - Upstream key spellings:
   :func:`~xnn.common.config.translate.register_key_translation`.
+- Create the per-element reference energies with
+  ``self.atom_ref = self._reference_embedding(n_elements)``. They then stay in
+  float64 in a float32 model. Take the network's dtype from its own weights,
+  never from ``atom_ref``.
 - Return ``"node_features"`` for the LES term; a scriptable
   ``node_features_energy(...)`` core makes the model exportable.
 
