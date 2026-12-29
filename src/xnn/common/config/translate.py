@@ -312,6 +312,21 @@ _KEY_TRANSLATIONS: dict[str, dict[str, str]] = {
         "mmax_list": "m_max",
         "max_num_elements": "n_elements",
     },
+    # UMA (fairchem escnmd backbones) yaml and constructor spellings; key names only
+    "uma": {
+        "sphere_channels": "n_features",
+        "num_layers": "n_interactions",
+        "num_distance_basis": "n_rbf",
+        "lmax": "l_max",
+        "mmax": "m_max",
+        "dataset_list": "tasks",
+        "ff_type": "feed_forward",
+        "moe_dropout": "expert_dropout",
+        "use_composition_embedding": "use_composition",
+        "cs_emb_grad": "train_charge_spin_embedding",
+        "dataset_emb_grad": "train_task_embedding",
+        "max_num_elements": "n_elements",
+    },
     # BAMBOO (bytedance/bamboo) nn_params / gnn_params spellings
     "bamboo": {
         "rcut": "cutoff",

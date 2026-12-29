@@ -95,12 +95,17 @@ class PolynomialCutoff(nn.Module):
     p : int, optional
         Polynomial degree controlling the smoothness/sharpness of the decay.
         Default is 6.
+    factored : bool, optional
+        Evaluate the same polynomial with its factor ``(1 - r / rc)^3`` taken out, by
+        default False. Near the cutoff the plain form subtracts nearly equal numbers,
+        which costs a float32 model digits.
     """
 
-    def __init__(self, cutoff: float, p: int = 6):
+    def __init__(self, cutoff: float, p: int = 6, factored: bool = False):
         super().__init__()
         self.cutoff = cutoff
         self.p = p
+        self.factored = factored
 
     def forward(self, r: Tensor) -> Tensor:
         """Evaluate the cutoff envelope at the given distances.
@@ -118,6 +123,13 @@ class PolynomialCutoff(nn.Module):
         """
         x = r / self.cutoff
         p = self.p
+        if self.factored:
+            # the quotient has the coefficients (k + 1) (k + 2) / 2
+            total = torch.full_like(x, p * (p + 1) / 2)
+            for k in range(p - 2, -1, -1):
+                total = total * x + (k + 1) * (k + 2) / 2
+            rest = (self.cutoff - r) / self.cutoff
+            return rest * rest * rest * total * (r < self.cutoff)
         # 1 - (p+1)(p+2)/2 x^p + p(p+2) x^(p+1) - p(p+1)/2 x^(p+2), with one power:
         # each power's derivative costs kernels in both force passes of training
         tail = ((-(p * (p + 1) / 2)) * x + p * (p + 2)) * x - (p + 1) * (p + 2) / 2

@@ -823,6 +823,27 @@ class Trainer:
         heads_spec = extra.get("heads")
         if multi is not None and isinstance(heads_spec, (list, tuple)):
             heads_spec = {name: {} for name in heads_spec}
+        tasks = getattr(base, "tasks", None) if multi is None else None
+        if tasks and hasattr(base, "set_task"):
+            # one reference table per task, each from the structures of its task
+            active, recorded = base.task, {}
+            for k, task in enumerate(tasks):
+                own = [s for s in structures
+                       if (tasks.index(active) if s.get("head") is None else int(s["head"])) == k]
+                if own:
+                    base.set_task(task)
+                    marker = markers[0][1]
+                    e0 = (estimate_atomic_energies(base, own, batch_size=self.cfg.data.batch_size,
+                                                   device=self.device)
+                          if marker == "estimated" else average_atomic_energies(own))
+                    set_atomic_energies(base, e0)
+                    if self.is_main:
+                        print(f"{marker} reference energies for task {task!r}: "
+                              + ", ".join(f"{z}: {v:.4f}" for z, v in e0.items()))
+                    recorded[task] = {**get_atomic_energies(base), **e0}
+            base.set_task(active)
+            self.cfg.model.extra = {**extra, "atomic_energies": recorded}
+            return
         for head, marker in markers:
             if multi is not None:
                 head = head if head is not None else self._target_head(multi)

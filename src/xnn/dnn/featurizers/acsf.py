@@ -59,7 +59,7 @@ from torch import Tensor
 from xnn.common.data import AtomicGraph
 from xnn.common.data.elements import atomic_number
 from xnn.common.featurizers import Featurizer
-from xnn.common.models.fast import FastPathModule
+from xnn.common.models.fast import FastPathModule, second_derivatives
 from xnn.common.models.ops import build_triplets, gather_rows
 
 #: cutoff function kinds and their RuNNer keywords
@@ -382,7 +382,7 @@ class AtomCenteredSymmetryFunctions(FastPathModule, Featurizer):
                 return self._raw_kernels(vec, r, sp, edge_index, n)
             # the compiled blocks and the CPU kernels are differentiable once: a training step keeps
             # the reference
-            fast = self.fast_active and not (self.training and torch.is_grad_enabled())
+            fast = self.fast_active and not (second_derivatives(self.training) and torch.is_grad_enabled())
             if fast and not vec.is_cuda and self._cpu_kernels_ok():
                 return self._raw_cpu(vec, sp, edge_index, n)
         if self._rad_lookup.shape[-1] > 0:

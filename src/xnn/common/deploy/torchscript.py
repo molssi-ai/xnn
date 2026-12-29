@@ -77,7 +77,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
-from ..models.base import is_pure_float32
+from ..models.base import is_pure_float32, is_reference_table
 from ..models.charge_solve import bonded_fragments, charge_energy, solve_charges
 from ..models.fast import deactivate as deactivate_fast_paths
 from ..models.les import LATENT_CHARGE_PER_E
@@ -703,8 +703,8 @@ class TorchScriptPotential(nn.Module):
         # which need not match the trained weights), and thereafter follows
         # .float() / .double() / .to() like any other buffer
         param_dtype = torch.get_default_dtype()
-        for tensor in list(self.parameters()) + list(self.buffers()):
-            if tensor.is_floating_point():
+        for name, tensor in list(self.named_parameters()) + list(self.named_buffers()):
+            if tensor.is_floating_point() and not is_reference_table(name):
                 param_dtype = tensor.dtype
                 break
         self.register_buffer("_dtype_probe",

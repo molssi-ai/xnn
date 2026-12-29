@@ -30,7 +30,8 @@ def _nodes(ops) -> List[Optional[object]]:
         if t.requires_grad:
             try:
                 node = torch.autograd.graph.get_gradient_edge(t).node
-            except (AttributeError, RuntimeError):
+            except (AttributeError, RuntimeError, AssertionError):
+                # an assertion: a view made without recording, inside another autograd function
                 node = None
         nodes.append(node)
     return nodes
@@ -52,6 +53,16 @@ def _narrowed(needs: List[bool], nodes) -> List[bool]:
                 pass
         out.append(need)
     return out
+
+
+def _kept(ops) -> List[Tensor]:
+    """The operands to save. The adjoint of an operand does not read the operand itself, so the only one with a
+    gradient is replaced by a tensor of its shape without storage of its own."""
+    given = [i for i, t in enumerate(ops) if t.requires_grad]
+    if len(given) != 1 or not ops[given[0]].numel():
+        return list(ops)
+    i = given[0]
+    return [*ops[:i], ops[i].new_zeros(()).expand(ops[i].shape), *ops[i + 1:]]
 
 
 def add_optional(a: Optional[Tensor], b: Tensor) -> Tensor:
@@ -133,7 +144,7 @@ class _Multilinear(torch.autograd.Function):
         ctx.block = block
         ctx.nodes = _nodes(ops)
         ctx.set_materialize_grads(False)
-        ctx.save_for_backward(*ops)
+        ctx.save_for_backward(*_kept(ops))
 
     @staticmethod
     def backward(ctx, grad_out: Optional[Tensor]):

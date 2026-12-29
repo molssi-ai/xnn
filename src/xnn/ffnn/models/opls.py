@@ -587,8 +587,7 @@ class OPLS(ClassicalFastPath, InteratomicPotential):
         groups, ref_trainable = _split_trainable(trainable)
         self.ff = ffield if isinstance(ffield, OPLSForceField) \
             else OPLSForceField(ffield, trainable=groups)
-        self.atom_ref = nn.Embedding(_MAX_Z, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self.atom_ref = self._reference_embedding(_MAX_Z)
         self.atom_ref.weight.requires_grad_(ref_trainable)
         self.auto_impropers = bool(auto_impropers)
         self.cutoff = float(cutoff)

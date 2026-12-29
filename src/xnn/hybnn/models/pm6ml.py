@@ -31,7 +31,7 @@ import torch
 from torch import Tensor, nn
 
 from xnn.common.data import AtomicGraph
-from xnn.common.models.base import InteratomicPotential
+from xnn.common.models.base import InteratomicPotential, is_reference_table
 from xnn.common.models.d3 import DFTD3, d3_options_from_extra
 from xnn.common.models.dispersion import DispersionCorrection
 from xnn.common.models.hub import ModelFormat, register_format
@@ -56,8 +56,8 @@ KJ_MOL_TO_EV = 1.0 / (4.184 * EV_TO_KCAL)
 
 def _floating_dtype(module: nn.Module) -> torch.dtype:
     """The dtype of the first floating parameter or buffer of ``module`` (float64 without one)."""
-    for t in list(module.parameters()) + list(module.buffers()):
-        if t.is_floating_point():
+    for name, t in list(module.named_parameters()) + list(module.named_buffers()):
+        if t.is_floating_point() and not is_reference_table(name):
             return t.dtype
     return torch.float64
 

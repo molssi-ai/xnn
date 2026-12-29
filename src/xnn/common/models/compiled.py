@@ -2,7 +2,8 @@
 
 A block is a module whose ``_reference(*args)`` is its reference forward. On the
 compiled path, in evaluation mode, :func:`torch.compile` runs ``_reference`` (with
-a compiled first derivative for the forces). In training mode the block runs as a
+a compiled first derivative for the forces). In training mode, and where the forces
+are differentiated again (:func:`~xnn.common.models.fast.force_graph`), the block runs as a
 function of its weights and floating-point inputs whose first and second
 derivatives are compiled as well
 (:func:`~xnn.common.models.fast.compile_twice_differentiable`), with the integer
@@ -15,7 +16,7 @@ from typing import Optional
 import torch
 from torch import Tensor
 
-from xnn.common.models.fast import compile_twice_differentiable, separate_shapes
+from xnn.common.models.fast import compile_twice_differentiable, second_derivatives, separate_shapes
 
 
 def supported(device: torch.device, dtype: torch.dtype) -> bool:
@@ -151,7 +152,8 @@ def run_compiled(block: torch.nn.Module, *args):
         return block._reference(*args)
     kinds = tuple(_kind(a) for a in args)
     values = tuple(a if k == "v" else None for k, a in zip(kinds, args))
-    key = (structure, block.training, kinds, tuple(v for v in values if v is not None))
+    twice = second_derivatives(block.training)
+    key = (structure, twice, kinds, tuple(v for v in values if v is not None))
     fn = _SHARED.get(key)
     if fn is None:
         raw, n_diff, n_const = _functional(block, len(args), list(kinds), list(values))
@@ -162,7 +164,7 @@ def run_compiled(block: torch.nn.Module, *args):
         dynamic = not getattr(block, "static_shapes", False)
         options = _inductor_options(getattr(block, "compile_options", None))
         fn = _SHARED[key] = (compile_twice_differentiable(raw, n_diff, n_const, dynamic=dynamic, options=options)
-                             if block.training else torch.compile(raw, dynamic=dynamic, options=options))
+                             if twice else torch.compile(raw, dynamic=dynamic, options=options))
     # contiguous inputs: a transposed view as an input of the twice-differentiated graph trips
     # the compiler (symbolic strides)
     diff = [a.contiguous() for a in args if _kind(a) == "d"]

@@ -368,7 +368,7 @@ def forward_direct(model, data) -> Dict[str, Tensor]:
         g = raw.reshape(n, feat._dim).requires_grad_(True)
         desc = feat.scale(g, z)
         short = model.energy_scale.to(desc.dtype) * model.element_nets(desc, z, None)
-        short = short + model._self_energies_by_z.to(desc.dtype)[z]
+        short = short + model._self_energies_by_z[z]
         lam, = torch.autograd.grad(short.sum(), g)
     with torch.no_grad():
         grad = _run("gradient", feat, vec, sp, src, dst, e1, e2, center, lam.reshape(-1), bool(center.numel() > 0))

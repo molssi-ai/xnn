@@ -17,6 +17,7 @@ import torch
 from torch import Tensor, nn
 
 from ..models.fast import deactivate as deactivate_fast_paths
+from ..models.ops import add_energies
 from .torchscript import _DispersionHead, split_wrappers
 
 
@@ -131,7 +132,7 @@ class LAMMPSWrapper(nn.Module):
             features = torch.zeros((pos.shape[0], 0), dtype=pos.dtype, device=pos.device)
             node_disp, _ = self.disp(features, atomic_numbers, pos, cell, pbc,
                                      edge_index, edge_vec)
-            node_energy = node_energy + node_disp
+            node_energy = add_energies(node_energy, node_disp)
         energy = node_energy.sum()
         # allow_unused: a pure reference-energy model (e.g. MACE T=0) has no
         # position dependence; the None gradient below then maps to zero forces
