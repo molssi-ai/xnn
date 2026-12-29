@@ -99,7 +99,7 @@ from torch import Tensor, nn
 from xnn.common.data import AtomicGraph
 from xnn.common.models.base import InteratomicPotential
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import gather_rows, glorot_orthogonal_, make_activation, scatter_sum
+from xnn.common.models.ops import add_energies, gather_rows, glorot_orthogonal_, make_activation, scatter_sum
 from xnn.common.models.registry import register_model
 
 from ..featurizers import BesselRBF, PolynomialCutoff, SphericalBesselBasis
@@ -642,8 +642,7 @@ class DimeNet(InteratomicPotential):
             for _ in range(n_interactions + 1)])
         # per-element energy reference (learnable shift); the paper's targets
         # are atomization energies, i.e. these references subtracted
-        self.atom_ref = nn.Embedding(_MAX_Z, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self.atom_ref = self._reference_embedding(_MAX_Z)
         if atomic_energies is not None:
             if species is None:
                 raise ValueError("species is required to map atomic_energies")
@@ -698,7 +697,7 @@ class DimeNet(InteratomicPotential):
             blocks = ([m for m in modules if isinstance(m, _Interaction)],
                       [m for m in modules if isinstance(m, _InteractionPP)])
             self.__dict__["_fast_blocks"] = blocks
-        like = self.atom_ref.weight
+        like = self._network_like
         policy = AUTO_POLICY_TRAINING if self.training else AUTO_POLICY
         select(blocks[0], self.use_fast, policy, like.device, like.dtype, num_edges)
         policy = PP_AUTO_POLICY_TRAINING if self.training else PP_AUTO_POLICY
@@ -785,7 +784,7 @@ class DimeNet(InteratomicPotential):
         for i, out in enumerate(self.outputs):
             h, t = out(messages[i], rbf, dst, num_nodes)
             features = features + h
-            node_energy = node_energy + t                              # t = sum_l t_i^(l)
+            node_energy = add_energies(node_energy, t)                              # t = sum_l t_i^(l)
         return features, node_energy
 
     @torch.jit.export

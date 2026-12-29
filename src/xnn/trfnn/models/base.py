@@ -7,7 +7,6 @@ standardization from the training data and a learnable per-element reference.
 # NOTE: no `from __future__ import annotations` here -- PEP 563 stringifies
 # the annotations that TorchScript needs to resolve.
 import torch
-from torch import nn
 
 from xnn.common.models.base import InteratomicPotential
 
@@ -36,9 +35,8 @@ class TransformerPotential(InteratomicPotential):
                            species=None, atomic_energies=None) -> None:
         """Register the standardization buffers and the per-element references."""
         self.register_buffer("energy_scale", torch.tensor(float(energy_scale)))
-        self.register_buffer("energy_shift", torch.tensor(float(energy_shift)))
-        self.atom_ref = nn.Embedding(n_elements, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self._register_reference("energy_shift", float(energy_shift))
+        self.atom_ref = self._reference_embedding(n_elements)
         if atomic_energies is not None:
             if species is None:
                 raise ValueError("species is required to map atomic_energies")
@@ -89,7 +87,7 @@ class TransformerPotential(InteratomicPotential):
         if not modules:
             return
         policies = importlib.import_module(self.fast_path)
-        like = self.atom_ref.weight
+        like = self._network_like
         policy = policies.AUTO_POLICY_TRAINING if self.training else policies.AUTO_POLICY
         select(modules, self.use_fast, policy, like.device, like.dtype, num_edges)
 

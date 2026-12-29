@@ -73,7 +73,7 @@ from xnn.common.data import AtomicGraph
 from xnn.common.featurizers import CosineCutoff, make_radial_basis
 from xnn.common.models.blocks import GatedEquivariantBlock
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import gather_rows, make_activation, scatter_sum
+from xnn.common.models.ops import add_energies, gather_rows, make_activation, scatter_sum
 from xnn.common.models.recompute import recompute
 from xnn.common.models.registry import register_model
 
@@ -607,8 +607,8 @@ class EquivariantTransformer(TransformerPotential):
 
     def _energy(self, x: Tensor, vec: Tensor, atomic_numbers: Tensor) -> Tensor:
         """Per-atom energies from the representation."""
-        return (self.energy_scale * self.readout(x, vec) + self.energy_shift
-                + self.atom_ref(atomic_numbers).squeeze(-1))
+        return add_energies(self.energy_scale * self.readout(x, vec),
+                            self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1))
 
     @torch.jit.export
     def node_features_energy(self, atomic_numbers: Tensor, edge_index: Tensor,

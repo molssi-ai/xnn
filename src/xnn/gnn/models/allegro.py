@@ -48,7 +48,7 @@ from torch.nn import functional as F
 from xnn.common.data import AtomicGraph
 from xnn.common.models.constants import register_constant, restore_exact
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import gather_rows, scatter_sum
+from xnn.common.models.ops import add_energies, gather_rows, scatter_sum
 from xnn.common.models.registry import register_model
 
 from .base import EquivariantGNN
@@ -658,8 +658,8 @@ class Allegro(EquivariantGNN):
         edge_energy = self.edge_eng(latents, None, self._energy_out_scale).squeeze(-1)
         eps = scatter_sum(edge_energy, center, num_atoms)
         features = scatter_sum(latents, center, num_atoms)
-        return features, (self.atom_scale[atomic_numbers] * eps
-                          + self.atom_ref(atomic_numbers).squeeze(-1))
+        return features, add_energies(self.atom_scale[atomic_numbers] * eps,
+                                      self.atom_ref(atomic_numbers).squeeze(-1))
 
     @torch.jit.export
     def node_energy(self, atomic_numbers: Tensor, edge_index: Tensor,

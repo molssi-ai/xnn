@@ -49,7 +49,7 @@ from torch.nn import functional as F
 from xnn.common.data import AtomicGraph
 from xnn.common.models.constants import register_constant, restore_exact
 from xnn.common.models.fast import FastPathModule, preparing_capture
-from xnn.common.models.ops import refresh_ghosts, scatter_sum
+from xnn.common.models.ops import add_energies, refresh_ghosts, scatter_sum
 from xnn.common.models.registry import register_model
 
 from ..fast import ConvTensorProduct, _cueq
@@ -1621,7 +1621,7 @@ class MACE(EquivariantGNN):
         edge_radial = self.edge_feat.rbf(r_basis) \
             * self.edge_feat.envelope(lengths)[:, None]
 
-        inter_energy = torch.zeros_like(e0)
+        inter_energy = self._network_like.new_zeros(num_nodes)
         if self.pair_repulsion:
             inter_energy = inter_energy + self.pair_repulsion_fn(
                 lengths[:, None], atomic_numbers, edge_index, num_nodes,
@@ -1649,7 +1649,7 @@ class MACE(EquivariantGNN):
             feats_list.append(node_feats)
         features = torch.cat(feats_list, dim=-1)
 
-        node_energy = e0 + self.scale_shift(inter_energy)
+        node_energy = add_energies(self.scale_shift(inter_energy), e0)
         if not torch.jit.is_scripting():
             self._pair_edges(None, None, None)
         return features, node_energy

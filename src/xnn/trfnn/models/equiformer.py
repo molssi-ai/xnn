@@ -53,12 +53,13 @@ from torch.nn import functional as F
 
 from xnn.common.data import AtomicGraph
 from xnn.common.featurizers import BesselRBF, ExpNormalSmearing, PolynomialCutoff
+from xnn.common.models.escn import RadialMLP
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import scatter_sum, segment_softmax
+from xnn.common.models.ops import add_energies, scatter_sum, segment_softmax
 from xnn.common.models.registry import register_model
 
 from .base import TransformerPotential
-from .blocks import GraphDropPath, RadialMLP, SmoothLeakyReLU
+from .blocks import GraphDropPath, SmoothLeakyReLU
 
 # QM9 statistics at a 5 Angstrom cutoff, the reference code's defaults
 _AVG_NUM_NODES = 18.03065905448718
@@ -1000,8 +1001,8 @@ class Equiformer(TransformerPotential):
         return x, y.squeeze(-1) / math.sqrt(self.avg_num_nodes)
 
     def _energy(self, y: Tensor, atomic_numbers: Tensor) -> Tensor:
-        return (self.energy_scale * y + self.energy_shift
-                + self.atom_ref(atomic_numbers).squeeze(-1))
+        return add_energies(self.energy_scale * y,
+                            self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1))
 
     @torch.jit.export
     def node_features_energy(self, atomic_numbers: Tensor, edge_index: Tensor,

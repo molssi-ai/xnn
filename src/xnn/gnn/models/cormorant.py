@@ -44,7 +44,7 @@ from xnn.common.data import AtomicGraph
 from xnn.common.models.base import InteratomicPotential
 from xnn.common.models.constants import ExactFloat64Constants, register_constant
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import make_activation, scatter_sum
+from xnn.common.models.ops import add_energies, make_activation, scatter_sum
 from xnn.common.models.registry import register_model
 
 #: Rows of the per-element reference energies (atomic numbers 0 to 118).
@@ -107,6 +107,35 @@ def clebsch_gordan_matrix(l1: int, l2: int) -> Tensor:
     return torch.tensor(rows, dtype=torch.float64)
 
 
+def _parts(x: Tensor) -> Tuple[Tensor, Tensor]:
+    """The real and imaginary parts of a real or complex tensor."""
+    if torch.is_complex(x):
+        return x.real, x.imag
+    return x, torch.zeros_like(x)
+
+
+def _times(a: Tensor, b: Tensor) -> Tensor:
+    """``a * b`` for complex ``a`` and real or complex ``b``.
+
+    TorchScript differentiates products by rules for real numbers, so an exported model multiplies the
+    real and imaginary parts.
+    """
+    if not torch.jit.is_scripting():
+        return a * b
+    ar, ai = _parts(a)
+    br, bi = _parts(b)
+    return torch.complex(ar * br - ai * bi, ar * bi + ai * br)
+
+
+def _matmul(a: Tensor, b: Tensor) -> Tensor:
+    """``a @ b`` of complex tensors, by parts in an exported model (see :func:`_times`)."""
+    if not torch.jit.is_scripting():
+        return a @ b
+    ar, ai = _parts(a)
+    br, bi = _parts(b)
+    return torch.complex(ar @ br - ai @ bi, ar @ bi + ai @ br)
+
+
 def _complex_mix(weight: Tensor, x: Tensor) -> Tensor:
     """``sum_c W[o, c] x[n, c, m]`` with the complex weight stored as ``(out, in, 2)``."""
     return torch.einsum("oc,ncm->nom", torch.view_as_complex(weight), x)
@@ -153,8 +182,8 @@ class PackedDegrees(nn.Module):
         The product is invariant: it is the ``L = 0`` coupling of two degree-``l`` parts up to a factor.
         """
         k = n_degrees * n_degrees
-        flipped = b.index_select(-1, self.flip[:k]) * self.signs[:k]
-        return _block_sum(a * flipped, self.blocks[:k, :n_degrees])
+        flipped = _times(b.index_select(-1, self.flip[:k]), self.signs[:k])
+        return _block_sum(_times(a, flipped), self.blocks[:k, :n_degrees])
 
     def norms(self, a: Tensor, n_degrees: int) -> Tensor:
         """``sum_m |a_l,m|^2`` of every degree of a vector with ``n_degrees`` parts, ``(..., C, n_degrees)`` real."""
@@ -164,7 +193,7 @@ class PackedDegrees(nn.Module):
 
 def _outer(a: Tensor, b: Tensor) -> Tensor:
     """Channel-wise outer product of the orders: ``(..., C, d1)``, ``(..., C, d2)`` -> ``(..., C, d1, d2)``."""
-    return a.unsqueeze(-1) * b.unsqueeze(-2)
+    return _times(a.unsqueeze(-1), b.unsqueeze(-2))
 
 
 def neighbor_slots(src: Tensor, dst: Tensor, edge_vec: Tensor, n_atoms: int,
@@ -395,11 +424,11 @@ class SolidHarmonics(nn.Module):
         powers_b = [torch.ones_like(b)]
         powers_z = [torch.ones_like(z)]
         for _ in range(self.l_max):
-            powers_a.append(powers_a[-1] * a)
-            powers_b.append(powers_b[-1] * b)
+            powers_a.append(_times(powers_a[-1], a))
+            powers_b.append(_times(powers_b[-1], b))
             powers_z.append(powers_z[-1] * z)
-        terms = (torch.stack(powers_a, -1)[:, self.power_a] * torch.stack(powers_b, -1)[:, self.power_b]
-                 * (torch.stack(powers_z, -1)[:, self.power_z] * self.coefficient))
+        terms = _times(_times(torch.stack(powers_a, -1)[:, self.power_a], torch.stack(powers_b, -1)[:, self.power_b]),
+                       torch.stack(powers_z, -1)[:, self.power_z] * self.coefficient)
         zero = torch.zeros(vec.shape[0], self.n_rows, dtype=vec.dtype, device=vec.device)
         out = torch.complex(zero.index_add(1, self.target, terms.real), zero.index_add(1, self.target, terms.imag))
         parts: List[Tensor] = []
@@ -677,23 +706,23 @@ class CGLayer(nn.Module, FastPathModule):
         f_slot = packed.permute(1, 0, 2).index_select(1, atoms.flatten()).view(C, n, n_slots, k)
         # edge network (eq 9, S2): dot products sum_m (-1)^m F_i,m F_j,-m of every part, radial
         # functions (zero for the atom itself) and the previous state
-        center = (packed.index_select(-1, self.degrees.flip[:k]) * self.degrees.signs[:k]).permute(1, 0, 2)
-        dot = _block_sum(center.unsqueeze(2) * f_slot, self.degrees.blocks[:k, :p])  # (C, N, S, p)
+        center = _times(packed.index_select(-1, self.degrees.flip[:k]), self.degrees.signs[:k]).permute(1, 0, 2)
+        dot = _block_sum(_times(center.unsqueeze(2), f_slot), self.degrees.blocks[:k, :p])  # (C, N, S, p)
         dot = dot.permute(1, 2, 3, 0).reshape(n, n_slots, p * C)
-        rad = self.radial(r_safe.flatten()).view(n, n_slots, -1) * is_edge.unsqueeze(-1)
+        rad = _times(self.radial(r_safe.flatten()).view(n, n_slots, -1), is_edge.unsqueeze(-1))
         w_prev, w_dot, w_rad = self._edge_weights()
-        y = (rad @ w_rad.transpose(0, 1)).view(n, n_slots, n_e, C)
-        y_dot = (dot @ w_dot.transpose(0, 1)).view(n, n_slots, w_dot.shape[0] // C, C)
+        y = _matmul(rad, w_rad.transpose(0, 1)).view(n, n_slots, n_e, C)
+        y_dot = _matmul(dot, w_dot.transpose(0, 1)).view(n, n_slots, w_dot.shape[0] // C, C)
         if y_dot.shape[2] < n_e:
             y_dot = torch.cat([y_dot, y_dot.new_zeros(n, n_slots, n_e - y_dot.shape[2], C)], 2)
         y = y + y_dot
         if not self.first:
             y = y + torch.einsum("nslc,loc->nslo", g, w_prev)
         mask = self.cutoff(r.flatten()).view(n, n_slots, C) * present.unsqueeze(-1)
-        g = y * mask.unsqueeze(2)
+        g = _times(y, mask.unsqueeze(2))
         # edge to vertex (eq S3) and the CG aggregation sum_j G_ij (x) F_j: a product over the slots
-        G = g.permute(3, 0, 2, 1).index_select(2, self.degrees.degree[:n_e * n_e]) * Y   # (C, N, L_e^2, S)
-        summed = G @ f_slot                                                         # (C, N, L_e^2, p^2)
+        G = _times(g.permute(3, 0, 2, 1).index_select(2, self.degrees.degree[:n_e * n_e]), Y)   # (C, N, L_e^2, S)
+        summed = _matmul(G, f_slot)                                                     # (C, N, L_e^2, p^2)
         if self.fast_active and not torch.jit.is_scripting():
             return self._vertex_fast(summed, packed), g
         summed = summed.permute(1, 0, 2, 3)
@@ -709,7 +738,7 @@ class CGLayer(nn.Module, FastPathModule):
                     continue
                 pair = blocks[l2]
                 if l1 < p:
-                    pair = torch.cat([pair, F[l1].unsqueeze(-1) * F[l2].unsqueeze(-2)], 1)
+                    pair = torch.cat([pair, _outer(F[l1], F[l2])], 1)
                 for j, part in enumerate(self.cg.reduce(pair, l1, l2, self.l_max)):
                     if l1 < p:
                         halves = part.split([C, C], 1)
@@ -933,9 +962,8 @@ class Cormorant(ExactFloat64Constants, InteratomicPotential):
         else:
             self.readout = _PMLPReadout(self.node_feature_dim, hidden, pmlp_features, activation)
         self.register_buffer("energy_scale", torch.tensor(float(energy_scale)))
-        self.register_buffer("energy_shift", torch.tensor(float(energy_shift)))
-        self.atom_ref = nn.Embedding(N_ELEMENTS, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self._register_reference("energy_shift", float(energy_shift))
+        self.atom_ref = self._reference_embedding(N_ELEMENTS)
         if atomic_energies is not None:
             self.set_atomic_energies(self.species, atomic_energies)
         # the fused coupling of the vertex networks (see set_use_fast); "auto" takes it where measured faster
@@ -979,7 +1007,7 @@ class Cormorant(ExactFloat64Constants, InteratomicPotential):
         if blocks is None:
             blocks = fast_modules(self)
             self.__dict__["_fast_blocks"] = blocks
-        like = self.atom_ref.weight
+        like = self._network_like
         policy = AUTO_POLICY_TRAINING if self.training else AUTO_POLICY
         select(blocks, self.use_fast, policy, like.device, like.dtype, num_edges)
 
@@ -1029,7 +1057,7 @@ class Cormorant(ExactFloat64Constants, InteratomicPotential):
                 raise ValueError("an atomic number is not in the species list of this Cormorant model")
         else:
             idx = idx.clamp(min=0)
-        dtype = self.atom_ref.weight.dtype
+        dtype = self._network_like.dtype
         onehot = torch.nn.functional.one_hot(idx, len(self.species)).to(dtype)
         z = atomic_numbers.to(dtype) / self.charge_scale
         powers = torch.stack([z ** k for k in range(self.charge_power + 1)], -1)
@@ -1089,7 +1117,7 @@ class Cormorant(ExactFloat64Constants, InteratomicPotential):
     def _node_energy(self, x: Tensor, atomic_numbers: Tensor, n_atoms: Tensor) -> Tensor:
         """Per-atom energies of the linear readout, the bias shared out over the atoms of each structure."""
         e = self.readout.node_energy(x, n_atoms)
-        return self.energy_scale * e + self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1)
+        return add_energies(self.energy_scale * e, self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1))
 
     @torch.jit.export
     def node_features_energy(self, atomic_numbers: Tensor, edge_index: Tensor,

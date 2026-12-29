@@ -1,7 +1,6 @@
 """Building blocks shared by the Equiformer models (Equiformer and EquiformerV2).
 
 * :class:`GraphDropPath`, stochastic depth per structure;
-* :class:`RadialMLP`, the radial function (linear layers with layer norm and SiLU);
 * :class:`SmoothLeakyReLU`, the activation of the attention logits.
 """
 # NOTE: no `from __future__ import annotations` here -- PEP 563 stringifies
@@ -33,35 +32,6 @@ class GraphDropPath(nn.Module):
         mask = torch.floor(keep + torch.rand(num_graphs, dtype=x.dtype, device=x.device)) / keep
         shape: List[int] = [x.shape[0]] + [1] * (x.dim() - 1)
         return x * mask[batch].reshape(shape)
-
-
-class RadialMLP(nn.Module):
-    """The radial function: linear layers, each but the last followed by layer norm and SiLU.
-
-    Parameters
-    ----------
-    channels : list of int
-        Widths ``[n_in, hidden..., n_out]``.
-
-    Attributes
-    ----------
-    net : torch.nn.Sequential
-        ``Linear, LayerNorm, SiLU, ..., Linear``.
-    """
-
-    def __init__(self, channels: List[int]):
-        super().__init__()
-        layers: List[nn.Module] = []
-        for k in range(1, len(channels)):
-            layers.append(nn.Linear(channels[k - 1], channels[k]))
-            if k < len(channels) - 1:
-                layers.append(nn.LayerNorm(channels[k]))
-                layers.append(nn.SiLU())
-        self.net = nn.Sequential(*layers)
-
-    def forward(self, x: Tensor) -> Tensor:
-        """Map ``(E, n_in)`` edge scalars to ``(E, n_out)``."""
-        return self.net(x)
 
 
 class SmoothLeakyReLU(nn.Module):

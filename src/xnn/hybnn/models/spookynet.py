@@ -118,8 +118,8 @@ from xnn.common.models.d4 import DFTD4, _erf_count, _load_reference
 from xnn.common.models.dispersion import BOHR, HARTREE, gaussian_reference_weights
 from xnn.common.models.electrostatics import COULOMB_CONSTANT, all_pairs, coulomb_ewald, ewald_parameters
 from xnn.common.models.fast import FastPathModule
+from xnn.common.models.ops import add_energies, gather_rows, glorot_orthogonal_, scatter_sum, softplus_inverse
 from xnn.common.models.ops import exact_softplus as _exact_softplus
-from xnn.common.models.ops import gather_rows, glorot_orthogonal_, scatter_sum, softplus_inverse
 from xnn.common.models.registry import register_model
 from xnn.hybnn.featurizers import ExponentialBernsteinRBF
 
@@ -1185,9 +1185,8 @@ class SpookyNet(InteratomicPotential):
         self.compiled_interactions = _CompiledInteractions()
         self.output = nn.Linear(n_features, 2, bias=False)
         glorot_orthogonal_(self.output.weight)
-        self.atom_ref = nn.Embedding(MAX_Z, 1)
+        self.atom_ref = self._reference_embedding(MAX_Z)
         self.charge_ref = nn.Embedding(MAX_Z, 1)
-        nn.init.zeros_(self.atom_ref.weight)
         nn.init.zeros_(self.charge_ref.weight)
         self.repulsion = _ZBLRepulsion() if zbl_repulsion else None
         self.electrostatics = (_Electrostatics(self.local_cutoff, self.lr_cutoff)
@@ -1359,13 +1358,13 @@ class SpookyNet(InteratomicPotential):
                 f = f + y
 
         out = self.output(f)
-        e_nn = out[:, 0] + self.atom_ref(z).squeeze(-1)
+        e_nn = add_energies(out[:, 0], self.atom_ref(z).squeeze(-1))
         q = out[:, 1] + self.charge_ref(z).squeeze(-1)
         # atoms per structure by a scatter (a CUDA bincount reads its maximum back to the host)
-        counts = scatter_sum(torch.ones_like(e_nn), batch, num_graphs)
+        counts = scatter_sum(torch.ones_like(q), batch, num_graphs)
         q = q + gather_rows((total_charge - scatter_sum(q, batch, num_graphs)) / counts, batch)
 
-        zero = torch.zeros_like(e_nn)
+        zero = torch.zeros_like(q)
         e_rep, e_ele, e_vdw = zero, zero, zero
         repulsion = self.repulsion
         if repulsion is not None:
@@ -1392,7 +1391,7 @@ class SpookyNet(InteratomicPotential):
                     e_ele = electrostatics(q, lr_src, lr_dst, lr_r)
             if dispersion is not None:
                 e_vdw = dispersion(z, q, lr_src, lr_dst, lr_r)
-        return {"node_features": f, "node_energy": e_nn + e_rep + e_ele + e_vdw,
+        return {"node_features": f, "node_energy": add_energies(e_nn, e_rep + e_ele + e_vdw),
                 "charges": q, "node_repulsion": e_rep, "node_electrostatics": e_ele,
                 "node_dispersion": e_vdw}
 

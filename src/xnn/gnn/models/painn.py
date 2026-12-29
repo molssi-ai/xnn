@@ -103,7 +103,7 @@ from xnn.common.models.base import InteratomicPotential
 from xnn.common.models.blocks import GatedEquivariantBlock
 from xnn.common.models.constants import ExactFloat64Constants
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import ATOMIC_MASSES, center_of_mass, gather_rows, init_linears_, scatter_sum
+from xnn.common.models.ops import ATOMIC_MASSES, add_energies, center_of_mass, gather_rows, init_linears_, scatter_sum
 from xnn.common.models.registry import register_model
 
 #: Edge count from which a PaiNN in evaluation mode recomputes the filters of each block in the
@@ -520,9 +520,8 @@ class PaiNN(ExactFloat64Constants, InteratomicPotential):
         self._register_load_state_dict_pre_hook(_stack_block_filters, with_module=True)
         self.readout = _mlp(n_features, 2)
         self.register_buffer("energy_scale", torch.tensor(float(energy_scale)))
-        self.register_buffer("energy_shift", torch.tensor(float(energy_shift)))
-        self.atom_ref = nn.Embedding(_MAX_Z, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self._register_reference("energy_shift", float(energy_shift))
+        self.atom_ref = self._reference_embedding(_MAX_Z)
         self.dipole_head: Optional[nn.Module] = None
         if dipole:
             self.dipole_head = (_TensorHead(n_features, n_output_blocks) if atomic_dipoles
@@ -709,8 +708,8 @@ class PaiNN(ExactFloat64Constants, InteratomicPotential):
 
     def _energy(self, s: Tensor, atomic_numbers: Tensor) -> Tensor:
         """Per-atom energies from the scalar features."""
-        return (self.energy_scale * self.readout(s).squeeze(-1)
-                + self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1))
+        return add_energies(self.energy_scale * self.readout(s).squeeze(-1),
+                            self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1))
 
     @torch.jit.export
     def node_energy(self, atomic_numbers: Tensor, edge_index: Tensor,

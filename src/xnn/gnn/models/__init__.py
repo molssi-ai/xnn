@@ -1,5 +1,5 @@
 """Graph-network models: SchNet, DimeNet, DimeNet++, GemNet, PaiNN, NewtonNet, Cormorant, TensorNet, QET, MEGNet and
-CGCNN (plain PyTorch) and the E(3)-equivariant NequIP / MACE / Allegro / CACE / AIMNet2 (e3nn)."""
+CGCNN (plain PyTorch) and the E(3)-equivariant NequIP / MACE / Allegro / CACE / AIMNet2 / UMA (e3nn)."""
 import warnings
 
 from xnn.common.models.recompute import set_recompute_radial
@@ -41,13 +41,14 @@ try:
     from .mace import MACE, set_message_blocks
     from .mace_foundation import FOUNDATION_MODELS, from_mace_torch
     from .nequip import NequIP
+    from .uma import UMA
     __all__ += ["EquivariantGNN", "GNNPotential", "NequIP", "MACE", "Allegro",
-                "CACE", "AIMNet2", "FOUNDATION_MODELS", "AIMNET2_FOUNDATION_MODELS",
+                "CACE", "AIMNet2", "UMA", "FOUNDATION_MODELS", "AIMNET2_FOUNDATION_MODELS",
                 "from_mace_torch", "from_aimnet_artifact", "exact_float64_constants",
                 "RadialNet", "set_message_blocks"]
     HAS_EQUIVARIANT = True
 except Exception as _error:  # noqa: BLE001 - optional dependency, degrade quietly
     warnings.warn(
-        f"xnn: the equivariant GNN models (NequIP/MACE/Allegro/CACE/AIMNet2) are "
+        f"xnn: the equivariant GNN models (NequIP/MACE/Allegro/CACE/AIMNet2/UMA) are "
         f"unavailable: {type(_error).__name__}: {_error}", stacklevel=2)
     HAS_EQUIVARIANT = False

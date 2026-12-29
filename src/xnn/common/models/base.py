@@ -20,8 +20,112 @@ from torch import nn
 from ..data import AtomicGraph
 from .ops import structure_sum
 
+#: The names under which a model keeps its reference energies: per-element tables and the mean energy per atom.
+REFERENCE_TABLES = ("atom_ref.weight", "_self_energies_by_z", "Eshift", "energy_shift")
 
-class InteratomicPotential(nn.Module):
+
+def is_reference_table(name: str) -> bool:
+    """Whether a parameter, buffer or state-dict entry holds reference energies, whose dtype is not the network's."""
+    return any(name == table or name.endswith("." + table) for table in REFERENCE_TABLES)
+
+
+class ReferenceTables:
+    """Mixin of a module whose reference energies stay in float64 whatever the dtype of its network.
+
+    A reference energy can reach 1e5 eV, where float32 rounds by several meV per
+    atom, and adding it in float32 rounds the network's energy as much. A module
+    registers its tables with :meth:`_reference_embedding` and
+    :meth:`_register_reference`; they keep their float64 values through every
+    cast. In a float32 model with ``pure_float32`` they are float32, and the
+    exact values are kept aside until the option is turned off or the model is
+    cast to float64.
+    """
+
+    pure_float32 = False
+
+    def _track_network_dtype(self) -> None:
+        """Register the empty scalar that follows the casts of the module and so tells its network's dtype."""
+        if "_network_like" not in self._buffers:
+            self.register_buffer("_network_like", torch.zeros(()), persistent=False)
+
+    def _reference_embedding(self, n_elements: int) -> nn.Embedding:
+        """A table of ``n_elements`` reference energies in float64, all zero."""
+        self._track_network_dtype()
+        table = nn.Embedding(n_elements, 1)
+        nn.init.zeros_(table.weight)
+        return table.double()
+
+    def _register_reference(self, name: str, value) -> None:
+        """Register the reference energies ``value`` as a float64 buffer."""
+        self._track_network_dtype()
+        self.register_buffer(name, torch.as_tensor(value, dtype=torch.float64).detach().clone())
+
+    def _references(self) -> dict:
+        """The registered reference tensors by name (none for a module that did not register any)."""
+        found = {}
+        if "_network_like" in self._buffers:
+            for name in REFERENCE_TABLES:
+                owner, key = self, name
+                if "." in name:
+                    child, key = name.split(".")
+                    owner = self._modules.get(child)
+                    if owner is None:
+                        continue
+                tensor = owner._parameters.get(key)
+                tensor = owner._buffers.get(key) if tensor is None else tensor
+                if tensor is not None:
+                    found[name] = tensor
+        return found
+
+    def _reference_dtype(self) -> torch.dtype:
+        """Float64, or float32 in a float32 module with ``pure_float32``."""
+        pure = self.pure_float32 and self._network_like.dtype == torch.float32
+        return torch.float32 if pure else torch.float64
+
+    def _place_references(self, values: Optional[dict] = None) -> None:
+        """Store the reference energies (``values``, by default the present ones) in their dtype."""
+        tensors = self._references()
+        if not tensors:
+            return
+        dtype = self._reference_dtype()
+        kept = self.__dict__.setdefault("_exact_references", {})
+        for name, tensor in tensors.items():
+            value = tensor.data if values is None else values[name]
+            if tensor.dtype == dtype and value.dtype == dtype:
+                continue
+            exact = kept.pop(name, None)
+            if value.dtype == torch.float64:
+                exact = value
+            elif exact is None:
+                exact = value.to(torch.float64)
+            else:
+                # an entry changed since it was rounded (trained or set) replaces its exact value
+                exact = exact.to(value.device)
+                exact = torch.where(exact.to(value.dtype) == value, exact, value.to(torch.float64))
+            if dtype != torch.float64:
+                kept[name] = exact
+            grad, tensor.grad = tensor.grad, None
+            tensor.data = exact.to(device=tensor.device, dtype=dtype)
+            if grad is not None:
+                tensor.grad = grad.to(dtype)
+
+    def _apply(self, fn, recurse=True):
+        # the values before a cast: the cast itself would round them
+        values = {name: tensor.data for name, tensor in self._references().items()}
+        out = super()._apply(fn, recurse)
+        self._place_references(values)
+        return out
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        # float64 values loaded into float32 tables are kept aside
+        for name, tensor in self._references().items():
+            loaded = state_dict.get(prefix + name)
+            if loaded is not None and loaded.dtype == torch.float64 and tensor.dtype != torch.float64:
+                self.__dict__.setdefault("_exact_references", {})[name] = loaded.detach().clone()
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
+
+class InteratomicPotential(ReferenceTables, nn.Module):
     """Abstract base class every interatomic-potential model must subclass.
 
     A model is an :class:`torch.nn.Module` that maps an :class:`AtomicGraph`
@@ -216,6 +320,8 @@ def set_pure_float32(model: nn.Module, value: bool = True) -> nn.Module:
     for m in model.modules():
         if hasattr(m, "pure_float32"):
             m.pure_float32 = bool(value)
+            if isinstance(m, ReferenceTables):
+                m._place_references()
     return model
 
 

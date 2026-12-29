@@ -75,7 +75,14 @@ from xnn.common.featurizers import CosineCutoff, make_radial_basis
 from xnn.common.models.base import InteratomicPotential
 from xnn.common.models.constants import ExactFloat64Constants
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import ShiftedSoftplus, init_linears_, make_activation, scatter_sum, shifted_softplus
+from xnn.common.models.ops import (
+    ShiftedSoftplus,
+    add_energies,
+    init_linears_,
+    make_activation,
+    scatter_sum,
+    shifted_softplus,
+)
 from xnn.common.models.registry import register_model
 
 _MAX_Z = 100
@@ -369,12 +376,10 @@ class SchNet(ExactFloat64Constants, InteratomicPotential):
         # fixed from training-set statistics (buffers, not parameters)
         self.register_buffer("energy_scale",
                              torch.tensor(float(energy_scale)))
-        self.register_buffer("energy_shift",
-                             torch.tensor(float(energy_shift)))
+        self._register_reference("energy_shift", float(energy_shift))
         # per-element energy reference (learnable shift), key for
         # transferability across compositions
-        self.atom_ref = nn.Embedding(_MAX_Z, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self.atom_ref = self._reference_embedding(_MAX_Z)
         if atomic_energies is not None:
             if species is None:
                 raise ValueError(
@@ -497,9 +502,8 @@ class SchNet(ExactFloat64Constants, InteratomicPotential):
             envelope = self.cutoff_fn(r)
         for block in self.interactions:
             x = x + block(x, edge_index, rbf, envelope)    # x^{l+1} = x^l + v^l
-        node_energy = (self.energy_scale * self.readout(x).squeeze(-1)
-                       + self.energy_shift
-                       + self.atom_ref(atomic_numbers).squeeze(-1))
+        node_energy = add_energies(self.energy_scale * self.readout(x).squeeze(-1),
+                                   self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1))
         return x, node_energy
 
     @torch.jit.export

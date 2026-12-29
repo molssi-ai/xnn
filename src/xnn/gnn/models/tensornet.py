@@ -61,7 +61,7 @@ from xnn.common.models.base import InteratomicPotential
 from xnn.common.models.blocks import GatedMLP
 from xnn.common.models.constants import ExactFloat64Constants
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import gather_rows, make_activation, refresh_ghosts, scatter_sum
+from xnn.common.models.ops import add_energies, gather_rows, make_activation, refresh_ghosts, scatter_sum
 from xnn.common.models.registry import register_model
 
 _GROUPS = ("O(3)", "SO(3)")
@@ -524,9 +524,8 @@ class TensorNet(ExactFloat64Constants, InteratomicPotential):
                 nn.init.xavier_uniform_(module.weight)
                 nn.init.zeros_(module.bias)
         self.register_buffer("energy_scale", torch.tensor(float(energy_scale)))
-        self.register_buffer("energy_shift", torch.tensor(float(energy_shift)))
-        self.atom_ref = nn.Embedding(n_elements, 1)
-        nn.init.zeros_(self.atom_ref.weight)
+        self._register_reference("energy_shift", float(energy_shift))
+        self.atom_ref = self._reference_embedding(n_elements)
         if atomic_energies is not None:
             if species is None:
                 raise ValueError("species is required to map atomic_energies")
@@ -674,8 +673,8 @@ class TensorNet(ExactFloat64Constants, InteratomicPotential):
 
     def _energy(self, x: Tensor, atomic_numbers: Tensor) -> Tensor:
         """Per-atom energies from the invariant features."""
-        return (self.energy_scale * self.readout(x).squeeze(-1) + self.energy_shift
-                + self.atom_ref(atomic_numbers).squeeze(-1))
+        return add_energies(self.energy_scale * self.readout(x).squeeze(-1),
+                            self.energy_shift + self.atom_ref(atomic_numbers).squeeze(-1))
 
     @torch.jit.export
     def node_features_energy(self, atomic_numbers: Tensor, edge_index: Tensor,

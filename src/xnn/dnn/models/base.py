@@ -22,7 +22,7 @@ from xnn.common.data import AtomicGraph
 from xnn.common.featurizers import Featurizer
 from xnn.common.models.base import InteratomicPotential
 from xnn.common.models.fast import FastPathModule
-from xnn.common.models.ops import gather_rows, make_activation
+from xnn.common.models.ops import add_energies, gather_rows, make_activation
 
 
 class _ElementNetworks(FastPathModule, nn.Module):
@@ -397,7 +397,7 @@ class DescriptorPotential(InteratomicPotential):
         # Per-species self energies, indexed directly by atomic number Z so the
         # forward pass can gather them without a Python dict lookup.
         max_z = max(self.species)
-        sae = torch.zeros(max_z + 1)
+        sae = torch.zeros(max_z + 1, dtype=torch.float64)
         if atomic_energies is not None:
             ae = torch.as_tensor(atomic_energies, dtype=sae.dtype)
             if ae.numel() != len(self.species):
@@ -406,7 +406,7 @@ class DescriptorPotential(InteratomicPotential):
                     f"{len(self.species)} species")
             for z, e in zip(self.species, ae.tolist()):
                 sae[z] = e
-        self.register_buffer("_self_energies_by_z", sae)
+        self._register_reference("_self_energies_by_z", sae)
         # the fused featurizer kernels where it has them (see set_use_fast)
         self.use_fast = "auto"
 
@@ -466,7 +466,7 @@ class DescriptorPotential(InteratomicPotential):
         ``(2, E)`` and edge vectors ``(E, 3)``. The featurizer must offer ``compute``."""
         desc = self.featurizer.compute(atomic_numbers, edge_index, edge_vec, atomic_numbers.shape[0])
         node_energy = self.element_nets(desc, atomic_numbers)
-        return desc, node_energy + self._self_energies_by_z[atomic_numbers]
+        return desc, add_energies(node_energy, self._self_energies_by_z[atomic_numbers])
 
     @torch.jit.export
     def node_energy(self, atomic_numbers: Tensor, edge_index: Tensor, edge_vec: Tensor) -> Tensor:
@@ -492,7 +492,7 @@ class DescriptorPotential(InteratomicPotential):
         self._select_fast(int(data.edge_index.shape[1]))
         desc = self.featurizer(data)
         node_energy = self.element_nets(desc, data.atomic_numbers)
-        node_energy = node_energy + self._self_energies_by_z[data.atomic_numbers]
+        node_energy = add_energies(node_energy, self._self_energies_by_z[data.atomic_numbers])
         energy = self.aggregate_energy(node_energy, data)
         return {"node_energy": node_energy, "energy": energy,
                 "node_features": desc}

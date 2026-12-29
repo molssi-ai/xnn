@@ -186,7 +186,9 @@ def _reference_table(model: nn.Module) -> tuple[Tensor, str]:
     model = _bare(model)
     atom_ref = getattr(model, "atom_ref", None)
     if isinstance(atom_ref, nn.Embedding):
-        return atom_ref.weight, "embedding"           # (200, 1), row Z
+        # row Z; a model with one table per task gives the rows of its active task
+        rows = getattr(model, "reference_rows", None)
+        return (atom_ref.weight if rows is None else rows()), "embedding"
     by_z = getattr(model, "_self_energies_by_z", None)
     if torch.is_tensor(by_z):
         return by_z, "vector"                          # (max_z + 1,), entry Z

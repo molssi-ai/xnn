@@ -50,6 +50,7 @@ from e3nn import o3
 from torch import Tensor, nn
 
 from xnn.common.data import AtomicGraph
+from xnn.common.models.ops import add_energies
 from xnn.common.models.registry import register_model
 
 from ..fast import ConvTensorProduct
@@ -725,8 +726,8 @@ class NequIP(EquivariantGNN):
             x = layer(x, node_attrs, edge_index, edge_sh, edge_radial)
         features = self.conv_to_output_hidden(x)
         eps = self.output_hidden_to_scalar(features).squeeze(-1)
-        return features, (self.atom_scale[atomic_numbers] * eps
-                          + self.atom_ref(atomic_numbers).squeeze(-1))
+        return features, add_energies(self.atom_scale[atomic_numbers] * eps,
+                                      self.atom_ref(atomic_numbers).squeeze(-1))
 
     @torch.jit.export
     def node_energy(self, atomic_numbers: Tensor, edge_index: Tensor,
