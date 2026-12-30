@@ -1531,7 +1531,12 @@ the license that applies to them.
   as MOPAC does. The energy of such a sum depends on the size and shape of the cell.
 - MOPAC's energy of a cell changes when the crystal is rotated, because it counts some terms of an atom with
   its own images twice. xnn counts them once, so its energy does not depend on the orientation. Small cells
-  differ from MOPAC by up to about 0.1 kcal/mol, and cells of 12 Angstrom or more by less than 1e-3 kcal/mol.
+  differ from MOPAC by up to about 0.1 kcal/mol for this reason, and cells of 12 Angstrom or more by less than
+  1e-3 kcal/mol.
+- The dispersion, hydrogen-bond and H-H corrections of PM7 and PM6-ORG count every periodic image within their
+  range. Their energy per molecule is therefore the same in a cell and in its supercells. MOPAC 23.2.5 leaves out
+  some of these images, so its energies of PM7 cells shorter than about 14 Angstrom differ. PM6-ORG energies also
+  differ in larger cells, because its D3 dispersion reaches further.
 - ``lattice_sum="ewald"`` sums the electrostatics to infinity, so they no longer depend on the cell's
   shape. Use it when you fit to crystals. It needs three periodic axes.
 - A cell must be neutral. Forces and the stress come from the energy, so a trainer can fit to both.

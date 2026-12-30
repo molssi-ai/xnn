@@ -277,8 +277,8 @@ def test_cell_corrections_take_the_dtype_of_the_positions(kind, dtype):
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64], ids=["float32", "float64"])
 def test_cell_selections_take_the_dtype_of_the_positions(dtype):
     """The image searches of a cell's corrections and the host searches of the atoms that a term reads compute in
-    the dtype of the positions. In float32 the nearest image of every pair is that of float64, and so is every
-    pair and image clear of the edge of its range by more than the round-off of a distance."""
+    the dtype of the positions. In float32 the searches find every pair and image of float64 that is
+    clear of the edge of its range by more than the round-off of a distance."""
     pos, z = CRYSTAL
     pbc = torch.tensor([True, True, True])
     x64, cell64 = torch.as_tensor(pos, dtype=torch.float64), torch.as_tensor(CRYSTAL_CELL, dtype=torch.float64)
@@ -294,11 +294,10 @@ def test_cell_selections_take_the_dtype_of_the_positions(dtype):
                   corrections._hbond_groups(3, zs, xs, own, False, tables),
                   corrections._bonded_groups(zs, xs, own, tables, True)]
         close = corrections._np_close(xs.numpy(), own.numpy(), np.arange(len(zs)), 2.5)
-        return (cluster, corrections.lattice_pairs(x, cell, pbc, 6.5), corrections.nearest_pairs(x, cell, pbc),
-                groups, corrections._amide_atoms(zs, xs), close)
+        return (cluster, corrections.lattice_pairs(x, cell, pbc, 6.5), groups, corrections._amide_atoms(zs, xs), close)
 
     check, trace = _other_precision(dtype)
-    (cluster, pairs, nearest, groups, amide, close), found = trace(check, searches, roots=("/xnn/sqmnn/",))
+    (cluster, pairs, groups, amide, close), found = trace(check, searches, roots=("/xnn/sqmnn/",))
     assert not found
     assert cluster[2].dtype == dtype and close[2].dtype == (np.float32 if dtype == torch.float32 else np.float64)
     assert all(len(g) > 0 for g in groups) and len(amide) > 0 and len(close[0]) > 0
@@ -309,8 +308,6 @@ def test_cell_selections_take_the_dtype_of_the_positions(dtype):
     def rows(*columns):
         return set(zip(*[c.tolist() if c.dim() == 1 else map(tuple, c.tolist()) for c in columns]))
 
-    for mine, theirs in zip(nearest, corrections.nearest_pairs(x64, cell64, pbc)):
-        assert torch.equal(mine, theirs)
     margin = 1e-4
     assert rows(*corrections.lattice_pairs(x64, cell64, pbc, 6.5 - margin)) <= rows(*pairs) \
         <= rows(*corrections.lattice_pairs(x64, cell64, pbc, 6.5 + margin))

@@ -23,9 +23,8 @@ constants follow the reference program MOPAC.
 
 On a periodic cell every correction term of the crystal counts once, with bonds
 and partners read through the lattice (:func:`~.corrections.periodic_corrections`).
-The D3 term of PM6-ORG takes each pair of different atoms of a cell once, at
-its nearest image, and no atom with its own images, or with
-``lattice_sum="ewald"`` every image within the range of its own cutoffs.
+The D3 term of PM6-ORG counts every image within the range of its own cutoffs,
+the images of the atom itself included.
 """
 from __future__ import annotations
 
@@ -38,7 +37,7 @@ from xnn.common.data import AtomicGraph
 from xnn.common.models import register_model
 
 from .core import periodic_structures, pm3_core_core, pm6_core_core
-from .corrections import batch_corrections, correction_tables, lattice_pairs, nearest_pairs, periodic_corrections
+from .corrections import batch_corrections, correction_tables, lattice_pairs, periodic_corrections
 from .nddo import NDDO
 
 
@@ -116,8 +115,7 @@ def _cell_corrections(model, data: AtomicGraph, pos: Tensor, periodic: Tensor) -
             continue
         e = periodic_corrections(model.correction_kind, [z_all[i] for i in idx.tolist()], pos[idx].to(host),
                                  data.cell[b].to(host, pos.dtype), data.pbc[b].cpu(), tables, model.peptide_barrier,
-                                 *constants[:3], *flags, constants[3] if model.hh_short else None,
-                                 adjacent_cells=model.lattice_sum != "ewald")
+                                 *constants[:3], *flags, constants[3] if model.hh_short else None)
         out = out.index_add(0, idx, e.to(pos.device))
     return out
 
@@ -128,22 +126,17 @@ def _d3_reach(d3) -> float:
     return max(d3.cutoff_pair, d3.cutoff_triple, min(d3.cutoff_cn, 40.0 * d3.bohr))
 
 
-def _d3_edges(data: AtomicGraph, pos: Tensor, src: Tensor, dst: Tensor, periodic: Tensor, ewald: bool,
+def _d3_edges(data: AtomicGraph, pos: Tensor, src: Tensor, dst: Tensor, periodic: Tensor,
               reach: float) -> Tuple[Tensor, Tensor]:
-    """The D3 edges and vectors of a batch with periodic cells: the pairs ``src``, ``dst`` of every molecule and in
-    every cell either (``ewald`` false) the edges of :func:`~.corrections.nearest_pairs`, each pair of different
-    atoms once at its nearest image and none of an atom with its own images, or (``ewald``) each pair of an atom
-    with an atom or image closer than ``reach``, its own images included."""
+    """The D3 edges and vectors of a batch with periodic cells: the pairs ``src``, ``dst`` of every molecule and of
+    every cell each pair of an atom with an atom or image closer than ``reach``, its own images included."""
     keep = ~periodic[data.batch[src]]
     srcs, dsts = [src[keep]], [dst[keep]]
     vecs = [pos[dsts[0]] - pos[srcs[0]]]
     for b in periodic.nonzero().flatten().tolist():
         idx = (data.batch == b).nonzero().squeeze(-1)
         cell = data.cell[b].to(pos.dtype)
-        if ewald:
-            i, j, move = lattice_pairs(pos[idx], cell, data.pbc[b], reach)
-        else:
-            i, j, move = nearest_pairs(pos[idx], cell, data.pbc[b])
+        i, j, move = lattice_pairs(pos[idx], cell, data.pbc[b], reach)
         srcs.append(idx[i])
         dsts.append(idx[j])
         vecs.append(pos[idx[j]] - pos[idx[i]] + move.to(pos.device, pos.dtype) @ cell)
@@ -244,8 +237,7 @@ class PM6ORG(_PM6Family):
             edge_index = torch.stack([src, dst])
             vec = pos[dst] - pos[src]
         else:
-            edge_index, vec = _d3_edges(data, pos, src, dst, periodic, self.lattice_sum == "ewald",
-                                        _d3_reach(self.d3))
+            edge_index, vec = _d3_edges(data, pos, src, dst, periodic, _d3_reach(self.d3))
         b = data.num_graphs
         zero_cell = torch.zeros((b, 3, 3), dtype=pos.dtype, device=pos.device)
         no_pbc = torch.zeros((b, 3), dtype=torch.bool, device=pos.device)

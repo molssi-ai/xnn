@@ -315,6 +315,7 @@ def test_pair_blocks_match_the_plain_pass_in_training_mode(trainable, monkeypatc
         out = ForceStressOutput(model, compute_stress=True)(g)
         res[blocks] = [out[k].detach() for k in ("energy", "forces", "stress")]
         g = _graph(pos, z, model.cutoff, cell=np.eye(3) * 7.0)
+        g.pos.requires_grad_(True)
         out = ForceStressOutput(model).train()(g)
         out["forces"].square().sum().backward()
         res[blocks].append(g.pos.grad)
@@ -354,6 +355,7 @@ def test_blocks_from_the_geometry_match_the_edge_vectors(system, monkeypatch):
         out = ForceStressOutput(model, compute_stress=system == "cells")(g)
         res[blocks] = [out[k].detach() for k in ("energy", "forces") + (("stress",) if system == "cells" else ())]
         g = batch(model.cutoff)
+        g.pos.requires_grad_(True)
         out = ForceStressOutput(model).train()(g)
         out["forces"].square().sum().backward()
         res[blocks].append(g.pos.grad)

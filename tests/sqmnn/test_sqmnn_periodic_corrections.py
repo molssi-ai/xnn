@@ -3,18 +3,17 @@
 A molecule in a cell larger than the terms' reach keeps its molecular corrections; a supercell along an axis longer
 than that reach doubles the energy of its cell; translating the crystal or wrapping atoms into other cells leaves
 every atom's value unchanged; the atoms of a one-dimensional cell carry the values of the central copy of an
-explicit chain; no term joins an atom to its own images, so a cell of one water has no hydrogen bonds;
-the hydrogen-bond searches take each acceptor at its image nearest to the donor; the H-H repulsion counts each pair
-once at its nearest image; an acetylenic bond across the cell face counts once; forces and stress equal finite
-differences; the dispersion is linear in its scale; float32 follows float64; the models evaluate a batch of
-molecules and cells as each structure alone; the image pairs of a skewed cell are those of a wide enumeration; the
-hydrogen-bond terms evaluated by groups of hydrogens equal those of the whole image cluster; the PM7 dispersion of a
-cell follows its switch and MOPAC's stored shifts, in the neighboring cells unless asked otherwise;
-and the D3 edges of PM6-ORG take each pair once at its nearest image (or every image with Ewald sums), its
-coordination numbers following bonds across the cell faces. The searches of a cell's terms keep to the atoms that
-they read: pairs found through boxes are those of a dense search, a search kept to some hydrogens finds their
-bonds of the full search, the atoms read grow by three bonds, and the hydrogen-bond, bonded and amide terms on
-those atoms equal the terms of the whole image cluster.
+explicit chain; the hydrogen bonds count every image of an acceptor, the donor's own images included, so their
+energy per cell is that of any supercell; the dispersion and the H-H repulsion count every image in range, so all
+corrections of a cell are those of its supercells; an acetylenic bond across the cell face counts once; forces and
+stress equal finite differences; the dispersion is linear in its scale; float32 follows float64; the models
+evaluate a batch of molecules and cells as each structure alone; the image pairs of a skewed cell are those of a
+wide enumeration; the hydrogen-bond terms evaluated by groups of hydrogens equal those of the whole image cluster;
+the PM7 dispersion of a cell follows its switch and MOPAC's stored shifts; and the D3 edges of PM6-ORG take every
+image, its coordination numbers following bonds across the cell faces. The searches of a cell's terms keep to the
+atoms that they read: pairs found through boxes are those of a dense search, a search kept to some hydrogens finds
+their bonds of the full search, the atoms read grow by three bonds, and the hydrogen-bond, bonded and amide terms
+on those atoms equal the terms of the whole image cluster.
 """
 import numpy as np
 import pytest
@@ -127,9 +126,7 @@ def test_translation_and_wrapping_leave_every_atom_unchanged(kind):
 
 @pytest.mark.parametrize("kind", [2, 3])
 def test_chain_cell_carries_the_values_of_an_explicit_chain(kind):
-    """A chain cell of five waters, whose partners within the hydrogen-bond reach are their nearest images, carries
-    the values of the central cell of an explicit chain (dispersion off; the H-H repulsion, nearest image only,
-    apart)."""
+    """A chain cell of five waters carries the values of the central cell of an explicit chain (dispersion off)."""
     a = 2.95
     z, pos = _join(*[(WATER, (k * a, 0.0, 0.0)) for k in range(5)])
     cell, pbc = np.diag([5 * a, 0.0, 0.0]), (True, False, False)
@@ -137,103 +134,113 @@ def test_chain_cell_carries_the_values_of_an_explicit_chain(kind):
     per = _cell_terms(kind, z, pos, cell, pbc=pbc, dispersion=off)
     chain = torch.tensor(np.concatenate([pos + k * cell[0] for k in range(5)]))
     mol = cr.structure_corrections(kind, z * 5, chain, _tables(), BARRIER, dispersion=off)[30:45]
-    if kind == 3:
-        per = per - cr._lattice_hh(z, torch.tensor(pos), torch.tensor(cell), torch.tensor(pbc))
-        mol = mol - cr.hh_repulsion(z * 5, chain, _tables())[30:45]
     assert float(per.abs().sum()) > 1e-3
     torch.testing.assert_close(per, mol, rtol=1e-10, atol=1e-12)
 
 
-def test_layer_of_one_water_per_cell_has_no_hydrogen_bonds_and_its_supercell_binds():
-    """A water layer with one molecule per cell has no hydrogen bonds (each would join the water to its own
-    image); its 1x2 supercell, where half of those images become other atoms, binds."""
-    z, pos = WATER[0], np.asarray(WATER[1])
-    cell = np.array([[2.95, 0.0, 0.0], [0.4, 3.3, 0.0], [0.0, 0.0, 0.0]])
-    pbc = (True, True, False)
-    off = torch.tensor([0.0, cr.DISPERSION[1], cr.DISPERSION[2]])
-    no_dispersion = _cell_terms(2, z, pos, cell, pbc=pbc, dispersion=off)
-    free = cr.structure_corrections(2, z, torch.tensor(pos), _tables(), BARRIER, dispersion=off)
-    torch.testing.assert_close(no_dispersion, free, rtol=1e-12, atol=1e-12)
-    one = _cell_terms(2, z, pos, cell, pbc=pbc)
-    two = _cell_terms(2, z + z, np.concatenate([pos, pos + cell[1]]), cell * np.array([[1.0], [2.0], [1.0]]),
-                      pbc=pbc)
-    assert float(two.sum()) < 2.0 * float(one.sum()) - 1e-3
+def _hbonds(kind, z, pos, cell, pbc=(True, True, True), dtype=torch.float64, **options):
+    """The hydrogen-bond energy of a cell alone: PM7's (``kind`` 2) or H4 (``kind`` 3)."""
+    p, c = torch.as_tensor(np.asarray(pos), dtype=dtype), torch.as_tensor(np.asarray(cell), dtype=dtype)
+    atom, move, _ = cr._image_cluster(p, c, torch.tensor(pbc), cr._cluster_radii(kind, z)[1])
+    xs = p[atom] + move.to(p.dtype) @ c
+    own = (move == 0).all(-1).nonzero().squeeze(-1)
+    return cr._cluster_hbonds(kind, [z[k] for k in atom.tolist()], xs, own, _tables(dtype), None,
+                              options.get("smooth_hbond", False), options.get("smooth_torsion", False)).sum()
+
+
+def _repeat(z, pos, cell, counts):
+    """The supercell of ``counts`` copies of a cell along its lattice vectors."""
+    moves = [np.asarray(n) @ cell for n in np.ndindex(*counts)]
+    return list(z) * len(moves), np.concatenate([pos + m for m in moves]), cell * np.asarray(counts)[:, None]
+
+
+def _ice():
+    """Ice VIII, eight waters in a tetragonal cell: two hydrogen-bonded networks through each other."""
+    y, up, down = 0.1657, 0.0864, -0.0864
+    molecules = [((0.0, 0.25, 0.1071), (0.0, y, up)), ((0.0, 0.75, 0.3571), (y, 0.0, up)),
+                 ((0.5, 0.25, 0.3929), (0.0, y, down)), ((0.5, 0.75, 0.1429), (y, 0.0, down))]
+    z, fractions = [], []
+    for center in (0.0, 0.5):                                # the body-centered copies
+        for oxygen, (dx, dy, dz) in molecules:
+            o = np.asarray(oxygen) + center
+            z += [8, 1, 1]
+            fractions += [o, o + np.array([dx, dy, dz]), o + np.array([-dx, -dy, dz])]
+    cell = np.diag([4.656, 4.656, 6.775])
+    return z, np.asarray(fractions) @ cell, cell
+
+
+@pytest.mark.parametrize("kind, options", [
+    (2, {}), (2, dict(smooth_hbond=True, smooth_torsion=True)), (3, {})])
+@pytest.mark.parametrize("system", ["ice", "crystal"])
+def test_hydrogen_bond_energy_of_a_supercell_is_that_of_its_cells(system, kind, options):
+    """The hydrogen bonds of a cell shorter than their reach have the energy per cell of its supercells."""
+    z, pos, cell = _ice() if system == "ice" else (*_crystal(), CRYSTAL_CELL)
+    one = float(_hbonds(kind, z, pos, cell, **options))
+    assert one < -0.1
+    for counts in ((1, 2, 1), (2, 2, 2)):
+        many = float(_hbonds(kind, *_repeat(z, pos, cell, counts), **options))
+        assert many == pytest.approx(np.prod(counts) * one, rel=1e-10)
 
 
 @pytest.mark.parametrize("kind", [2, 3])
-def test_water_chain_of_one_molecule_per_cell_keeps_the_molecule(kind):
-    """A hydrogen-bonded water chain with one molecule per cell has no hydrogen bonds (each would join a water to
-    its own image) and keeps the free molecule's corrections; two molecules per cell have hydrogen bonds."""
+def test_one_water_per_cell_binds_to_its_own_images(kind):
+    """A water chain and a water layer with one molecule per cell have hydrogen bonds to the molecule's images, with
+    the energy per molecule of their supercells and, for the chain, of a water inside a long explicit chain."""
     a = 2.95
     z, pos = WATER[0], np.asarray(WATER[1])
-    off = torch.tensor([0.0, cr.DISPERSION[1], cr.DISPERSION[2]])
-    pbc = (True, False, False)
-    one = _cell_terms(kind, z, pos, np.diag([a, 0.0, 0.0]), pbc=pbc, dispersion=off)
-    free = cr.structure_corrections(kind, z, torch.tensor(pos), _tables(), BARRIER, dispersion=off)
-    torch.testing.assert_close(one, free, rtol=1e-12, atol=1e-12)
-    z2, pos2 = _join((WATER, (0.0, 0.0, 0.0)), (WATER, (a, 0.0, 0.0)))
-    cell2 = np.diag([2 * a, 0.0, 0.0])
-    two = _cell_terms(kind, z2, pos2, cell2, pbc=pbc, dispersion=off)
-    if kind == 3:
-        # the hydrogen bonds alone, without the H-H repulsion of the cell's hydrogens
-        two = two - cr._lattice_hh(z2, torch.tensor(pos2), torch.tensor(cell2), torch.tensor(pbc))
-        one = one - cr._lattice_hh(z, torch.tensor(pos), torch.tensor(np.diag([a, 0.0, 0.0])), torch.tensor(pbc))
-    assert float(two.sum()) < 2.0 * float(one.sum()) - 1e-3
+    chain, layer = np.diag([a, 0.0, 0.0]), np.array([[a, 0.0, 0.0], [0.4, 3.3, 0.0], [0.0, 0.0, 0.0]])
+    for cell, pbc, counts in ((chain, (True, False, False), (3, 1, 1)), (layer, (True, True, False), (2, 3, 1))):
+        one = float(_hbonds(kind, z, pos, cell, pbc))
+        many = float(_hbonds(kind, *_repeat(z, pos, cell, counts), pbc))
+        assert one < -1e-2 and many == pytest.approx(np.prod(counts) * one, rel=1e-10)
+    explicit = torch.tensor(np.concatenate([pos + k * chain[0] for k in range(15)]))
+    term = cr.pm7_hbond if kind == 2 else cr.h4_hbond
+    inside = float(term(z * 15, explicit, _tables())[21:24].sum())
+    assert float(_hbonds(kind, z, pos, chain, (True, False, False))) == pytest.approx(inside, rel=1e-10)
 
 
-def test_hydrogen_bond_searches_take_each_acceptor_at_its_nearest_image():
-    """With the cell atom of every image, the PM7 and H4 searches keep the bonds whose acceptor is the image of its
-    atom nearest to the donor (a tie each), none between images of one atom, on the host and in PyTorch alike."""
-    a = 2.7
-    z, pos = _join(*[(WATER, (k * a, 0.0, 0.0)) for k in range(7)])
-    x = torch.tensor(pos)
-    D = cr.distances(x)
-    for r_xh, cutoff, heavy in [(1.4, 7.0, [7, 8]), (1.15, 5.5, [7, 8, 16])]:
-        every = cr._hbond_candidates(z, x, D, r_xh, cutoff, heavy)
-        one = [t for k in range(7) for t in (0, 1, 2)]
-        assert every.shape[0] > 0 and cr._hbond_candidates(z, x, D, r_xh, cutoff, heavy, one).shape[0] == 0
-        two = [3 * (k % 2) + t for k in range(7) for t in (0, 1, 2)]
-        kept = cr._hbond_candidates(z, x, D, r_xh, cutoff, heavy, two)
-        nearest = [float(D[i, k]) <= min(float(D[i, m]) for m in range(len(z)) if two[m] == two[k]) + 1e-6
-                   for i, k in zip(every[:, 0].tolist(), every[:, 2].tolist())]
-        assert 0 < kept.shape[0] < every.shape[0]
-        assert torch.equal(kept, every[torch.tensor(nearest)])
-        assert all(two[i] != two[k] for i, k in zip(kept[:, 0].tolist(), kept[:, 2].tolist()))
-        host = cr._np_hbond_triples(z, pos, D.numpy(), r_xh, cutoff, heavy=tuple(heavy), ids=two)
-        assert np.array_equal(host, kept.numpy())
-
-
-def test_float32_hydrogen_bond_searches_keep_the_ties_of_float64():
-    """Far from the origin, where float32 distances round at 1e-6 Angstrom, a float32 search keeps the same tied
-    acceptor images as float64, on the host and in PyTorch alike."""
-    a = 2.7
-    z, pos = _join(*[(WATER, (k * a, 0.0, 0.0)) for k in range(7)])
-    pos = pos + np.array([23.1, 27.3, 31.7])
-    two = [3 * (k % 2) + t for k in range(7) for t in (0, 1, 2)]
-    for r_xh, cutoff, heavy in [(1.4, 7.0, [7, 8]), (1.15, 5.5, [7, 8, 16])]:
-        kept = {}
-        for dtype in (torch.float64, torch.float32):
-            x = torch.tensor(pos, dtype=dtype)
-            D = cr.distances(x)
-            kept[dtype] = cr._hbond_candidates(z, x, D, r_xh, cutoff, heavy, two)
-            host = cr._np_hbond_triples(z, x.numpy(), D.numpy(), r_xh, cutoff, heavy=tuple(heavy), ids=two)
-            assert np.array_equal(host, kept[dtype].numpy())
-        assert kept[torch.float64].shape[0] > 0 and torch.equal(kept[torch.float32], kept[torch.float64])
-
-
-def test_h_h_repulsion_of_a_cell_counts_each_pair_once_at_its_nearest_image():
-    """Two hydrogen molecules in a chain cell of 4.4 Angstrom: each pair of different hydrogens once at its nearest
-    image (a tie once), none of a hydrogen with its own images."""
+def test_h_h_repulsion_of_a_cell_counts_every_image():
+    """Two hydrogen molecules in a chain cell of 4.4 Angstrom: half the repulsion of every ordered pair of a hydrogen
+    of the cell with a hydrogen or image, its own images included."""
     s = 2.2
     z, pos = [1, 1, 1, 1], np.array([[0.0, -0.37, 0.0], [0.0, 0.37, 0.0], [s, -0.37, 0.0], [s, 0.37, 0.0]])
     cell, pbc = np.diag([2 * s, 0.0, 0.0]), (True, False, False)
     per = _cell_terms(3, z, pos, cell, pbc=pbc).sum()
     expect = 0.0
     for p in range(4):
-        for q in range(p + 1, 4):
-            r = min(float(np.linalg.norm(pos[q] + k * cell[0] - pos[p])) for k in range(-2, 3))
-            expect += float(cr.hh_repulsion([1, 1], torch.tensor([[0.0, 0.0, 0.0], [r, 0.0, 0.0]]), _tables()).sum())
+        for q in range(4):
+            for k in range(-4, 5):
+                if p != q or k != 0:
+                    r = float(np.linalg.norm(pos[q] + k * cell[0] - pos[p]))
+                    pair = torch.tensor([[0.0, 0.0, 0.0], [r, 0.0, 0.0]])
+                    expect += 0.5 * float(cr.hh_repulsion([1, 1], pair, _tables()).sum())
     torch.testing.assert_close(per, torch.tensor(expect), rtol=1e-12, atol=1e-14)
+    assert float(cr.hh_pairs(cr.TorchOps(), torch.tensor([cr.CELL_HH_END]))) < 1e-17
+
+
+@pytest.mark.parametrize("kind", [2, 3])
+@pytest.mark.parametrize("system", ["ice", "crystal", "water"])
+def test_corrections_of_a_supercell_are_those_of_its_cells(system, kind):
+    """All corrections of a method (PM6-ORG without D3) have the same energy per cell in a small cell and its
+    supercells, one water in a cell of 3 Angstrom included; so do the forces, and the stress as the derivative by a
+    common strain."""
+    if system == "water":
+        z, pos, cell = WATER[0], np.asarray(WATER[1]), np.array([[3.1, 0.0, 0.0], [0.3, 3.0, 0.0], [0.0, 0.2, 3.2]])
+    else:
+        z, pos, cell = _ice() if system == "ice" else (*_crystal(), CRYSTAL_CELL)
+    # off the symmetric positions, where the forces of PM7's hydrogen bonds have kinks
+    pos = pos + np.random.default_rng(3).normal(scale=0.02, size=pos.shape)
+    results = []
+    for counts in ((1, 1, 1), (2, 1, 3), (2, 2, 2)):
+        zs, xs, cs = _repeat(z, pos, cell, counts)
+        p, strain = torch.tensor(xs, requires_grad=True), torch.eye(3, requires_grad=True)
+        e = cr.periodic_corrections(kind, zs, p @ strain, torch.tensor(cs) @ strain, PBC, _tables(), BARRIER).sum()
+        force, stress = torch.autograd.grad(e, (p, strain))
+        n = int(np.prod(counts))
+        results.append((e.detach() / n, force[:len(z)], stress / n))
+    for other in results[1:]:
+        for mine, theirs in zip(results[0], other):
+            torch.testing.assert_close(theirs, mine, rtol=1e-9, atol=1e-9)
 
 
 def test_acetylenic_bond_across_the_face_counts_once():
@@ -253,7 +260,8 @@ def test_acetylenic_bond_across_the_face_counts_once():
 def test_forces_and_stress_equal_finite_differences(kind):
     """Position and strain derivatives of the cell's corrections equal central differences."""
     z, pos = _crystal()
-    cell = torch.tensor(CRYSTAL_CELL)
+    # no axis of 6.5 Angstrom, where the dispersion of an atom with its own images ends with a step in curvature
+    cell = torch.tensor(np.diag([6.2, 5.8, 6.6]))
     options = dict(smooth_hbond=True, smooth_torsion=True) if kind == 2 else {}
 
     def energy(x, c):
@@ -348,6 +356,7 @@ def test_lattice_pairs_list_every_pair_within_the_reach():
     every = {(p, q, tuple(m)) for p, q, m in zip(a.tolist(), b.tolist(), wide[k].tolist()) if p != q or any(m)}
     assert len(listed) == len(set(listed))
     assert set(listed) == every
+    assert all(len(v) == 0 for v in cr.lattice_pairs(torch.zeros((0, 3)), cell, PBC, 5.0))
 
 
 def _water_supercell(m=3, a=4.0, seed=0):
@@ -388,14 +397,13 @@ def test_hydrogen_groups_equal_the_whole_image_cluster(system, kind, options, mo
     radius = cr._cluster_radii(kind, z)[1]
     atom, move, _ = cr._image_cluster(p, c, PBC, radius)
     xs = (p[atom] + move.to(p.dtype) @ c).requires_grad_()
-    ids = atom.tolist()
-    zs = [z[k] for k in ids]
+    zs = [z[k] for k in atom.tolist()]
     own = (move == 0).all(-1).nonzero().squeeze(-1)
     smooth, torsion = options.get("smooth_hbond", False), options.get("smooth_torsion", False)
     if kind == 2:
-        whole = cr.pm7_hbond(zs, xs, _tables(), None, smooth, torsion, ids)[own]
+        whole = cr.pm7_hbond(zs, xs, _tables(), None, smooth, torsion)[own]
     else:
-        whole = cr.h4_hbond(zs, xs, _tables(), ids)[own]
+        whole = cr.h4_hbond(zs, xs, _tables())[own]
     assert float(whole.abs().sum()) > 1e-3
     force = _grad(whole, xs)
     bonded = [k for k, v in enumerate(whole.tolist()) if v != 0.0]
@@ -408,7 +416,7 @@ def test_hydrogen_groups_equal_the_whole_image_cluster(system, kind, options, mo
         assert all(np.all(np.diff(sub) > 0) and len(sub) < len(zs) for _, sub in groups)
         if size == 1:
             assert len(groups) == len(slots) > 1
-        grouped = cr._cluster_hbonds(kind, zs, xs, own, ids, _tables(), None, smooth, torsion)
+        grouped = cr._cluster_hbonds(kind, zs, xs, own, _tables(), None, smooth, torsion)
         torch.testing.assert_close(grouped, whole, rtol=1e-14, atol=1e-14)
         torch.testing.assert_close(_grad(grouped, xs), force, rtol=1e-10, atol=1e-12)
 
@@ -516,23 +524,21 @@ def test_reads_grow_by_three_bonds_and_groups_keep_to_their_size(monkeypatch):
 
 def test_search_kept_to_some_hydrogens_finds_their_bonds_of_the_full_search():
     """The PM7 and H4 searches kept to some hydrogens of a water chain give the candidates of the full search that
-    hold one of them, in its order, with and without the cell atoms of the images, on the host and in PyTorch."""
+    hold one of them, in its order, on the host and in PyTorch."""
     a = 2.7
     z, pos = _join(*[(WATER, (k * a, 0.0, 0.0)) for k in range(7)])
     x = torch.tensor(pos)
     D = cr.distances(x)
     some = [4, 5, 10]
-    two = [3 * (k % 2) + t for k in range(7) for t in (0, 1, 2)]
     for r_xh, cutoff, heavy in [(1.4, 7.0, [7, 8]), (1.15, 5.5, [7, 8, 16])]:
-        for ids in (None, two):
-            every = cr._hbond_candidates(z, x, D, r_xh, cutoff, heavy, ids)
-            kept = cr._hbond_candidates(z, x, D, r_xh, cutoff, heavy, ids, some)
-            listed = torch.isin(every[:, 1], torch.tensor(some))
-            assert 0 < kept.shape[0] < every.shape[0]
-            assert torch.equal(kept, every[listed])
-            host = cr._np_hbond_triples(z, pos, D.numpy(), r_xh, cutoff, heavy=tuple(heavy), ids=ids, hydrogens=some)
-            assert np.array_equal(host, kept.numpy())
-        assert cr._hbond_candidates(z, x, D, r_xh, cutoff, heavy, None, []).shape[0] == 0
+        every = cr._hbond_candidates(z, x, D, r_xh, cutoff, heavy)
+        kept = cr._hbond_candidates(z, x, D, r_xh, cutoff, heavy, some)
+        listed = torch.isin(every[:, 1], torch.tensor(some))
+        assert 0 < kept.shape[0] < every.shape[0]
+        assert torch.equal(kept, every[listed])
+        host = cr._np_hbond_triples(z, pos, D.numpy(), r_xh, cutoff, heavy=tuple(heavy), hydrogens=some)
+        assert np.array_equal(host, kept.numpy())
+        assert cr._hbond_candidates(z, x, D, r_xh, cutoff, heavy, []).shape[0] == 0
 
 
 def test_amide_torsions_on_the_atoms_they_read_equal_the_whole_cluster():
@@ -587,42 +593,27 @@ def test_cell_dispersion_is_the_molecular_pair_times_the_switch(r):
                                torch.tensor([1.0 - np.exp(-1.0), 0.0, 0.0]))
 
 
-def test_cell_dispersion_skips_own_images_and_counts_every_image_of_a_pair():
-    """Two argon atoms in a chain cell of 6 Angstrom count both images of their pair within 6.5 Angstrom (2.22 and
-    3.78), none of an atom with its own images at 6 Angstrom; one argon alone has no dispersion."""
-    chain, pbc = np.diag([6.0, 0.0, 0.0]), (True, False, False)
-    two = _cell_terms(2, [18, 18], [[0.0, 0.0, 0.0], [2.22, 0.0, 0.0]], chain, pbc=pbc).sum()
-    expect = 0.0
-    for r in (2.22, 3.78):
-        pair = cr.structure_corrections(2, [18, 18], torch.tensor([[0.0, 0.0, 0.0], [r, 0.0, 0.0]]), _tables(),
-                                        BARRIER).sum()
-        expect = expect + pair * (1.0 - np.exp(-(r - 6.5) ** 2))
-    torch.testing.assert_close(two, expect, rtol=1e-12, atol=1e-15)
-    alone = _cell_terms(2, [18], [[0.0, 0.0, 0.0]], np.diag([4.0, 0.0, 0.0]), pbc=pbc)
-    assert float(alone.abs().sum()) == 0.0
-
-
-def test_cell_dispersion_keeps_to_the_neighboring_cells_unless_asked():
-    """In a chain of 2.5 Angstrom the pair of two argon atoms (1.0 apart) counts at its nearest image and in the
-    cells next to it (1.0, 1.5, 3.5), also when one atom is given three cells away; every image within 6.5
-    Angstrom adds two more (4.0, 6.0)."""
-    chain, pbc = np.diag([2.5, 0.0, 0.0]), (True, False, False)
-    z, pos = [18, 18], [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]
+def test_cell_dispersion_counts_every_image():
+    """Argon in short chain cells: half the switched dispersion of every ordered pair of an atom with an atom or
+    image within 6.5 Angstrom, its own images included, also when an atom is given three cells away."""
+    pbc = (True, False, False)
 
     def pairs(rs):
         e = 0.0
         for r in rs:
-            pair = cr.structure_corrections(2, z, torch.tensor([[0.0, 0.0, 0.0], [r, 0.0, 0.0]]), _tables(),
+            pair = cr.structure_corrections(2, [18, 18], torch.tensor([[0.0, 0.0, 0.0], [r, 0.0, 0.0]]), _tables(),
                                             BARRIER).sum()
             e = e + pair * (1.0 - np.exp(-(r - 6.5) ** 2))
         return e
 
-    near = _cell_terms(2, z, pos, chain, pbc=pbc).sum()
-    wide = _cell_terms(2, z, pos, chain, pbc=pbc, adjacent_cells=False).sum()
-    torch.testing.assert_close(near, pairs((1.0, 1.5, 3.5)), rtol=1e-12, atol=1e-15)
-    torch.testing.assert_close(wide, pairs((1.0, 1.5, 3.5, 4.0, 6.0)), rtol=1e-12, atol=1e-15)
-    drifted = _cell_terms(2, z, [[0.0, 0.0, 0.0], [1.0 + 3 * 2.5, 0.0, 0.0]], chain, pbc=pbc).sum()
-    torch.testing.assert_close(drifted, near, rtol=1e-12, atol=1e-15)
+    def chain(a, *x):
+        return _cell_terms(2, [18] * len(x), [[v, 0.0, 0.0] for v in x], np.diag([a, 0.0, 0.0]), pbc=pbc).sum()
+
+    torch.testing.assert_close(chain(4.0, 0.0), pairs((4.0,)), rtol=1e-12, atol=1e-15)
+    torch.testing.assert_close(chain(6.0, 0.0, 2.22), pairs((2.22, 3.78, 6.0, 6.0)), rtol=1e-12, atol=1e-15)
+    every = pairs((1.0, 1.5, 3.5, 4.0, 6.0, 2.5, 5.0, 2.5, 5.0))
+    torch.testing.assert_close(chain(2.5, 0.0, 1.0), every, rtol=1e-12, atol=1e-15)
+    torch.testing.assert_close(chain(2.5, 0.0, 1.0 + 3 * 2.5), every, rtol=1e-12, atol=1e-15)
 
 
 def test_nearest_pairs_take_each_pair_once_at_its_nearest_image():
@@ -630,7 +621,7 @@ def test_nearest_pairs_take_each_pair_once_at_its_nearest_image():
     a tie once."""
     cell = torch.tensor([[4.1, 0.0, 0.0], [1.3, 3.7, 0.0], [-0.9, 0.8, 4.4]])
     x = torch.tensor([[0.1, 0.2, 0.3], [1.9, 0.4, 2.2], [3.5, 3.1, 0.7], [-0.6, 2.4, 5.1], [9.0, -4.0, 1.0]])
-    i, j, n = cr.nearest_pairs(x, cell, PBC)
+    i, j, n = stored.nearest_pairs(x, cell, PBC)
     assert sorted(zip(i.tolist(), j.tolist())) == [(a, b) for a in range(5) for b in range(5) if a != b]
     r = (x[j] + n.to(x.dtype) @ cell - x[i]).norm(dim=-1)
     wide = torch.cartesian_prod(*[torch.arange(-6, 7)] * 3).to(x.dtype) @ cell
@@ -638,46 +629,41 @@ def test_nearest_pairs_take_each_pair_once_at_its_nearest_image():
     torch.testing.assert_close(r, shortest, rtol=0.0, atol=1e-12)
     move = {(a, b): tuple(m) for a, b, m in zip(i.tolist(), j.tolist(), n.tolist())}
     assert all(move[(b, a)] == tuple(-v for v in m) for (a, b), m in move.items())
-    i, j, n = cr.nearest_pairs(torch.tensor([[0.0, 0.0, 0.0], [3.0, 0.0, 0.0]]), torch.diag(torch.tensor([6.0, 0, 0])),
-                               torch.tensor([True, False, False]))
+    i, j, n = stored.nearest_pairs(torch.tensor([[0.0, 0.0, 0.0], [3.0, 0.0, 0.0]]),
+                                   torch.diag(torch.tensor([6.0, 0, 0])), torch.tensor([True, False, False]))
     assert i.tolist() == [0, 1] and j.tolist() == [1, 0] and torch.equal(n[0], -n[1])
 
 
-@pytest.mark.parametrize("ewald", [False, True])
-def test_d3_edges_of_a_cell(ewald):
-    """PM6-ORG's D3 edges: a molecule keeps its pairs; a cell has one edge per pair of different atoms at its nearest
-    image and none of an atom with its own images, or (Ewald) every image within the reach of the D3 cutoffs, own
+def test_d3_edges_of_a_cell():
+    """PM6-ORG's D3 edges: a molecule keeps its pairs; a cell has every image within the reach of the D3 cutoffs, own
     images included."""
     z, pos = _crystal()
     data = collate([_graph(*FORMAMIDE), _graph(z, pos, CRYSTAL_CELL)])
     src, dst = all_pairs(data.batch)
     reach = methods._d3_reach(PM6ORG().d3)
-    edges, vec = methods._d3_edges(data, data.pos, src, dst, methods._periodic_structures(data), ewald, reach)
+    edges, vec = methods._d3_edges(data, data.pos, src, dst, methods._periodic_structures(data), reach)
     m = len(FORMAMIDE[0])
     molecule = edges[0] < m
     assert int(molecule.sum()) == m * (m - 1) and bool((edges[1][molecule] < m).all())
     a, b, v = edges[0][~molecule] - m, edges[1][~molecule] - m, vec[~molecule]
     x, cell = torch.tensor(pos), torch.tensor(CRYSTAL_CELL)
-    if ewald:
-        i, j, n = cr.lattice_pairs(x, cell, PBC, reach)
-        assert a.shape[0] == i.shape[0] and bool((a == b).any())
-        torch.testing.assert_close(v, x[j] + n.to(x.dtype) @ cell - x[i])
-    else:
-        assert bool((a != b).all())
-        assert sorted(zip(a.tolist(), b.tolist())) == [(p, q) for p in range(len(z)) for q in range(len(z)) if p != q]
-        i, j, n = cr.lattice_pairs(x, cell, PBC, 12.0)
-        r = (x[j] + n.to(x.dtype) @ cell - x[i]).norm(dim=-1)
-        for p, q, length in zip(a.tolist(), b.tolist(), v.norm(dim=-1).tolist()):
-            assert abs(length - float(r[(i == p) & (j == q)].min())) < 1e-12
+    i, j, n = cr.lattice_pairs(x, cell, PBC, reach)
+    assert a.shape[0] == i.shape[0] and bool((a == b).any())
+    torch.testing.assert_close(v, x[j] + n.to(x.dtype) @ cell - x[i])
 
 
-def test_pm6_org_d3_of_a_cell_follows_the_lattice_sum():
-    """PM6-ORG's corrections of a small cell differ between the nearest-image D3 and the sum over every image."""
+def test_pm6_org_corrections_of_a_supercell_are_those_of_its_cells():
+    """PM6-ORG's corrections, D3 included, have the same energy per cell in a small cell and a supercell, with either
+    sum of the Coulomb terms."""
     z, pos = _crystal()
-    g = collate([_graph(z, pos, CRYSTAL_CELL)])
-    near = PM6ORG().corrections(g, g.pos).sum()
-    every = PM6ORG(lattice_sum="ewald").corrections(g, g.pos).sum()
-    assert bool(torch.isfinite(every)) and abs(float(every - near)) > 1e-4
+    energy = {}
+    for lattice_sum in ("cutoff", "ewald"):
+        model = PM6ORG(lattice_sum=lattice_sum)
+        for counts in ((1, 1, 1), (2, 1, 1)):
+            g = collate([_graph(*_repeat(z, pos, CRYSTAL_CELL, counts))])
+            energy[lattice_sum, counts] = float(model.corrections(g, g.pos).sum()) / np.prod(counts)
+    one = energy["cutoff", (1, 1, 1)]
+    assert all(e == pytest.approx(one, rel=1e-9) for e in energy.values())
 
 
 @pytest.mark.parametrize("lattice_sum", ["cutoff", "ewald"])

@@ -4,8 +4,8 @@
 differences from the same atoms without a cell, one group per convention of its sums over the images: the images
 of the exchange and resonance terms, the terms of an atom with its own images, the Coulomb terms within and
 beyond 17 Angstrom, and the pair functions that exist only in cells. The real-space sums of the models
-(``lattice_sum="cutoff"``) reproduce them with MOPAC's count of the integrals of an atom with its own images
-(``mopac_own_count``). No MOPAC run is needed.
+(``lattice_sum="cutoff"``) reproduce them with MOPAC's counts of the integrals of an atom with its own images and
+of the hydrogen bonds (``mopac_counts``). No MOPAC run is needed.
 """
 import numpy as np
 import pytest
@@ -58,7 +58,7 @@ def test_stored_heats_of_formation(method, case):
     model = _model(method)
     if any(atomic_number(v) not in model.supported for v in symbols):
         pytest.skip(f"no {method} parameters for these elements")
-    with stored.mopac_own_count():
+    with stored.mopac_counts():
         ours = _hof(model, symbols, xyz, cell, pbc)
         if kind == "shift":
             ours -= _hof(model, symbols, xyz)
